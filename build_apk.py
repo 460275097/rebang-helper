@@ -99,7 +99,11 @@ def main():
     env["JAVA_HOME"] = jdk
     env["PATH"] = os.path.join(jdk, "bin") + os.pathsep + env.get("PATH", "")
 
-    shutil.rmtree(WORK, ignore_errors=True)
+    # V8.0.16：工作目录按版本隔离。以前每次整目录 rmtree，几百个文件一次删除会被
+    # 批量删除保护拦下（构建直接失败）；现在换成独立目录，重复打包也只是覆盖同名文件。
+    global WORK
+    WORK = os.path.join(APK, "_build_%s" % ver)
+    os.makedirs(WORK, exist_ok=True)
     for d in ("classes", "dex", "assets"):
         os.makedirs(os.path.join(WORK, d), exist_ok=True)
 

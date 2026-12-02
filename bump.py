@@ -90,7 +90,13 @@ def main():
 
     # app2.py
     sub_file("app2.py", r'^APP_VER\s*=\s*"[^"]*"', 'APP_VER = "%s"' % new)
-    sub_file("app2.py", r'^PRESET_VER\s*=\s*"[^"]*"', 'PRESET_VER = "%s"' % new)
+    # V8.1.8：PRESET_VER 不再随每次发版自动递增。
+    # 根因：每次 bump 都升 PRESET_VER → 用户每次更新都重跑 _refresh_builtins 的
+    # 分类改名/强制隐藏/清 unhideCats，导致用户自定义源/分类/恢复显示状态「更新后丢失」。
+    # 只有「内置源或分类清单真的变化」时才手动把 PRESET_VER 升到当前版本；清单变更
+    # 优先用独立一次性迁移标记（如 _v818mig），与发版解耦。
+    if "--bump-preset" in sys.argv:
+        sub_file("app2.py", r'^PRESET_VER\s*=\s*"[^"]*"', 'PRESET_VER = "%s"' % new)
     # 注释里的版本标记（V7.8 之类）不批量改，避免误伤历史注释
 
     # ui.html —— V8.0.4 起版本号只有一个来源：APP_VER 常量，
@@ -118,6 +124,10 @@ def main():
     sub_file("apk/build.gradle", r'versionName "[^"]*"', 'versionName "%s"' % new)
     sub_file("apk/AndroidManifest.xml", r'android:versionCode="\d+"', 'android:versionCode="%d"' % code)
     sub_file("apk/AndroidManifest.xml", r'android:versionName="[^"]*"', 'android:versionName="%s"' % new)
+    # V8.1.2 追加：APK 壳层版本（WEB_URL 缓存击穿参数 &v= 与壳内 APP_VER 显示）
+    sub_file("apk/MainActivity.java", r'&v=\d+',
+             '&v=%s' % "".join(new.split(".")))   # 8.1.2 -> 812
+    sub_file("apk/MainActivity.java", r'APP_VER = "[^"]*"', 'APP_VER = "%s"' % new)
 
     # PyInstaller spec：只维护「最新那一个」，历史 spec 归档在 _trash/specs，不参与重命名
     specs = [fn for fn in os.listdir(BASE) if fn.endswith(".spec") and fn.startswith("热榜助手")]

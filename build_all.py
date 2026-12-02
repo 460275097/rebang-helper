@@ -35,8 +35,11 @@ def embed_ui():
         f.write(raw)
     b = base64.b64encode(buf.getvalue()).decode()
     lines = "\n".join('    "%s"' % c for c in textwrap.wrap(b, 120))
+    import json
+    txt = json.dumps(raw.decode("utf-8"), ensure_ascii=False)
     open("ui_embed.py", "w", encoding="utf-8").write(
-        "# -*- coding: utf-8 -*-\n# 内嵌 UI 页面（gzip+base64），由 ui.html 生成，请勿手改\nHTML_B64 = (\n" + lines + "\n)\n")
+        "# -*- coding: utf-8 -*-\n# 内嵌 UI 页面（gzip+base64），由 ui.html 生成，请勿手改\nHTML_B64 = (\n" + lines + "\n)\n\n"
+        "# 明文页面（与 HTML_B64 同一次构建产出，供 check_v2.py 验收比对）\nHTML_TEXT = " + txt + "\n")
     print("内嵌页面 %d 字节 -> ui_embed.py" % len(raw))
 
 

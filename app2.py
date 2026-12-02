@@ -11,15 +11,19 @@
 """
 
 import base64
+import difflib
 import gzip
-import hashlib, html as _html, json
+import hashlib, html as _html, io, json, shutil
 import os
 import re
+import html as _html
 import socket
+import sqlite3
 import subprocess
 import ssl
 import sys
 import threading
+sys.setswitchinterval(0.0005)   # V8.0.25：默认 5ms 切换间隔下，32 个 worker 抢 GIL 时每请求要等好几个 5ms，并发 p99 被拉的极高
 import time
 import urllib.parse
 import urllib.request
@@ -29,8 +33,8 @@ from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 APP_NAME = "热榜助手"
-APP_VER = "8.0.8"
-PRESET_VER = "8.0.8"   # 内置源清单版本：变化时启动会把内置源的新地址/说明同步进用户已有配置
+APP_VER = "8.1.15"
+PRESET_VER = "8.1.7"   # 内置源清单版本：变化时启动会把内置源的新地址/说明同步进用户已有配置（8.1.2.1：隐藏三分类的一次性修正+unhideCats 旧名迁移）
 AUTHOR = "七度"
 # 安装包下载页（云托管静态页，手机浏览器可直接下载 exe/apk）
 DL_PAGE_URL = "https://quickest-ocelot-d9fti0mr03ae447f-1518118034.tcloudbaseapp.com/dl/"
@@ -73,6 +77,26 @@ def log(msg):
         pass
 
 
+# V8.1.14 启动优化：Windows 上所有子进程统一不弹控制台黑框。
+# 以前 taskkill / netstat / certutil / powershell / 无头浏览器都会各自闪一个 cmd 框。
+def _sub_hidden():
+    if os.name != "nt":
+        return {}
+    return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)}
+
+
+def _rotate_log():
+    """日志超过 32MB 就轮转一次：450MB 的日志让每次 write 都变成磁盘大文件寻址。"""
+    try:
+        if os.path.exists(LOG_PATH) and os.path.getsize(LOG_PATH) > 32 * 1024 * 1024:
+            bak = LOG_PATH + ".old"
+            if os.path.exists(bak):
+                os.remove(bak)
+            os.replace(LOG_PATH, bak)
+    except Exception:
+        pass
+
+
 # ---------------------------------------------------------------- 源清单
 
 def S(sid, name, url, parser="auto", sel=None, count=30, enabled=True, note="", search="",
@@ -83,11 +107,18 @@ def S(sid, name, url, parser="auto", sel=None, count=30, enabled=True, note="", 
 
 
 def split_cat(raw):
-    """V8.0.2：一个源可以同时属于多个分类，源里的 cat 用逗号分隔（如「开源,资源」）"""
-    parts = re.split(r"[,，、;；/]+", str(raw or ""))
+    """V8.0.2：一个源可以同时属于多个分类，源里的 cat 用逗号分隔（如「开源,资源」）
+    V8.1.9：历史配置被反复 JSON 序列化污染（如 '["[\\'综合\\']"]'），这里先剥掉
+    [] ' " \\ 等噪声字符再按逗号拆，保证「纯文字」分类名，兼容新旧两种写法。"""
+    s = str(raw if raw is not None else "")
+    for ch in "[]'\"\\":
+        s = s.replace(ch, "")
+    # V8.1.13：分隔符只认中英文逗号/分号——顿号「、」和斜杠是分类名的合法字符
+    # （如「住房财富、家庭跨期资产配置」），之前被当分隔符拆开，改名一保存名字就被拆碎
+    parts = re.split(r"[,，;；]+", s)
     out = []
     for p in parts:
-        p = p.strip()[:CAT_MAX]
+        p = p.strip().strip(". ")[:CAT_MAX]
         if p and p not in out and p not in ("全部", "总排行", "地区新闻", "本地"):
             out.append(p)
     return out
@@ -100,10 +131,11 @@ def join_cat(raw):
 
 
 # 分类：综合 / 财经 / 娱乐 / 科技 / 社区 / 小说（M8.2：国际新闻、币圈整类下线）
-CATS = ["综合", "财经", "娱乐", "科技", "社区", "小说", "资源", "Agent",
+# V8.1.2：「Agent」分类删除——4 个 Agent 竞技榜源并入「Skill榜」（用户 11-28 指定）
+CATS = ["综合", "财经", "娱乐", "科技", "社区", "小说", "资源",
         "医学顶刊", "运动科学", "经济期刊", "开源", "推广"]
 
-CAT_MAX = 12          # 单个分类名最大长度
+CAT_MAX = 24          # V8.1.13：单个分类名最大长度（原 12 会截断「住房财富、家庭跨期资产配置」这类长名，改名看起来像没生效）
 CAT_MAXN = 60         # 最多分类数
 
 
@@ -155,6 +187,8 @@ DEFAULT_SOURCES = [
       search="https://search.douban.com/movie/subject_search?search_text={q}", cat="小说"),
     S("sspai", "少数派", "https://sspai.com/api/v1/article/index/page/get?limit=20&offset=0",
       "sspai", note="热门文章", search="https://sspai.com/search/post/{q}", cat="科技"),
+    S("buzzing_zh", "Buzzing·中文导读", "https://www.buzzing.cc/zh-Hant/feed.json", "buzzing",
+      count=30, note="国外媒体/社交热门的中文导读（官方 JSON Feed，无导航目录）", cat="综合,财经"),
     S("thepaper", "澎湃新闻", _MIRROR + "wWmoO5Rd4E", "tophub", note="热榜",
       search="https://www.thepaper.cn/searchResult?inpsearch={q}", cat="综合"),
     S("ifeng", "凤凰新闻", "https://www.ifeng.com/", "html",
@@ -288,7 +322,7 @@ DEFAULT_SOURCES = [
     S("sse_news", "上交所", "http://www.sse.com.cn/", "sse", count=20,
       note="新闻发布会与公告", search="http://query.sse.com.cn/search/portalSearch.do?keyword={q}", cat="财经"),
     S("modelscope", "ModelScope模型榜", "https://modelscope.cn/api/v1/dolphin/models", "modelscope",
-      count=30, note="魔搭社区·热门模型", search="https://modelscope.cn/models?name={q}", cat="Agent"),
+      count=30, note="魔搭社区·热门模型", search="https://modelscope.cn/models?name={q}", cat="Skill榜"),
     S("sputnik", "卫星通讯社·中国", "https://sputniknews.cn/china/", "html", count=20,
       note="俄罗斯卫星通讯社中文版", search="https://sputniknews.cn/search/?query={q}", cat="财经"),
 
@@ -323,11 +357,11 @@ DEFAULT_SOURCES = [
 
     # ---------------- Agent（AI 智能体/模型竞技榜，M4.6 用户指定） ----------------
     S("agent_aiclub", "AI·Club Agent 榜", "https://www.ai-club.cn/rank/arena/agent", "html", count=20,
-      note="AI Club 竞技场·Agent 排行（Elo 分）", search="", cat="Agent"),
+      note="AI Club 竞技场·Agent 排行（Elo 分）", search="", cat="Skill榜"),
     S("agent_aitnt", "AITNT Agent 排行", "https://www.aitntnews.com/arena/agent/", "html", count=20,
-      note="AI TNT News·Agent 竞技场", search="", cat="Agent"),
+      note="AI TNT News·Agent 竞技场", search="", cat="Skill榜"),
     S("agent_atease", "临境 Arena Agent 榜", "https://arena.atease.dev/agent/", "html", count=25,
-      note="临境竞技场·Agent 模型排行", search="", cat="Agent"),
+      note="临境竞技场·Agent 模型排行", search="", cat="Skill榜"),
     S("app_seadata", "SeaData Google Play 榜", "https://www.seadata.ai/rankings/google-play", "html", count=25, enabled=False,
       note="动态渲染且榜单需登录，暂无法抓取", search="", cat="科技"),
     S("app_socialpeta", "SocialPeta Google Play 榜", "https://socialpeta.com/zh/downloads-revenue-charts/google-play/apps", "html", count=30,
@@ -351,6 +385,10 @@ DEFAULT_SOURCES = [
       note="最新发布·软件与素材资源", search="https://www.sucaizy.com/?s={q}", cat="资源"),
     S("guohe", "果核剥壳", "https://www.ghxi.com/feed", "rss", count=15,
       note="果核剥壳·绿色软件/破解资源更新", search="https://www.ghxi.com/?s={q}", cat="资源"),
+    # V8.0.22：HuggingFace 两个榜（同站不同榜，互不影响其他源）
+    S("hf_trending", "HuggingFace上升榜", "https://huggingface.co/api/models?sort=trendingScore&direction=-1&limit=30",
+      "hf_trending", count=30, note="HF·上升榜（trendingScore 官方榜序，需本机代理）",
+      search="https://huggingface.co/models?search={q}", cat="资源"),
     S("oscar_films", "奥斯卡·历届最佳影片", "", "oscar", count=98,
       note="第1届(1927/28)至第98届(2025)历届最佳影片（内置数据，离线可用）", search="", cat="娱乐"),
 
@@ -516,11 +554,30 @@ REMOVED_SOURCES = (
     "bmj",   # V8.0.0：The BMJ 英国医学杂志，用户点名删除
     # V8.0.2：用户点名删除的 5 个源
     "huxiu", "baicaio", "nov_goodnovel", "agent_apifox", "real_propertyweek",
+    # V8.1.4：用户 11-28 点名删除的 16 个源（三端下线，老配置一并清除）
+    "skill_vibecodes",        # Agent Skills 周榜
+    "skill_best100",          # Best Agent Skills 综合榜
+    "skill_best_official",    # Best Agent Skills 官方技能榜
+    "skill_best_rising",      # Best Agent Skills 新星榜
+    "skill_openskills_tr",    # Open Skills 本周增长榜
+    "skill_devsly_week",      # DevSly 本周上升榜
+    "skill_skillhub_api",     # 腾讯 SkillHub Open API
+    "skill_skillhub_dl",      # 腾讯 SkillHub 技能列表
+    "skill_continue",         # Continue.dev 版本发布
+    "skill_cursor",           # Cursor 更新日志
+    "skill_deepseek",         # DeepSeek 官方新闻
+    "ai_openreview",          # OpenReview
+    "ai_mit",                 # MIT Tech Review
+    "lwn",                    # LWN 内核周报
+    "atlassian_blog",         # Atlassian（Bitbucket）动态
+    "bio_geneng",             # GEN 生物技术
 )
 
 # M8.2：整类下线的分类（源按分类一并清掉，老配置里的分类名也会被摘除）
 DROP_CATS = ("国际新闻", "币圈", "医疗期刊", "航天军工", "消费品牌", "跨境出海", "体育赛事",
-             "哲学社会刊", "产业赛道")   # V8.0.0：产业赛道整类下线（国资委迁入宏观政策）
+             "哲学社会刊", "产业赛道",   # V8.0.0：产业赛道整类下线（国资委迁入宏观政策）
+             "Agent",                    # V8.1.2：Agent 分类删除，4 源并入 Skill榜（用户 11-28 指定）
+             "楼市基建")                 # V8.1.8：楼市基建分类删除（用户 12-01 指定）
 
 
 def strip_drop_cats(cats):
@@ -528,11 +585,36 @@ def strip_drop_cats(cats):
     return [c for c in (cats or []) if str(c or "").strip() not in DROP_CATS]
 
 # 默认源顺序：决定侧边栏、看板、总排行里各源出现的先后（未列出的保持原有相对顺序）
-SOURCE_ORDER = [
-    "weibo", "toutiao", "baidu", "qqnews", "bilibili", "zaobao",
-    "netease", "thepaper", "zhihu", "huanqiu", "guancha", "ifeng", "github",
-    "douyin", "ithome", "xiaohongshu",
-]
+SOURCE_ORDER = ["toutiao",
+    "gov_cn",
+    "zaobao",
+    "baidu",
+    "weibo",
+    "chinanews_site",
+    "chinacom_news",
+    "huanqiu",
+    "qqnews",
+    "sucaizy",
+    "github",
+    "hf_trending",
+    "hf_models",
+    "bom_chart",
+    "ithome_rss",
+    "10jqka",
+    "bloomberg",
+    "thepaper",
+    "zhihu",
+    "ifeng_ent",
+    "bili_hot",
+    "douyin",
+    "ithome",
+    "umwlybe33",
+    "bilibili",
+    "netease",
+    "guancha",
+    "ifeng",
+    "xiaohongshu",
+    "douyin_ent"]
 
 DEFAULT_SOURCES = [s for s in DEFAULT_SOURCES if s["id"] not in REMOVED_SOURCES]
 _SRC_RANK = {sid: i for i, sid in enumerate(SOURCE_ORDER)}
@@ -615,14 +697,14 @@ DEFAULT_SOURCES += [
     # M5.2/V6.9：SourceForge 官方博客被 Cloudflare 挡（云端 403），换成三个云端实测可通的替代
     S("github_blog", "GitHub Blog", "https://github.blog/feed/", "rss", count=15,
       note="GitHub 官方博客（云端实测 10 条）", search="", cat="开源"),
-    S("lwn", "LWN 内核周报", "https://lwn.net/headlines/rss", "rss", count=15,
-      note="LWN.net 头条（云端实测 15 条）", search="", cat="开源"),
     S("phoronix", "Phoronix 硬件开源", "https://www.phoronix.com/rss.php", "rss", count=20,
       note="Phoronix Linux 硬件/驱动资讯（云端实测 32 条）", search="", cat="开源"),
     S("gitea_blog", "Gitea 发布", "https://blog.gitea.io/index.xml", "rss", count=15,
       note="轻量自建 Git 平台版本动态", cat="开源"),
-    S("atlassian_blog", "Atlassian（Bitbucket）动态", "https://blog.atlassian.com/rss/", "rss",
-      count=15, note="Bitbucket 所属平台官方博客", cat="开源"),
+    # V8.0.22：HuggingFace 模型下载量榜（开源分类；上升榜在「资源」分类）
+    S("hf_models", "HuggingFace模型榜", "https://huggingface.co/api/models?sort=downloads&direction=-1&limit=30",
+      "hf_models", count=30, note="HF·按下载量排行（官方接口，需本机代理）",
+      search="https://huggingface.co/models?search={q}", cat="开源"),
 ]
 
 # ---------------------------------------------------------------- 学术期刊官网（V7.9.3）
@@ -667,7 +749,247 @@ DEFAULT_SOURCES += [
     S("econ_sci_sy", "SciEngine 检索·商业",
       "https://www.sciengine.com/plat/search?queryField_a=%E5%95%86%E4%B8%9A", "sci", count=20,
       note="SciEngine 检索结果（走站点检索接口，按出版日期倒序）", cat="经济期刊"),
+    # V8.0.17：研究台 5 个主题词的期刊检索（同一站点、同一解析器，独立 5 个词）
+    S("econ_sci_jtjj", "SciEngine·家庭经济",
+      "https://www.sciengine.com/plat/search?queryField_a=%E5%AE%B6%E5%BA%AD%E7%BB%8F%E6%B5%8E", "sci", count=20,
+      note="期刊论文检索（研究台「家庭经济」定向通道）", cat="经济期刊"),
+    S("econ_sci_xwjj", "SciEngine·行为经济",
+      "https://www.sciengine.com/plat/search?queryField_a=%E8%A1%8C%E4%B8%BA%E7%BB%8F%E6%B5%8E", "sci", count=20,
+      note="期刊论文检索（研究台「行为经济」定向通道）", cat="经济期刊"),
+    S("econ_sci_yljr", "SciEngine·养老金融",
+      "https://www.sciengine.com/plat/search?queryField_a=%E5%85%BB%E8%80%81%E9%87%91%E8%9E%8D", "sci", count=20,
+      note="期刊论文检索（研究台「养老金融」定向通道）", cat="经济期刊"),
+    S("econ_sci_zfcf", "SciEngine·住房财富",
+      "https://www.sciengine.com/plat/search?queryField_a=%E4%BD%8F%E6%88%BF%E8%B4%A2%E5%AF%8C", "sci", count=20,
+      note="期刊论文检索（研究台「住房财富」定向通道）", cat="经济期刊"),
+    S("econ_sci_ylbz", "SciEngine·养老保障体系",
+      "https://www.sciengine.com/plat/search?queryField_a=%E5%85%BB%E8%80%81%E4%BF%9D%E9%9A%9C%E4%BD%93%E7%B3%BB", "sci", count=20,
+      note="期刊论文检索（研究台「养老保障体系」定向通道）", cat="经济期刊"),
 ]
+
+# ---------------------------------------------------------------- V8.0.18：选题雷达 · 26 本期刊源
+# 规格书第七章的清单，全部挂到「经济期刊」分类；同时作为「选题雷达」的期刊库
+# （等级 → 推送优先级，语言 → 走中文还是英文词库，feed → 抓取方式）。
+# feed 形态：("crossref", ISSN) / ("ajcass2", JournalID) / ("ajcassmag", 站点) /
+#           ("cnki", 门户) / ("magtech", 当期目录) / ("isc", 页面) / ("none", 说明)
+_RADAR_JOURNALS_SEED = [
+    ("jmcb", "Journal of Money, Credit and Banking", "国际领域权威", "en", "0022-2879",
+     "https://onlinelibrary.wiley.com/journal/15384616", ("crossref", "0022-2879"),
+     "家庭债务、信贷约束、货币政策如何穿透到居民资产负债表"),
+    ("riw", "Review of Income and Wealth", "国际领域权威", "en", "0034-6586",
+     "https://onlinelibrary.wiley.com/journal/00346586", ("crossref", "0034-6586"),
+     "财富分布测量方法（含住房资产口径）"),
+    ("jei", "The Journal of Economic Inequality", "国际领域刊", "en", "1569-1721",
+     "https://link.springer.com/journal/10888", ("crossref", "1569-1721"),
+     "家庭净资产 / 财富不平等，常与住房财富、养老金资产合并分析"),
+    ("cmjj", "财贸经济", "国内权威", "zh", "",
+     "https://cmjj.ajcass.com/", ("ajcass2", "20160121001"),
+     "家庭金融、个人养老金、养老消费的实证多"),
+    ("tjyj", "统计研究", "国内权威", "zh", "",
+     "https://tjyj.cbpt.cnki.net/portal", ("cnki", "https://tjyj.cbpt.cnki.net/portal"),
+     "家庭资产配置、微观调查数据处理方法"),
+    ("jjxdt", "经济学动态", "国内权威", "zh", "",
+     "https://jjxdt.ajcass.com/", ("ajcass2", "201903080001"),
+     "前沿综述为主，快速摸清一个议题的学术脉络"),
+    ("jep", "Journal of Economic Psychology", "国际领域权威", "en", "0167-4870",
+     "https://www.sciencedirect.com/journal/journal-of-economic-psychology/articles-in-press",
+     ("crossref", "0167-4870"), "风险认知、储蓄动机、金融素养的心理机制"),
+    ("jbf", "Journal of Behavioral Finance", "国际领域刊", "en", "1542-7560",
+     "https://www.tandfonline.com/toc/hbhf20/current", ("crossref", "1542-7560"),
+     "投资者与市场行为，行为偏差的测度方法"),
+    ("jbee", "Journal of Behavioral and Experimental Economics", "国际领域刊", "en",
+     "2214-8043",
+     "https://www.sciencedirect.com/journal/journal-of-behavioral-and-experimental-economics/articles-in-press",
+     ("crossref", "2214-8043"), "助推、默认选项、实验设计"),
+    ("jebo", "Journal of Economic Behavior & Organization", "国际权威", "en", "0167-2681",
+     "https://www.sciencedirect.com/journal/journal-of-economic-behavior-and-organization/articles-in-press",
+     ("crossref", "0167-2681"), "行为经济学综合主阵地，家庭决策、偏好异质性"),
+    ("jpef", "Journal of Pension Economics & Finance", "国际领域权威", "en", "1474-7472",
+     "https://www.cambridge.org/core/journals/journal-of-pension-economics-and-finance/listing",
+     ("crossref", "1474-7472"), "本方向唯一对口的国际专刊，建议最高优先级"),
+    ("shbzyj", "社会保障研究", "国内权威", "zh", "",
+     "https://csss.whu.edu.cn/list.jsp?urltype=tree.TreeTempUrl&wbtreeid=1421",
+     ("none", "官网目录页由 JS 渲染，暂不自动抓取；点标题可直达目录"),
+     "武大社保中心主办，企业年金、养老保险基金、养老储蓄密集"),
+    ("shbzpl", "社会保障评论", "国内权威", "zh", "",
+     "https://sbpl.cbpt.cnki.net/portal", ("cnki", "https://sbpl.cbpt.cnki.net/portal"),
+     "制度与政策取向强，养老保障体系章节的政策依据"),
+    ("bxyj", "保险研究", "国内权威", "zh", "",
+     "https://www.isc-org.cn/qkzz/index.jhtml",
+     ("isc", "https://www.isc-org.cn/qkzz/index.jhtml"),
+     "商业养老保险、长期护理保险、保险参与行为"),
+    ("rkyj", "人口研究", "国内顶刊", "zh", "",
+     "https://rkyj.ruc.edu.cn/CN/1000-6087/current.shtml",
+     ("magtech", "https://rkyj.ruc.edu.cn/CN/1000-6087/current.shtml"),
+     "老龄化、退休行为、代际支持，养老储蓄情景设定"),
+    ("jhe", "Journal of Housing Economics", "国际领域权威", "en", "1051-1377",
+     "https://www.sciencedirect.com/journal/journal-of-housing-economics/articles-in-press",
+     ("crossref", "1051-1377"), "住房经济学对口专刊：房价、住房资产、财富效应"),
+    ("ree", "Real Estate Economics", "国际领域权威", "en", "1080-8620",
+     "https://onlinelibrary.wiley.com/journal/15406229", ("crossref", "1080-8620"),
+     "AREUEA 会刊，住房与城市经济、房地产金融"),
+    ("rsue", "Regional Science and Urban Economics", "国际权威", "en", "0166-0462",
+     "https://www.sciencedirect.com/journal/regional-science-and-urban-economics/articles-in-press",
+     ("crossref", "0166-0462"), "城市与区域视角的房价、迁移、住房供给"),
+    ("rof", "Review of Finance", "国际顶刊", "en", "1572-3097",
+     "https://academic.oup.com/rof/advance-articles", ("crossref", "1572-3097"),
+     "跨期配置、主观预期、退休储蓄（欧洲金融学会会刊，不是 RFS）"),
+    ("jqte", "数量经济技术经济研究", "国内顶刊", "zh", "",
+     "http://www.jqte.net/",
+     ("magtech", "https://www.jqte.net/sljjjsjjyj/ch/reader/issue_list.aspx"),
+     "因果识别规范、微观数据实证，投稿最可能的目标之一"),
+    ("jpope", "Journal of Population Economics", "国际权威", "en", "0933-1433",
+     "https://link.springer.com/journal/148", ("crossref", "0933-1433"),
+     "savings / pensions / social security / housing / aging 全覆盖"),
+    ("demo", "Demography", "国际顶刊", "en", "0070-3370",
+     "https://read.dukeupress.edu/demography", ("crossref", "0070-3370"),
+     "老龄、家庭结构、代际转移，补齐保障体系的社会维度"),
+    ("ssb", "Social Security Bulletin", "官方研究刊物", "en", "",
+     "https://www.ssa.gov/policy/docs/ssb/archives-list.html",
+     ("none", "美国社保总署站点屏蔽自动访问，保留直达链接"),
+     "制度设计与微观数据结合，国际比较的制度事实来源"),
+    ("zgrkkx", "中国人口科学", "国内权威", "zh", "",
+     "https://zgrkkx.ajcass.com/", ("ajcassmag", "https://zgrkkx.ajcass.com/"),
+     "老龄化、社会保障、养老服务，期期目录公开"),
+    ("sle", "劳动经济研究", "国内权威", "zh", "",
+     "https://sle.ajcass.com/", ("ajcass2", "201911110002"),
+     "退休年龄、劳动参与、社保缴费，延迟退休主要阵地"),
+    ("jheal", "Journal of Health Economics", "国际权威", "en", "0167-6296",
+     "https://www.sciencedirect.com/journal/journal-of-health-economics/articles-in-press",
+     ("crossref", "0167-6296"), "长期护理、医疗支出与老年财务风险"),
+]
+
+# 等级 → 推送优先级（规格书 7 章注 5）
+_RADAR_TIER_W = {"国际顶刊": 1.0, "国际领域权威": 0.9, "国际领域刊": 0.75, "国际权威": 0.85,
+                 "国内顶刊": 0.85, "国内权威": 0.8, "官方研究刊物": 0.8, "一般刊": 0.5}
+
+# V8.0.25 阶段4 [22]：已人工核对的 ISSN 基线（md 2.9 两张表，40 本）。
+# 只填空值、绝不覆盖已有值；配置里没有的刊自动忽略。
+_RADAR_ISSN_BASELINE = {
+    # 中文刊（10 本，按印刷版）
+    "财贸经济": "1002-8102", "统计研究": "1002-4565", "经济学动态": "1002-8390",
+    "社会保障研究": "1674-4802", "社会保障评论": "2096-3211", "保险研究": "1004-3306",
+    "人口研究": "1000-6087", "数量经济技术经济研究": "1000-3894",
+    "中国人口科学": "1000-7881", "劳动经济研究": "2095-6703",
+    # 英文刊（30 本，OpenAlex / Crossref 逐本核对）
+    "American Economic Review": "0002-8282", "Quarterly Journal of Economics": "0033-5533",
+    "Journal of Political Economy": "0022-3808", "Econometrica": "0012-9682",
+    "Review of Economic Studies": "0034-6527", "Review of Financial Studies": "0893-9454",
+    "Journal of Financial Economics": "0304-405X", "Journal of Public Economics": "0047-2727",
+    "Review of Finance": "1572-3097", "Journal of Health Economics": "0167-6296",
+    "Journal of Housing Economics": "1051-1377", "Journal of Financial Stability": "1572-3089",
+    "China Economic Review": "1043-951X", "Economic Modelling": "0264-9993",
+    "Social Security Bulletin": "0037-7910",
+    "Journal of Money, Credit and Banking": "0022-2879",
+    "Review of Income and Wealth": "0034-6586",
+    "The Journal of Economic Inequality": "1569-1721",
+    "Journal of Economic Inequality": "1569-1721",
+    "Journal of Economic Psychology": "0167-4870",
+    "Journal of Pension Economics & Finance": "1474-7472",
+    "Journal of Pension Economics and Finance": "1474-7472",
+    "Journal of Banking & Finance": "0378-4266", "Journal of Banking and Finance": "0378-4266",
+    "Journal of Economic Behavior & Organization": "0167-2681",
+    "Journal of Economic Behavior and Organization": "0167-2681",
+    "Journal of Behavioral and Experimental Economics": "2214-8043",
+    "Journal of Behavioral and Experimental Finance": "2214-6350",
+    "Regional Science and Urban Economics": "0166-0462",
+    "Journal of Population Economics": "0933-1433",
+    "Journal of Economic Surveys": "0950-0804",
+    "Journal of Asian Economics": "1049-0078",
+    "Journal of Consumer Affairs": "0022-0078",
+    "Journal of Financial Counseling and Planning": "1052-3073",
+    # 经济期刊分类源的显示名（双语，如「AER 美国经济评论」）——同名匹配
+    "AER 美国经济评论": "0002-8282", "QJE 经济学季刊": "0033-5533",
+    "JPE 政治经济学杂志": "0022-3808", "Econometrica 计量经济学": "0012-9682",
+    "REStud 经济研究评论": "0034-6527", "RFS 金融研究评论": "0893-9454",
+    "JFE 金融经济学": "0304-405X", "J Public Economics": "0047-2727",
+}
+
+for _jid, _jname, _jtier, _jlang, _jissn, _jurl, _jfeed, _jwhy in _RADAR_JOURNALS_SEED:
+    _kind, _arg = _jfeed
+    if _kind == "crossref":
+        _u, _p = CROSSREF_API % _arg, "crossref"
+    elif _kind == "ajcass2":
+        _ref = urllib.parse.quote(_jurl, safe="")
+        _u = ("https://api.ajcass.com/api/SiteWebApi/GetCurrentPeriod?JournalID="
+              + _arg + "&ref=" + _ref)
+        _p = "ajcass2"
+    elif _kind == "ajcassmag":
+        _u, _p = _arg, "ajcassmag"
+    elif _kind == "cnki":
+        _u, _p = _arg, "cnki_portal"
+    elif _kind == "magtech":
+        _u, _p = _arg, "magtech"
+    elif _kind == "isc":
+        _u, _p = _arg, "isc_qk"
+    else:
+        _u, _p = _jurl, "html"
+    DEFAULT_SOURCES.append(S(
+        "jr_" + _jid, _jname, _u, _p, count=20,
+        enabled=(_kind != "none"),
+        note=("%s · %s" % (_jtier, _jwhy))[:80] + ("" if _kind != "none" else " · 需手动查看"),
+        cat="经济期刊"))
+
+# ---------------------------------------------------------------- V8.0.22：经济期刊分类全量接入
+# 用户要求：主界面「经济期刊」分类下的国内 / 国外期刊网址，也要进选题雷达的期刊库、并且进线索库。
+# 这些源在 DEFAULT_SOURCES 里已经配好成熟解析器（crossref / rss / ajcass / 站点专用），
+# 统一用 feed=("src", 源id)，由 run_parser 复用主程序抓取逻辑，不再重复写一套解析。
+_RADAR_TIER_GUESS = [
+    (("AER", "QJE", "JPE", "Econometrica", "REStud", "金融研究评论"), "国际顶刊"),
+    (("JFE", "J Public Economics", "J Development Economics", "J International Economics",
+      "Journal of Public Economics", "Journal of Development",
+      "Journal of International"), "国际权威"),
+    (("管理世界",), "国内顶刊"),
+    (("经济研究", "金融研究", "中国工业经济"), "国内权威"),
+]
+# 这些域名下的刊直接走英文词库（显示名里常带中文译名，不能按名称判语言）
+_RADAR_EN_HOSTS = ("crossref.org", "sciencedirect.com", "onlinelibrary.wiley.com",
+                   "tandfonline.com", "cambridge.org", "academic.oup.com", "springer.com",
+                   "jstor.org", "aeaweb.org", "dukeupress.edu")
+
+# 这些是「检索通道」而不是期刊本体：线索库另有 SciEngine 专属通道，放进期刊库只会重复抓取
+_RADAR_SRC_SKIP_LAB = ("econ_las", "econ_nstl", "econ_kd", "econ_sci")
+
+
+def _radar_guess_tier(name):
+    low = str(name or "").lower()
+    for keys, tier in _RADAR_TIER_GUESS:
+        for k in keys:
+            if k.lower() in low:
+                return tier
+    return "一般刊"
+
+
+def _radar_extra_journals():
+    """把主程序「经济期刊」分类里的源转成雷达期刊条目（26 本种子之外的补充）。"""
+    seed_ids = {"jr_" + j[0] for j in _RADAR_JOURNALS_SEED}
+    out = []
+    for s in DEFAULT_SOURCES:
+        if (s.get("cat") or "") != "经济期刊":
+            continue
+        if s["id"] in seed_ids:
+            continue
+        name = s.get("name") or s["id"]
+        tier = _radar_guess_tier(name)
+        host = urllib.parse.urlparse(s.get("url") or "").netloc.lower()
+        if any(h in host for h in _RADAR_EN_HOSTS):
+            lang = "en"
+        elif len(re.findall(r"[\u4e00-\u9fa5]", name)) >= 3:
+            lang = "zh"
+        else:
+            lang = "en"
+        out.append({
+            "id": "js_" + s["id"], "name": name, "tier": tier,
+            "tierW": _RADAR_TIER_W.get(tier, 0.5),
+            "lang": lang,
+            "issn": "", "url": s.get("url") or "", "feed": ["src", s["id"]],
+            "note": (s.get("note") or "")[:80],
+            "enabled": bool(s.get("enabled", True)),
+            "extra_core": [], "threshold": None, "cats": [],
+            "fromEconCat": True,
+        })
+    return out
+
 
 # ---------------------------------------------------------------- M9.2/V7.9.13：新增分类（M9.1 基础上清理失效源）
 # 数据格式：(分类名, [(源id, 显示名, 官网地址, 解析器, 备注), ...])
@@ -686,25 +1008,39 @@ _NEW_CATS = [
         ('macro_caixin', '财新', 'https://economy.caixin.com/', 'caixin', '经济频道·头条与要闻'),
         # V7.9.14：国资委从「产业赛道」迁入宏观政策
         ('ind_sasac', '国资委', 'http://www.sasac.gov.cn/', 'html', '重大产业项目·产业链'),
+        # V8.0.16：给科研线索库补官方「数据解读」与「养老服务政策」两个高价值源头
+        ('macro_stats_read', '统计局·数据解读', 'https://www.stats.gov.cn/sj/sjjd/', 'html',
+         '官方解读·居民收支/消费/人口（研究选题的高价值一手材料）'),
+        ('macro_mca', '民政部', 'https://www.mca.gov.cn/n152/n165/index.html', 'html',
+         '养老服务·社会救助·社会福利政策发布'),
     ]),
     ('前沿 AI', [
         ('ai_aiera', '新智元', 'https://aiera.com.cn/', 'html', '站点JS渲染·暂不可用', False),
         ('ai_infoq', 'InfoQ', 'https://www.infoq.cn/', 'html', 'AI 工程·技术落地'),
         ('ai_arxiv', 'arXiv', 'http://export.arxiv.org/rss/cs.AI', 'rss', '论文一手源头·官方RSS'),
-        ('ai_openreview', 'OpenReview', 'https://openreview.net/', 'html', '论文评审与前沿讨论'),
         ('ai_openai', 'OpenAI Blog', 'https://openai.com/news/rss.xml', 'rss', '官方研究与产品更新·换官方 RSS'),
         ('ai_google', 'Google AI Blog', 'https://blog.google/rss/', 'rss', '谷歌 AI 前沿·官方RSS'),
         ('ai_venturebeat', 'VentureBeat', 'https://venturebeat.com/', 'html', 'AI 产业分析'),
         ('ai_verge', 'The Verge', 'https://www.theverge.com/', 'html', 'AI·产品动态'),
-        ('ai_mit', 'MIT Tech Review', 'https://www.technologyreview.com/', 'html', '长期技术趋势'),
+        # V8.1.4：Artificial Analysis 智力指数榜（用户 11-28 指定；首页榜单图为 JS 渲染，走浏览器渲染通道）
+        ('ai_aa', 'AA 智力指数榜', 'https://artificialanalysis.ai/', 'aa_index',
+         'Artificial Analysis 独立评测：领先大模型智力指数（Intelligence Index）排名，渲染抓取'),
+        # V8.1.2：AI 产品的官方更新类源从「Skill榜」迁入（用户 11-28 指定）
+        ('skill_claudecode', 'Claude Code 官方更新', 'https://claude.dev/rss.xml', 'rss',
+         'Anthropic 官方 Claude Code 团队博客：终端里的 AI 编程智能体，能读改代码、跑测试、管 git'),
+        ('skill_codex', 'OpenAI Codex 更新', 'https://openai.com/news/rss.xml', 'rss',
+         'OpenAI 官方动态：Codex 云端并行编程智能体，能同时处理多个任务并提交 PR'),
+        ('skill_opencode', 'OpenCode 版本发布', 'https://github.com/sst/opencode/releases.atom', 'gh_releases',
+         'OpenCode 开源终端 AI 编程智能体：不绑定特定模型，支持多会话与自定义 Agent（GitHub releases 源，带更新说明）'),
+        ('skill_grok', 'xAI Grok 更新', 'https://x.ai/news', 'html',
+         'xAI 官方：Grok 大模型及其 coding / agent 能力更新，实时联网、与 X 生态打通'),
     ]),
-    ('生物前沿', [
+    ('生物', [
         ('bio_nature', 'Nature', 'https://www.nature.com/', 'issn:0028-0836', '生命科学顶刊'),
         ('bio_science', 'Science', 'https://www.science.org/', 'issn:0036-8075', '综合科学前沿'),
         ('bio_cell', 'Cell', 'https://www.cell.com/', 'issn:0092-8674', '细胞与生命突破'),
         ('bio_frontiers', 'Frontiers in Cell Dev Bio', 'https://api.crossref.org/journals/2296-634X/works?rows=20&sort=published&order=desc', 'crossref', '开放获取生物医学·CellDevBio'),
         ('bio_bmc', 'BMC Biology', 'https://api.crossref.org/journals/1741-7007/works?rows=20&sort=published&order=desc', 'crossref', '生命科学期刊·BMCBiology'),
-        ('bio_geneng', 'GEN 生物技术', 'https://www.genengnews.com/', 'html', '站点屏蔽抓取·暂不可用', False),
         ('bio_stat', 'STAT News', 'https://www.statnews.com/', 'html', '医疗前沿深度'),
     ]),
     ('心理学刊', [
@@ -732,7 +1068,7 @@ _NEW_CATS = [
         ('real_guandian', '观点地产网', 'https://www.guandian.cn/', 'html', '地产与基建观点'),
         ('real_constructiondive', 'Construction Dive', 'https://www.constructiondive.com/feeds/news/', 'rss', '海外基建资讯·换 RSS'),
     ]),
-    ('能源电力', [
+    ('能源', [
         ('energy_nea', '国家能源局', 'https://www.nea.gov.cn/', 'html', '能源顶层政策与统计'),
         ('energy_cpnn', '中国能源新闻网', 'https://cpnn.com.cn/', 'html', '能源行业权威媒体'),
         ('energy_cp', '中国电力报', 'https://www.cpnn.com.cn/', 'html', '电力专业资讯'),
@@ -762,7 +1098,7 @@ _NEW_CATS = [
     ]),
     ('汽车产业', [
         ('auto_caam', '中国汽车工业协会', 'http://www.caam.org.cn/hyzx', 'html', '行业动态'),
-        ('auto_cnautonews', '中国汽车报网', 'http://www.cnautonews.com/', 'html', '站点改版·暂不可用', False),
+        ('auto_cnautonews', '中国汽车报网', 'http://www.cnautonews.com/', 'cnautonews', '行业动态·官方数据接口', True),
         ('auto_dongchedi', '懂车帝', 'https://www.dongchedi.com/', 'html', '新车·新能源资讯'),
         ('auto_autohome', '汽车之家', 'https://www.autohome.com.cn/', 'html', '汽车垂直门户'),
         ('auto_pcauto', '太平洋汽车网', 'https://www.pcauto.com.cn/', 'html', '汽车垂直资讯'),
@@ -811,7 +1147,7 @@ _NEW_CATS = [
         ('neuro_molbrain', 'Molecular Brain', 'https://molecularbrain.biomedcentral.com/', 'issn:1756-6606', '分子脑科学'),
         ('neuro_brain', 'Brain', 'https://academic.oup.com/brain', 'issn:0006-8950', '神经病学顶刊'),
     ]),
-    ('物理天文刊', [
+    ('天文', [
         ('phys_natphys', 'Nature Physics', 'https://www.nature.com/nphys', 'issn:1745-2473', '物理顶刊'),
         ('phys_prl', 'Physical Review Letters', 'https://journals.aps.org/prl', 'issn:0031-9007', '物理顶刊'),
         ('phys_wulixb', '物理学报', 'https://api.crossref.org/journals/1000-3290/works?rows=20&sort=published&order=desc', 'crossref', '国内物理核心刊·CrossRef'),
@@ -858,7 +1194,7 @@ _NEW_CATS = [
         ('law_ajil', 'American Journal of International Law', 'https://www.asil.org/ajil', 'issn:0002-9300', '国际法顶刊'),
         ('law_icon', 'I·CON 国际宪法学杂志', 'https://www.ijcon.org/', 'issn:1474-2640', '宪法学'),
     ]),
-    ('城市规划刊', [
+    ('城规刊', [
         ('urban_us', 'Urban Studies', 'https://journals.sagepub.com/home/usj', 'issn:0042-0980', '城市研究顶刊'),
         ('urban_lup', 'Landscape and Urban Planning', 'https://www.journals.elsevier.com/landscape-and-urban-planning', 'issn:0169-2046', '景观与城市规划'),
         ('urban_cities', 'Cities', 'https://www.journals.elsevier.com/cities', 'issn:0264-2751', '城市研究'),
@@ -877,14 +1213,107 @@ _NEW_CATS = [
         ('pharm_jco', 'Journal of Clinical Oncology', 'https://ascopubs.org/journal/jco', 'issn:0732-183X', '肿瘤临床顶刊'),
         ('pharm_nrco', 'Nature Reviews Clinical Oncology', 'https://www.nature.com/nrclinonc', 'issn:1759-4774', '肿瘤综述顶刊'),
     ]),
+    # V8.0.27：分类改名「AI智能体Skill榜」→「Skill榜」；三个 404 官方博客换成可达源；
+    # 新增 skillhub.cn 付费榜与星榜（走官方 API，带中文一句话简介）。
+    # 与「资源」分类里的「GitHub今日上升」(since=daily) 不同，本分类以 weekly 周榜 + skill 生态为主。
+    # 备注(note) 会作为标题后的小字介绍显示，让不熟项目的人一眼看懂用途。
+    ('Skill榜', [
+        ('skill_gh_week', 'GitHub 技能周上升榜', 'https://github.com/trending?since=weekly', 'github',
+         'GitHub 本周新增 Star 最多的仓库，coding agent / skill 类项目的周度上升榜（区别于"今日上升"）'),
+        ('skill_hf', 'Hugging Face 技能热榜', 'https://huggingface.co/blog/feed.xml', 'rss',
+         'Hugging Face 官方博客：开源 agent / skill 框架、本地部署与模型评测的最新动态'),
+        ('skill_skillhub_pay', 'SkillHub Pay Skill 榜', 'https://skillhub.cn/skills?sortBy=score&paid=paid', 'skillhub',
+         'SkillHub 收费技能评分榜：专业能力发布为可调用、可支付的服务，按综合评分排序（官方 API，含中文简介）'),
+        ('skill_skillhub_stars', 'SkillHub 星榜', 'https://skillhub.cn/skills?sortBy=stars', 'skillhub',
+         'SkillHub 全部技能按 Star 排序的人气榜（24 万+技能，官方 API，含中文一句话简介）'),
+        # ---- V8.1.2：ModelScope + 3 个 Agent 竞技场从「Agent」分类迁入（该分类删除）。
+        #      这 4 个源在上方 S() 清单里定义（cat 已改 Skill榜），此处不再重复登记。 ----
+        # ---- V8.1.2：LinklyAI best-skills 官方数据仓（汇总 skills.sh / ClawHub / 腾讯 SkillHub / GitHub，
+        #      直接吃 CSV 原始数据，带 description_zh 中文一句话简介；页面对应 linkly.ai/zh/skills） ----
+        ('skill_best_installs', 'Best Agent Skills 安装量榜', 'https://raw.githubusercontent.com/LinklyAI/best-skills/main/data/latest/rankings/top-installs.csv', 'linkly_csv',
+         '跨平台安装量/下载量排名（skills.sh + ClawHub + SkillHub 三口径合计）'),
+        ('skill_best_trending', 'Best Agent Skills 本周趋势榜', 'https://raw.githubusercontent.com/LinklyAI/best-skills/main/data/latest/rankings/trending-7d.csv', 'linkly_csv',
+         '本周安装增长排名（skills.sh 本周增长口径，非全平台统一周下载榜）'),
+        ('skill_best_repos', 'Best Agent Skills 收藏星标榜', 'https://raw.githubusercontent.com/LinklyAI/best-skills/main/data/latest/rankings/top-repos.csv', 'linkly_csv',
+         'GitHub Star 排名：技能仓库人气榜，带 1 日新增星与 7 日排名变化'),
+        ('skill_best_buzz', 'Best Agent Skills 社区热度榜', 'https://raw.githubusercontent.com/LinklyAI/best-skills/main/data/latest/rankings/social-buzz.csv', 'linkly_csv',
+         '最近 7 天社区讨论热度（X 提及 + Hacker News + Bluesky + GitHub 话题综合）'),
+        ('skill_best_all', 'Best Agent Skills 全量数据', 'https://github.com/LinklyAI/best-skills', 'gh_commits',
+         'LinklyAI best-skills 数据仓：每日更新全量 CSV（GitHub 提交流，看数据更新动态）'),
+        # ---- V8.1.2：国外 AI 编程智能体 Skill 榜 ----
+        ('skill_skillssh', 'Skills.sh 技能排行榜', 'https://skills.sh/', 'skillssh',
+         'skills.sh 安装量总榜：Claude Code / Codex / Cursor 等 agent 技能安装排名'),
+        ('skill_skillssh_tr', 'Skills.sh 本期趋势榜', 'https://skills.sh/trending', 'skillssh',
+         'skills.sh 近期热门技能趋势（官方页面直接解析）'),
+        ('skill_openskills', 'Open Skills 技能排行榜', 'https://openskills.app/skills', 'openskills',
+         'Open Skills：Claude / Codex / Cursor 技能榜，区分累计安装与本周增长，每项带安全审计'),
+        ('skill_devsly', 'DevSly AI Skills 排行榜', 'https://devsly.io/best-skills?view=ranking', 'devsly',
+         'DevSly：GitHub 技能仓库排行（Star 口径，带 30 天增长）'),
+        ('skill_skillsnav', 'SkillsNav 技能排行榜', 'https://skillsnav.net/', 'skillsnav',
+         'SkillsNav：全部/每日/每周/每月趋势的技能导航榜'),
+        ('skill_hotskills', 'HotSkills 技能热度榜', 'https://hotskills.dev/atom.xml', 'rss',
+         'HotSkills：Star、7 天增长、热度综合排名（官方 atom feed）'),
+        # ---- V8.1.2：中国 AI 智能体 Skill 榜 ----
+        ('skill_skillhub_home', '腾讯 SkillHub 技能市场', 'https://skillhub.cn/', 'skillhub',
+         'SkillHub 技能市场首页人气榜（官方 API，含中文一句话简介）'),
+        ('skill_skillhub_top', '腾讯 SkillHub 下载量排行', 'https://api.skillhub.cn/api/skills/top', 'skillhub_top',
+         'SkillHub 官方下载量排行接口（/api/skills/top，含中文简介）'),
+        ('skill_skillhubnews', 'SkillHub.news 全球技能榜', 'https://www.skillhub.news/', 'skillhubnews',
+         'SkillHub.news：全球 Skill / GitHub / 中国技能综合排行（公开目录数据）'),
+        ('skill_shendeng', '神灯 AI 热点 Skill 榜', 'https://shendeng.news/feed.xml', 'rss',
+         '神灯AI热点·官方 RSS 精选：中文 AI / 技能生态热点日报（技能榜页面 JS 渲染，走官方 feed）'),
+        # ---- V8.1.2：ClawHub / OpenClaw 技能榜 ----
+        ('skill_clawhub', 'ClawHub 技能市场', 'https://clawhub.ai/api/v1/skills?limit=25', 'clawhub',
+         'ClawHub 全部 AI Agent Skills（OpenClaw 生态官方市场，官方 API）'),
+        ('skill_clawhub_dl', 'ClawHub 下载量榜', 'https://clawhub.ai/api/v1/skills?sort=downloads&limit=25', 'clawhub',
+         'ClawHub 按下载量排序的技能排行（官方 API）'),
+        ('skill_clawhub_tr', 'ClawHub 热门趋势榜', 'https://clawhub.ai/api/v1/trending', 'clawhub',
+         'ClawHub 热门技能趋势（24h 下载增长 + 生命周期安装量，官方 API）'),
+        ('skill_topclawhub', 'Top ClawHub Skills', 'https://topclawhubskills.com/', 'topclaw',
+         'Top ClawHub Skills：下载量、安装量、Star、每日增长的第三方周度盘点'),
+        ('skill_clawtrends', 'ClawHub Rising Skills', 'https://clawhubtrends.com/rising.html', 'clawtrends',
+         'ClawHub 上升技能榜：下载增量 / 日均下载 / 增速（静态页可直接解析）'),
+    ]),
 ]
 
 
 
 # 隐藏分类：侧边栏不显示、源默认关闭不抓取（用户 11-17 指定）
-HIDDEN_CATS = ('前沿 AI', '生物前沿', '心理学刊', '历史深度', '能源电力', '创业投融资', '学术顶刊',
-               '汽车产业', '材料科学刊', '公共卫生刊', '神经科学刊', '物理天文刊', '化学化工刊',
-               '农林食品刊', '计算机理论刊', '法学与治理刊', '药学与药理刊')   # V8.0.0：共 17 个
+HIDDEN_CATS = ('公共卫生刊', '神经科学刊', '化学化工刊', '农林食品刊', '计算机理论刊', '法学与治理刊', '药学与药理刊', '材料科学刊', '环境生态刊', '医学顶刊')   # V8.1.11：按作者 EXE 当前隐藏清单（其余分类用户已恢复显示）
+
+# ===== V8.1.8 一次性数据迁移常量（按用户 2026-12-01 文档要求）=====
+# 宏观政策下的内置源 id（用户配置里被误归到「政策」，需恢复回「宏观政策」）
+_MACRO_SRC_IDS = frozenset((
+    "macro_gov", "macro_ndrc", "macro_pbc", "macro_mof", "macro_cctv",
+    "macro_yicai", "macro_caixin", "ind_sasac", "macro_stats_read", "macro_mca"))
+# 楼市基建专属源 id（删除分类时这些源随之删除；兼具「政策」的源只摘掉楼市基建标签）
+_LOUSHI_SRC_IDS = frozenset((
+    "real_mohurd", "real_mohurdic", "real_fangchan", "real_leju",
+    "real_guandian", "real_constructiondive"))
+_CAT_RENAME_818 = {"白嫖": "优惠白嫖"}   # 白嫖 → 优惠白嫖
+
+# V8.1.9：历史版本反复 JSON 序列化把分类写成 '["[\'综合\']"]' 这种噪声串，
+# 且遗留一批「旧名空分类」（物理天文刊/AI智能体Skill榜/政策…），它们的源早已归位到新名。
+# 清洗时统一走这张别名表，保证「同中文名合并 + 纯文字分类名」。
+_CAT_ALIAS_819 = {
+    "物理天文刊": "天文", "AI智能体Skill榜": "Skill榜", "生物前沿": "生物",
+    "能源电力": "能源", "城市规划刊": "城规刊", "白嫖": "优惠白嫖",
+    "政策": "宏观政策",          # V8.1.8 已把宏观政策源从「政策」归位，残留空分类并入
+    # 历史截断名（CAT_MAX 截断后再被拷贝产生的残次品）→ 归回完整名
+    "前沿 A": "前沿 AI", "Skill": "Skill榜",
+    "计算机理论": "计算机理论刊", "法学与治理": "法学与治理刊",
+    "药学与药理": "药学与药理刊",
+}
+
+
+def clean_cat_tokens(raw):
+    """把一个（可能被噪声污染的）分类字段拆成干净的纯文字分类名列表。"""
+    out = []
+    for name in split_cat(raw):
+        name = _CAT_ALIAS_819.get(name, name)
+        if name and name not in out and name not in DROP_CATS:
+            out.append(name)
+    return out
 
 _NEW_SRC_IDS = set()
 for _c, _rows in _NEW_CATS:
@@ -904,6 +1333,602 @@ for _c, _rows in _NEW_CATS:
         DEFAULT_SOURCES.append(S(_sid, _nm, _u, _p, count=20,
                                  enabled=(not _hid) and (not _off),
                                  note=_note, cat=_c))
+# V8.0.22：源 id → 源定义（雷达 / 线索库的「经济期刊」通道按 id 复用主程序解析器）
+_SRC_BY_ID = {s["id"]: s for s in DEFAULT_SOURCES}
+
+# ===== V8.1.9：设计者本机 EXE 的 402 个新闻源 + 35 个分类，烘焙为内置默认 =====
+# 全新安装即得到与作者 EXE 完全一致的源清单；老用户不触发（PRESET_VER 不随发版升级），
+# 其自定义源/分类/隐藏与恢复显示状态一律保留。分类名已清洗为纯文字（无 [''] 噪声）。
+_BAKED_819_B64 = (
+    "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"
+)
+
+
+def _load_baked_819():
+    import base64 as _b64, gzip as _gz
+    try:
+        return json.loads(_gz.decompress(_b64.b64decode("".join(_BAKED_819_B64))).decode("utf-8"))
+    except Exception as _e:
+        log("载入内置源清单失败: %r" % (_e,))
+        return None
+
+
+_EXAM_NAV_B64 = (
+    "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"
+)
+
+def _load_exam_nav():
+    """V8.1.12：内置「职业考试」导航数据（12 分类 199 条入口 + 分类详解），
+    数据版本 2026-12-01。gzip+base64 烘焙，三端无需联网即可用。"""
+    import base64 as _b64, gzip as _gz
+    try:
+        return json.loads(_gz.decompress(_b64.b64decode("".join(_EXAM_NAV_B64))).decode("utf-8"))
+    except Exception as _e:
+        log("载入职业考试导航数据失败: %r" % (_e,))
+        return None
+
+
+EXAM_NAV_DATA = _load_exam_nav()
+
+_BAKED_SOURCES_819 = _load_baked_819()
+if _BAKED_SOURCES_819:
+    DEFAULT_SOURCES = _BAKED_SOURCES_819
+    _SRC_BY_ID = {s["id"]: s for s in DEFAULT_SOURCES}
+    CATS = ["综合", "科技", "财经", "小说", "经济期刊", "医学顶刊", "开源", "娱乐", "社区", "天文", "前沿 AI", "材料科学刊", "环境生态刊", "公共卫生刊", "神经科学刊", "化学化工刊", "农林食品刊", "计算机理论刊", "法学与治理刊", "药学与药理刊", "心理学刊", "历史深度", "创业投融资", "汽车产业", "Skill榜", "学术顶刊", "城规刊", "能源", "优惠白嫖", "推广", "游戏", "资源", "生物", "运动科学", "宏观政策"]
+# V8.1.11：内置分类全集——_refresh_builtins 只在源分类全部属于此集合时才
+# 跟随内置清单更新；用户改名后的自定义分类不在此集合 → 永不被覆盖
+_BUILTIN_CAT_SET = frozenset(CATS)
 # M5.6/V7.3：官方下架的源（用户点名去除）；任何旧配置里残留的都会在加载时被清掉
 _REMOVED_SRC = frozenset(["smzdm", "xueqiu", "cls", "cls_news", "iqiyi", "youpin", "360hot",
                           "erj", "jryj", "cie",          # V7.9.3：这三个已换成 econ_* 专用解析源
@@ -913,6 +1938,95 @@ _REMOVED_SRC = frozenset(["smzdm", "xueqiu", "cls", "cls_news", "iqiyi", "youpin
 # M8.4：原来「抓不到但挂着」的那批源已被用户点名删除（见 REMOVED_SOURCES），
 # 清单清空；保留这个集合给以后需要强制停用的源用。
 _FORCE_OFF = frozenset()
+
+
+def _norm_watchlists(raw):
+    """V8.1：清洗「我的关注」清单配置（旧客户端/云同步塞进来的脏数据一律压平）。
+    返回 (清洗后的清单, 是否有变化)。最多 20 个清单、每清单 200 个关键词。"""
+    if not isinstance(raw, list):
+        return [], True
+    out, changed, used_ids = [], False, set()
+    for l in raw:
+        if not isinstance(l, dict):
+            changed = True
+            continue
+        name = str(l.get("name") or "").strip()[:24]
+        if not name:
+            changed = True
+            continue
+        wid = str(l.get("id") or "").strip()[:40]
+        if not wid or wid in used_ids or wid.startswith("@"):
+            wid = "w%x%d" % (int(time.time() * 1000) % 0xffffffffff, len(out))
+            changed = True
+        used_ids.add(wid)
+        mode = l.get("mode") if l.get("mode") in ("filter", "pin") else "filter"
+        if l.get("mode") != mode:
+            changed = True
+        enabled = bool(l.get("enabled", True))
+        if l.get("enabled") is not None and not isinstance(l.get("enabled"), bool):
+            changed = True
+        cats = []
+        if isinstance(l.get("cats"), list):
+            cats = [str(c).strip()[:24] for c in l["cats"]
+                    if isinstance(c, str) and str(c).strip()][:12]
+        kws = []
+        if isinstance(l.get("kws"), list):
+            for kw in l["kws"]:
+                if isinstance(kw, dict):
+                    k = str(kw.get("k") or "").strip()[:40]
+                    if not k:
+                        changed = True
+                        continue
+                    try:
+                        w = max(1, min(9, int(kw.get("w") or 1)))
+                    except Exception:
+                        w, changed = 1, True
+                    if kws.append({"k": k, "w": w}) and len(kws) >= 200:
+                        break
+                elif isinstance(kw, str) and kw.strip():
+                    if kws.append({"k": kw.strip()[:40], "w": 1}) and len(kws) >= 200:
+                        break
+                else:
+                    changed = True
+        nl = {"id": wid, "name": name, "enabled": enabled,
+              "mode": mode, "cats": cats, "kws": kws}
+        if len(kws) < len(l.get("kws") or []):
+            changed = True
+        out.append(nl)
+        if len(out) >= 20:
+            changed = True
+            break
+    return out, changed or len(out) != len(raw)
+
+
+# V8.1：主流大厂 LLM 接口预设（全部 OpenAI 兼容 chat/completions 协议，一个客户端通吃）。
+# API Key 永远不硬编码、不进配置云同步，只存本机 llm_keys.json，由用户自己在设置里填。
+LLM_PRESETS = {
+    "zhipu":    {"name": "智谱 GLM",        "base": "https://open.bigmodel.cn/api/paas/v4",
+                 "models": ["glm-4-flash", "glm-4-air", "glm-4-plus"],
+                 "note": "open.bigmodel.cn 注册即送额度；glm-4-flash 免费，晨报任务够用"},
+    "kimi":     {"name": "Kimi（月之暗面）", "base": "https://api.moonshot.cn/v1",
+                 "models": ["moonshot-v1-8k", "moonshot-v1-32k", "moonshot-v1-128k"],
+                 "note": "platform.moonshot.cn 注册（与 Kimi App 会员是两套账号）；按量计费，本任务每天几分钱"},
+    "deepseek": {"name": "DeepSeek",        "base": "https://api.deepseek.com/v1",
+                 "models": ["deepseek-chat", "deepseek-reasoner"],
+                 "note": "platform.deepseek.com 注册；便宜量大"},
+    "qwen":     {"name": "通义千问",        "base": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+                 "models": ["qwen-turbo", "qwen-plus", "qwen-max"],
+                 "note": "阿里云百炼 bailian.console.aliyun.com 开通"},
+    "doubao":   {"name": "豆包（火山方舟）", "base": "https://ark.cn-beijing.volces.com/api/v3",
+                 "models": ["doubao-1-5-pro-32k-250115"],
+                 "note": "火山引擎控制台开通模型后，模型名填接入点 ID 或模型版本号"},
+    "hunyuan":  {"name": "腾讯混元",        "base": "https://api.hunyuan.cloud.tencent.com/v1",
+                 "models": ["hunyuan-turbos-latest", "hunyuan-lite"],
+                 "note": "console.cloud.tencent.com/hunyuan 开通；hunyuan-lite 免费"},
+    "openai":   {"name": "OpenAI GPT",      "base": "https://api.openai.com/v1",
+                 "models": ["gpt-4o-mini", "gpt-4o"],
+                 "note": "需海外网络与海外卡；国内环境建议优先用上面几家"},
+    "custom":   {"name": "自定义（OpenAI 兼容）", "base": "",
+                 "models": [],
+                 "note": "任何兼容 OpenAI chat/completions 协议的服务（Ollama、vLLM、中转站等）"},
+}
 
 
 DEFAULT_SETTINGS = {
@@ -926,6 +2040,7 @@ DEFAULT_SETTINGS = {
     "bgOpacity": 0.14,
     "closeAction": "tray",   # tray=关闭退到托盘, exit=直接退出
     "ttsRate": 1.25,
+    "ttsEngine": "auto",     # V8.0.10：朗读音色 auto=智能 / piper=小雅离线女声 / sapi=系统 / edge=在线 / web=浏览器
     "sortAgg": "heat",
     "openMode": "app",
     # V8.0.6：浏览器选择——daily=日常浏览器（正常 profile，插件/书签全在，推荐）
@@ -933,6 +2048,8 @@ DEFAULT_SETTINGS = {
     "extBrowser": "daily",
     "extBrowserPath": "",    # 自定义浏览器 exe 完整路径
     "showOnlyOk": False,     # V8.0.8：默认关闭（开着会把暂时失败的源整条藏起来，侧栏就找不到）
+    "_v809okoff": False,     # V8.0.9：一次性迁移标记（把老配置里的 showOnlyOk 关掉）
+    "_v809tr": False,        # V8.0.9：一次性迁移标记（旧的「整页翻译显示」归零，统一走标题翻译）
     "startupCheck": True,    # 启动时强制刷新并自动隐藏失败源
     "accent": "",            # 主题配色：空=经典红 / blue / green / violet / cyan / rose / amber
     "translate": "off",      # V7.9.14：翻译默认关闭
@@ -954,12 +2071,73 @@ DEFAULT_SETTINGS = {
     "adWarm": "你的支持，是我一直更新下去的最大动力 ❤",
     "adWarmSub": "如果这里的内容帮到了你，也欢迎把这块位置留给值得被看见的产品。",
     "adTitle": "作者其他软件 · 美拍姿势库（安卓 APK）",
-    "adDesc": "1700+ 宫格图片，拒绝拍照尴尬，记录每一份美好。",
+    "adDesc": "1700+ 宫格图片，拒绝拍照尴尬，记录每一份美好。仅供个人学习拍照使用，禁止商业推广及营收。",
     "adUrl": "https://pan.baidu.com/s/5gZ0hq4QQPHVSmFj_XYwnnA",
     "adContact": "Q&V：460275097",
+    # V8.1.13：推广位多条化——除上面的主推广（兼容老字段）外，可挂更多推广卡片。
+    # 每项 {"tag":"作者其他软件","title":...,"desc":...,"url":...,
+    #       "extra":{"label":"素材资源网","url":"https://..."}}  extra 可空
+    "adItems": [
+        {"tag": "作者其他软件", "title": "美拍姿势库（安卓 APK）",
+         "desc": "1700+ 宫格图片，拒绝拍照尴尬，记录每一份美好。仅供个人学习拍照使用，禁止商业推广及营收。",
+         "url": "https://pan.baidu.com/s/5gZ0hq4QQPHVSmFj_XYwnnA", "extra": None},
+        {"tag": "作者其他软件", "title": "中文朗读模型试听台（exe桌面端）",
+         "desc": "粘贴仓库地址、等它自动下载并识别引擎、点试听。",
+         "url": "https://pan.baidu.com/s/5TFZIR8ifAsQIIMlYcl2KWQ", "extra": None},
+        {"tag": "推荐", "title": "行测真题图鉴软件（exe桌面端）",
+         "desc": "2016 至 2026 年国考省考合集资料，附离线刷题软件。",
+         "url": "https://pan.quark.cn/s/f10b5ec8081d#/list/share",
+         "extra": {"label": "素材资源网", "url": "https://www.sucaizy.com/"}},
+    ],
     # V8.0.5：题目缓存（AI 数据源）——每天一个文件夹，JSONL 逐行落盘，可被 AI/智能体直接读取分析
     "titlesDir": "",         # 题目缓存根目录，空=默认 data_dir()/titles
     "titlesKeep": 30,        # V8.0.8：历史保留天数，默认 30 天；0=永久保留（可选 30/90/365）
+    # ---------------- V8.1：我的关注 + AI 研究台 ----------------
+    # 我的关注：多清单关键词权重过滤。每条 {"id","name","enabled","mode","cats","kws"}
+    #   mode: "filter"=只看命中条目 / "pin"=命中置顶、其余保留
+    #   cats: 作用范围（分类清单，空=全部分类）；kws: [{"k":关键词,"w":权重1-5}]
+    "watchLists": [],
+    # LLM 接口（API Key 存本机 llm_keys.json，不进配置、不跟云同步、不进 /api/config）
+    "llmProvider": "zhipu",  # 预设 id，见 LLM_PRESETS
+    "llmBase": "",           # 接口地址（空=用预设默认；provider=custom 时必填）
+    "llmModel": "",          # 模型名（空=用预设默认第一个）
+    "llmTemp": 0.5,          # 温度 0~1（全局默认；任务级温度见 llmTasks）
+    # V8.0.23：设置页六组信息架构（A 接口 / B 任务 / C 提示词 / D 质量 / E 隐私 / F 定时）
+    "llmTasks": None,        # 8 个任务表 [{id,on,model,temp,maxN}]（None=首次取默认）
+    "llmGates": None,        # 四道闸 {evidence,numbers,assertion,schema}
+    "llmSend": None,         # 发送范围 {title,summary,fulltext,notes,theme}
+    "llmPrompts": None,      # 提示词版本库 {task:{cur,ver,hist}}
+    "llmDailyCap": 300,      # 每日调用上限；超限转「延后执行」而非失败
+    "briefPick": "all",      # 三份简报只跑哪份：all / morning / daily / weekly
+    "researchDir": "",       # 研究工作台根目录，空=默认 data_dir()/研究工作台
+    # 定时任务（晨报 / 周综述）
+    "reportEnabled": True,   # 定时自动生成开关
+    "reportMorning": "07:30",        # 每日晨报生成时间 HH:MM
+    "reportWeeklyDay": 6,            # 周综述星期：0=周一 … 6=周日（默认周六）
+    "reportWeeklyTime": "08:00",     # 周综述生成时间 HH:MM
+    # ---------------- V8.1.0：科研线索库（AI 研究台） ----------------
+    "labEnabled": True,              # 后台自动挖掘/生成简报
+    "labBriefTime": "20:00",         # 每日科研简报生成时间（晚间推送）
+    "labPush": True,                 # 打开软件时提醒当日简报（低打扰，只一次）
+    "labPushEvery": 1,               # 推送频率：1=每天 / 2=隔天 / 3=每三天
+    "labHarvest": True,              # V8.0.16：按词库核心词做定向检索（热榜源没有学术/政策内容时保底）
+    "labHarvestN": 3,                # 每个词库每次检索几个核心词（1~4）
+    "labJournals": True,             # V8.0.22：期刊库通道——经济期刊分类下的国内/国外期刊也进线索库
+    "labJournalEvery": 7,            # V8.0.24：期刊通道间隔（天）。期刊是慢流，周推比日推贴合
+    # ---- V8.0.24：文献卡数据源（Crossref / OpenAlex）----
+    "litMailto": "",                 # 礼貌池邮箱；空则两家直接跳过并在界面提示
+    "litCacheDays": 90,              # 缓存有效期（被引数允许陈旧）
+    "litWorkers": 2,                 # 并发上限 3，别跟新闻源抢
+    "litAbsFallback": "s2",          # 摘要为空时先问谁：s2 / none
+    # ---- V8.0.25 [27] 默认值全表（md 4.8，写进代码；用户只改"每天几条"）----
+    "labDailyTarget": 5,             # 每日目标条数（滑块值，阈值由它自动校准）
+    "briefMorningCap": 12,           # 晨报上限：总计 12（每方向 ≤3）
+    "litAbstractTtlDays": 730,       # 摘要缓存 24 个月
+    "newsWorkers": 4,                # 并发：新闻 4
+    "journalWorkers": 2,             # 并发：期刊 2
+    "labFetchTime": "07:10",         # 期刊/新闻抓取时间
+    # （晨报 07:30 / 周报周日 08:00 用上面的 reportMorning / reportWeeklyDay / reportWeeklyTime）
+    "labWizardDone": False,          # 首启三步向导是否完成
 }
 
 
@@ -967,7 +2145,9 @@ DEFAULT_SETTINGS = {
 # 纯标准库 HTTP 客户端：邮箱注册/登录/验证码/找回密码 + 配置 JSON 云同步
 # 接口文档：https://docs.cloudbase.net/http-api/auth/*
 CB_ENV = "quickest-ocelot-d9fti0mr03ae447f"
-CB_BASE = "https://%s.api.tcloudbasegateway.com" % CB_ENV
+# V8.1.15：默认走自建服务器（用户配置/账号/反馈上云到自己的 VPS）。
+# REBANG_CLOUD_BASE 可覆盖：①回滚到腾讯云 = https://%s.api.tcloudbasegateway.com ②本地调试。
+CB_BASE = os.environ.get("REBANG_CLOUD_BASE") or "http://198.44.11.254/cb"
 # 匿名访问（反馈提交/公开列表）用的 publishable key（公开性质，可随客户端分发）
 CB_PUBKEY = (
     "eyJhbGciOiJSUzI1NiIsImtpZCI6IjNhNDAwMWE4LTEzMWItNDM4My1iZDY1LTQ2YmQ5OGM3N2UwZCJ9."
@@ -977,7 +2157,33 @@ CB_PUBKEY = (
 AUTH_PATH = os.path.join(data_dir(), "热榜助手账号.json")
 FEEDBACK_ADMIN_EMAIL = "460275097@qq.com"   # 管理员：登录此邮箱可审核建议/反馈、改推广位
 # V7.9.4：推广位（推荐页广告）只允许作者改。这些字段存服务端，所有客户端只读。
-AD_KEYS = ("adStyle", "adWarm", "adWarmSub", "adTitle", "adDesc", "adUrl", "adContact")
+AD_KEYS = ("adStyle", "adWarm", "adWarmSub", "adTitle", "adDesc", "adUrl", "adContact", "adItems")
+
+
+def _clean_ad_items(raw):
+    """V8.1.13：清洗推广位多条清单（脏数据压掉，最多 12 条）。"""
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for it in raw[:12]:
+        if not isinstance(it, dict):
+            continue
+        title = str(it.get("title") or "").strip()[:80]
+        url = str(it.get("url") or "").strip()[:300]
+        if not title or not url:
+            continue
+        extra = it.get("extra") if isinstance(it.get("extra"), dict) else None
+        ex = None
+        if extra:
+            lab = str(extra.get("label") or "").strip()[:20]
+            eurl = str(extra.get("url") or "").strip()[:300]
+            if lab and eurl:
+                ex = {"label": lab, "url": eurl}
+        out.append({"tag": str(it.get("tag") or "").strip()[:20],
+                    "title": title,
+                    "desc": str(it.get("desc") or "").strip()[:200],
+                    "url": url, "extra": ex})
+    return out
 
 
 _ADMIN_CACHE = {"ts": 0.0, "ok": False}
@@ -1005,9 +2211,18 @@ def is_admin():
 
 
 def ad_block():
-    """推广位内容（作者在服务端设定，所有客户端拉取同一份）"""
+    """推广位内容（作者在服务端设定，所有客户端拉取同一份）。
+    V8.1.13：adItems 为多条推广卡片；为空时回退用主推广字段拼一条，老数据不丢。"""
     s = CFG.settings or {}
-    return {k: s.get(k, DEFAULT_SETTINGS.get(k, "")) for k in AD_KEYS}
+    out = {k: s.get(k, DEFAULT_SETTINGS.get(k, "")) for k in AD_KEYS}
+    items = _clean_ad_items(out.get("adItems"))
+    if not items:
+        items = [{"tag": "作者其他软件", "title": out.get("adTitle") or "",
+                  "desc": out.get("adDesc") or "", "url": out.get("adUrl") or "",
+                  "extra": None}]
+        items = [i for i in items if i["title"] and i["url"]]
+    out["adItems"] = items
+    return out
 
 
 def _cb_headers(token=None, extra=None):
@@ -2059,7 +3274,9 @@ class Config:
             return
         raw_st = raw.get("settings") or {}
         for k, v in raw_st.items():
-            if k in DEFAULT_SETTINGS:
+            # V8.1.11：内部迁移标记（_v8110catfix/_v818mig/_v812hidden…）必须一起读回，
+            # 否则每次启动标记丢失 → 一次性迁移每次重跑 → 用户改的分类名被强制回滚。
+            if k in DEFAULT_SETTINGS or (isinstance(k, str) and k.startswith("_")):
                 self.settings[k] = v
         if "qrImage" not in raw_st and DEFAULT_SETTINGS.get("qrImage"):
             # 旧配置升级：补上内置收款码（用户清除后不会恢复）
@@ -2083,6 +3300,17 @@ class Config:
             _tk = 30
         if _tk not in (0, 30, 90, 365):
             _tk = 30
+        # V8.0.9：翻译显示方式改成只看「英文标题翻译显示」，旧的 pageTrans（关/全中文/中英双显）归零
+        if not self.settings.get("_v809tr"):
+            self.settings["pageTrans"] = ""
+            self.settings["_v809tr"] = True
+            self.save()
+        # V8.0.9：老配置里 showOnlyOk 往往是开启的，导致抓取失败的源在侧栏彻底消失、没法去修。
+        # 升级后一次性关掉（只关这一次，之后用户自己想开就开）。
+        if not self.settings.get("_v809okoff"):
+            self.settings["showOnlyOk"] = False
+            self.settings["_v809okoff"] = True
+            self.save()
         if _tk != self.settings.get("titlesKeep") or _td != self.settings.get("titlesDir"):
             self.settings["titlesKeep"] = _tk
             self.settings["titlesDir"] = _td
@@ -2107,6 +3335,24 @@ class Config:
             self.sources = deep_copy(DEFAULT_SOURCES)
         self.favorites = raw.get("favorites") or []
         self.history = raw.get("history") or []
+        # V8.1.9：分类数据自愈——在一切分类相关清洗之前先归一，避免下游用脏串判断。
+        # 无条件、幂等（不挂版本号），只改分类字符串，不动用户开关/隐藏/恢复/自建配置。
+        self._sanitize_cats_819()
+        # V8.1.10：一次性分类找回迁移——历史配置被反复序列化污染后，很多源的 cat
+        # 已被剥成纯「综合」（无噪声字符），常规自愈识别不出来。首次升级时按内置
+        # 干净映射全量恢复所有已知源的分类，只改 cat 字符串，不碰任何开关/隐藏/
+        # 恢复显示/收藏/校准。独立标记，只跑一次（不挂 PRESET_VER）。
+        if not self.settings.get("_v8110catfix"):
+            self._catfix_8110()
+            self.settings["_v8110catfix"] = 1
+            self.save()
+        # V8.1.11：一次性把源清单/顺序/分类对齐到作者 EXE 的内置清单。
+        # 老配置（含线上历史配置）源少、顺序乱、缺新源——按内置 409 源整体重建，
+        # 并按 id 保留用户的 enabled/top/calib/count/note 等个人改动；只跑一次。
+        if not self.settings.get("_v8111sync"):
+            self._sync_sources_8111()
+            self.settings["_v8111sync"] = 1
+            self.save()
         # M8.2：一次性摘掉「国际新闻」「币圈」两个分类（含隐藏清单里的记录）
         # 每次加载都无条件剔除（旧客户端保存设置时会把它们塞回来，所以不能只做一次）
         _c = strip_drop_cats(self.settings.get("cats"))
@@ -2120,6 +3366,38 @@ class Config:
         # V8.0.6：浏览器选择清洗（脏值回退 daily）
         if self.settings.get("extBrowser") not in ("daily", "sys", "edge", "chrome", "custom", "app"):
             self.settings["extBrowser"] = "daily"
+            self.save()
+        # V8.1：我的关注清单 / LLM 配置 / 定时报告清洗
+        _wl, _wch = _norm_watchlists(self.settings.get("watchLists"))
+        if self.settings.get("llmProvider") not in LLM_PRESETS:
+            self.settings["llmProvider"] = "zhipu"
+            _wch = True
+        try:
+            _lt = float(self.settings.get("llmTemp"))
+        except Exception:
+            _lt, _wch = 0.5, True
+        if not (0 <= _lt <= 1.5):
+            _lt, _wch = 0.5, True
+        self.settings["llmTemp"] = _lt
+        try:
+            _rd_i = int(self.settings.get("reportWeeklyDay"))
+        except Exception:
+            _rd_i, _wch = 6, True
+        if not (0 <= _rd_i <= 6):
+            _rd_i, _wch = 6, True
+        self.settings["reportWeeklyDay"] = _rd_i
+        for _rk, _rdef in (("reportMorning", "07:30"), ("reportWeeklyTime", "08:00")):
+            _rv = str(self.settings.get(_rk) or "")
+            if not re.fullmatch(r"\d{1,2}:\d{2}", _rv.strip()):
+                self.settings[_rk] = _rdef
+                _wch = True
+            else:
+                _hh, _mm = _rv.strip().split(":")
+                if not (0 <= int(_hh) <= 23 and 0 <= int(_mm) <= 59):
+                    self.settings[_rk] = _rdef
+                    _wch = True
+        if _wch:
+            self.settings["watchLists"] = _wl
             self.save()
         _ebp = str(self.settings.get("extBrowserPath") or "").strip()
         if _ebp != str(self.settings.get("extBrowserPath") or ""):
@@ -2182,6 +3460,195 @@ class Config:
             self.sources.sort(key=lambda s: _ord.get(s.get("id"), len(SOURCE_ORDER)))
             self.settings["orderVer"] = 1
             self.save()
+        # V8.1.8：一次性数据迁移（宏观政策源归位 / 白嫖改名 / 楼市基建删除）
+        if not self.settings.get("_v818mig"):
+            self._v818_migrate()
+            self.settings["_v818mig"] = 1
+            self.save()
+
+    def _sync_sources_8111(self):
+        """V8.1.11 一次性把源清单/顺序对齐到作者 EXE 内置清单（409 源）。
+        老配置（含线上历史配置）源少、顺序乱、缺新源——按内置清单整体重建，
+        按 id 保留用户个人改动（开关/置顶/条数/校准/备注），删除用户已删的源；
+        分类清单也对齐到内置 CATS（保留用户隐藏/恢复显示状态）。
+        只跑一次，独立标记 _v8111sync，不挂 PRESET_VER。"""
+        gone = set(self.settings.get("srcDeleted") or [])
+        old = {s.get("id"): s for s in self.sources if isinstance(s, dict)}
+        keep_fields = ("enabled", "top", "calib", "search_sel", "count", "note")
+        rebuilt = []
+        for d in DEFAULT_SOURCES:
+            sid = d.get("id")
+            if sid in gone:
+                continue
+            src = deep_copy(d)
+            o = old.get(sid)
+            if o:  # 保留用户对内置源的个人改动
+                for k in keep_fields:
+                    if k in o:
+                        src[k] = deep_copy(o[k])
+            rebuilt.append(src)
+        # 用户自建源（不在内置清单里）保留，追加到末尾
+        for sid, o in old.items():
+            if sid not in {s["id"] for s in rebuilt} and o.get("url"):
+                rebuilt.append(o)
+        self.sources = rebuilt
+        # 分类清单对齐内置 CATS（保留用户自建/隐藏/恢复）
+        base_cats = list(CATS)
+        extra = [c for c in (self.settings.get("cats") or [])
+                 if c not in base_cats and c not in DROP_CATS]
+        self.settings["cats"] = [c for c in base_cats if c not in DROP_CATS] + extra
+        log("V8.1.11 源清单对齐 EXE：%d 源 / %d 分类" % (len(self.sources), len(self.settings["cats"])))
+
+    def _catfix_8110(self):
+        """V8.1.10 一次性分类找回：把被污染成「综合」的源恢复成内置干净清单里的分类。
+        V8.1.11 双保险：只恢复 cat 为空或纯「综合」的源——用户已改成自定义分类名
+        （如「游乐园」）或改过多分类的源一律不碰，改名永远不被迁移覆盖。"""
+        fixed = 0
+        for s in self.sources:
+            cur = str(s.get("cat") or "").strip()
+            if cur and cur != "综合":       # 用户已改名/改过分组 → 不动
+                continue
+            ref = _SRC_BY_ID.get(s.get("id"))
+            if not ref or not ref.get("cat"):
+                continue
+            toks = clean_cat_tokens(ref["cat"]) or ["综合"]
+            newcat = ",".join(toks)
+            if newcat != cur:
+                s["cat"] = newcat
+                fixed += 1
+        log("V8.1.10 分类找回：按内置清单恢复 %d 个源的分类" % fixed)
+
+    def _sanitize_cats_819(self):
+        """清洗被反复 JSON 序列化污染的分类：把所有 cat 字段归一成纯文字分类名，
+        旧名空分类并入新名，同中文名去重合并。仅改分类字符串，不动任何开关。"""
+        st = self.settings
+        changed = False
+        # 1) 源上的 cat
+        # V8.1.9.1：被反复序列化污染的 cat（如 "['[\'..."）清洗后只剩空/综合，
+        # 这类必须回查内置干净映射 _SRC_BY_ID 恢复真实分类，否则会把几百个源
+        # 全挤进「综合」，表现为「其它分类内容消失」。查表只补被污染的源，
+        # 用户手工改过的干净分类一律不碰。
+        for s in self.sources:
+            raw = str(s.get("cat") or "")
+            toks = clean_cat_tokens(raw)
+            noisy = any(ch in raw for ch in "[]'\"\\")   # 原始串是否含序列化噪声
+            if noisy and (not toks or toks == ["综合"]):
+                ref = _SRC_BY_ID.get(s.get("id"))
+                if ref and ref.get("cat"):
+                    toks = clean_cat_tokens(ref.get("cat")) or ["综合"]
+            newcat = ",".join(toks) if toks else "综合"
+            if newcat != (s.get("cat") or ""):
+                s["cat"] = newcat
+                changed = True
+        # 2) 分类清单 / 隐藏 / 恢复：逐项拆噪声、别名归一、去重合并（保序）
+        for key in ("cats", "hideCats", "unhideCats"):
+            arr = st.get(key)
+            if not isinstance(arr, list):
+                continue
+            out = []
+            for c in arr:
+                for name in clean_cat_tokens(c):
+                    if name not in out:
+                        out.append(name)
+            if out != arr:
+                st[key] = out
+                changed = True
+        # 3) 关注清单的分类引用
+        wls = st.get("watchLists")
+        if isinstance(wls, list):
+            for w in wls:
+                if isinstance(w, dict) and isinstance(w.get("cats"), list):
+                    out = []
+                    for c in w["cats"]:
+                        for name in clean_cat_tokens(c):
+                            if name not in out:
+                                out.append(name)
+                    if out != w["cats"]:
+                        w["cats"] = out
+                        changed = True
+        # 4) 分类清单保底：综合 / 推广 必须在
+        cats = st.get("cats") or []
+        for base in ("综合", "推广"):
+            if base not in cats:
+                cats.append(base)
+                changed = True
+        if changed:
+            log("V8.1.9 分类清洗：噪声串归一 + 旧名空分类合并完成")
+            self.save()
+
+    def _v818_migrate(self):
+        """V8.1.8 一次性迁移（用户 2026-12-01 文档）：
+        1) 宏观政策内置源被误归到「政策」→ 改回「宏观政策」（恢复该分类下的源）
+        2) 分类「白嫖」→「优惠白嫖」（cats/hideCats/unhideCats/watchLists/sources.cat 全量同步）
+        3) 删除「楼市基建」分类：专属源删除，兼具其它分类的源只摘掉楼市基建标签
+        只跑一次；用独立标记 _v818mig，与 presetVer 解耦。"""
+        changed = False
+        st = self.settings
+
+        def _rename_in_list(key):
+            nonlocal changed
+            arr = st.get(key)
+            if not isinstance(arr, list):
+                return
+            out = []
+            for c in arr:
+                if c in _CAT_RENAME_818:
+                    out.append(_CAT_RENAME_818[c])
+                    changed = True
+                elif c in DROP_CATS:
+                    changed = True
+                else:
+                    out.append(c)
+            st[key] = out
+
+        # 1) 宏观政策源归位（只动这批内置 id，绝不超过用户其它「政策」源）
+        for s in self.sources:
+            sid = s.get("id")
+            if sid in _MACRO_SRC_IDS:
+                cs = split_cat(s.get("cat"))
+                if "宏观政策" not in cs:
+                    cs = [c for c in cs if c != "政策"] + ["宏观政策"]
+                    s["cat"] = join_cat(cs)
+                    changed = True
+
+        # 2) 白嫖 → 优惠白嫖（分类清单与各类隐藏/恢复记录）
+        for key in ("cats", "hideCats", "unhideCats"):
+            _rename_in_list(key)
+        # 关注清单里的分类引用
+        wls = st.get("watchLists")
+        if isinstance(wls, list):
+            for w in wls:
+                if isinstance(w, dict) and isinstance(w.get("cats"), list):
+                    wc = []
+                    for c in w["cats"]:
+                        if c in _CAT_RENAME_818:
+                            wc.append(_CAT_RENAME_818[c]); changed = True
+                        elif c in DROP_CATS:
+                            changed = True
+                        else:
+                            wc.append(c)
+                    w["cats"] = wc
+
+        # 3) 楼市基建：删专属源 / 摘标签；源级分类做改名+去下线分类
+        keep = []
+        for s in self.sources:
+            sid = s.get("id")
+            cs = split_cat(s.get("cat"))
+            # 白嫖改名（源级）
+            cs = [_CAT_RENAME_818.get(c, c) for c in cs]
+            if sid in _LOUSHI_SRC_IDS and all(c in DROP_CATS for c in cs if c):
+                changed = True          # 专属源：删掉
+                continue
+            cs = [c for c in cs if c not in DROP_CATS]
+            newcat = join_cat(cs)
+            if newcat != (s.get("cat") or ""):
+                s["cat"] = newcat
+                changed = True
+            keep.append(s)
+        self.sources = keep
+
+        if changed:
+            log("V8.1.8 迁移完成：宏观政策源归位 / 白嫖→优惠白嫖 / 删除楼市基建")
 
     @staticmethod
     def _norm_sources(srcs):
@@ -2205,6 +3672,16 @@ class Config:
             if sid in used:
                 sid += "_1"
             used.add(sid)
+            # V8.1.9.1：源 cat 被反复序列化污染（含 []'"\ 噪声）时，
+            # 先按 id 回查内置干净映射恢复真实分类，再 join_cat；
+            # 否则深度噪声串会被剥成空→兜底「综合」，导致几百源挤进综合、
+            # 其它分类内容消失。干净分类（用户手工改过）一律不查表。
+            _raw_cat = str(s.get("cat") or "")
+            if any(ch in _raw_cat for ch in "[]'\"\\"):
+                _ref = _SRC_BY_ID.get(sid)
+                if _ref and _ref.get("cat"):
+                    s = dict(s)
+                    s["cat"] = _ref["cat"]
             out.append({
                 "id": sid, "name": str(s.get("name") or "未命名")[:24],
                 "url": str(s["url"]).strip(), "parser": str(s.get("parser") or "auto"),
@@ -2264,14 +3741,85 @@ class Config:
             s["sel"], s["note"] = deep_copy(d["sel"]), d["note"]
             s["search"] = d["search"]
             s["name"] = d["name"]
-            # 分类统一由内置清单管理（用户要求：内置源跟着官方分类走）
-            s["cat"] = d.get("cat") or "综合"
+            # 分类跟内置清单走——但仅当用户没有自定义过：源当前分类名全部是
+            # 内置清单里的分类才覆盖；用户改名后的自定义分类（不在内置集合）
+            # 一律保留（V8.1.11：改名不能被版本升级回滚）
+            _cur_toks = split_cat(s.get("cat"))
+            if not _cur_toks or all(c in _BUILTIN_CAT_SET for c in _cur_toks):
+                s["cat"] = d.get("cat") or "综合"
             if not s.get("count"):
                 s["count"] = d["count"]
         # 版本升级时自动补上新增的内置源（用户删除过的不再补回）
+        # V8.1.4.1：新增源若其分类已被用户恢复显示（unhideCats），默认开启——
+        #           不能因为分类「名义上」在隐藏清单里就一律关掉（前沿 AI 就是用户恢复显示的）
+        _cat_ren_m = {"能源电力": "能源", "物理天文刊": "天文", "生物前沿": "生物", "城市规划刊": "城规刊"}
+        _hid_eff = set(self.settings.get("hideCats") or [])
+        for _c in (self.settings.get("unhideCats") or []):
+            if isinstance(_c, str):
+                _hid_eff.discard(_cat_ren_m.get(_c, _c))
+        for _c in HIDDEN_CATS:
+            if _c not in (self.settings.get("unhideCats") or []):
+                _hid_eff.add(_c)
         for d in DEFAULT_SOURCES:
             if d["id"] not in have and d["id"] not in gone:
-                self.sources.append(deep_copy(d))
+                _nd = deep_copy(d)
+                _dc = split_cat(_nd.get("cat"))
+                if _dc and not all(c in _hid_eff for c in _dc):
+                    _nd["enabled"] = True
+                self.sources.append(_nd)
+        # V8.1.4.1：ai_aa 在 8.1.4 首发时被「隐藏分类默认关闭」误关（用户的前沿 AI 是恢复显示的）；
+        #           此时还没有任何用户手动的开关动作，分类可见就补开一次
+        for _s in self.sources:
+            if _s.get("id") == "ai_aa":
+                _dc = split_cat(_s.get("cat"))
+                if _dc and not all(c in _hid_eff for c in _dc) and not _s.get("enabled"):
+                    _s["enabled"] = True
+        # V8.0.27：分类「AI智能体Skill榜」改名「Skill榜」——老配置的分类清单同步改名
+        cats = self.settings.get("cats")
+        if isinstance(cats, list) and "AI智能体Skill榜" in cats:
+            self.settings["cats"] = [c for c in cats if c != "AI智能体Skill榜"]
+            if "Skill榜" not in self.settings["cats"]:
+                self.settings["cats"].append("Skill榜")
+        # V8.1.2：分类改名 + Agent 分类删除 + 三个分类隐藏（用户 11-28 指定）
+        _cat_ren = {"能源电力": "能源", "物理天文刊": "天文", "生物前沿": "生物",
+                    "城市规划刊": "城规刊"}
+        cats = self.settings.get("cats")
+        if isinstance(cats, list):
+            _c2 = [_cat_ren.get(c, c) for c in strip_drop_cats(cats)]
+            self.settings["cats"] = []
+            for _c in _c2:                    # 改名后可能撞名，去重保序
+                if _c not in self.settings["cats"]:
+                    self.settings["cats"].append(_c)
+        for _s in self.sources:               # 源上的分类名同步改名；Agent 并入 Skill榜
+            _cs = split_cat(_s.get("cat"))
+            if not _cs:
+                continue
+            _cs2 = [_cat_ren.get(c, "Skill榜" if c == "Agent" else c) for c in _cs]
+            _seen2 = []
+            for _c in _cs2:
+                if _c not in _seen2:
+                    _seen2.append(_c)
+            _s["cat"] = ",".join(_seen2)
+        # Agent 分类随源一并消失；「Skill榜」保底存在（内置清单里一定有源）
+        if "Skill榜" not in self.settings["cats"]:
+            self.settings["cats"].append("Skill榜")
+        # V8.1.2 隐藏指令改为「一次性」：V8.1.8 起 PRESET_VER 不随发版递增，
+        # 且加独立标记，保证即使将来实现级升级需要重跑 _refresh_builtins，
+        # 也不会再次清掉用户「恢复显示」的记录（用户要求：更新后保留习惯配置，有记忆）。
+        if not self.settings.get("_v812hidden"):
+            _unh = list(self.settings.get("unhideCats") or [])
+            _ren = {"能源电力": "能源", "物理天文刊": "天文", "生物前沿": "生物", "城市规划刊": "城规刊"}
+            _unh = [_ren.get(c, c) for c in _unh if c != "Agent"]
+            for _c in ("能源", "创业投融资"):   # V8.1.8：楼市基建分类已删除，不再处理
+                if _c in _unh:
+                    _unh.remove(_c)
+            self.settings["unhideCats"] = _unh
+            _hid = list(self.settings.get("hideCats") or [])
+            for _c in ("能源", "创业投融资"):
+                if _c not in _hid:
+                    _hid.append(_c)
+            self.settings["hideCats"] = _hid
+            self.settings["_v812hidden"] = 1
 
     def save(self):
         with self._lock:
@@ -2290,8 +3838,19 @@ class Config:
     def update(self, data):
         if isinstance(data.get("settings"), dict):
             for k, v in data["settings"].items():
-                if k in DEFAULT_SETTINGS:
+                # V8.1.11：内部迁移标记随提交保留（与 load() 同理），防止改名被迁移回滚
+                if k in DEFAULT_SETTINGS or (isinstance(k, str) and k.startswith("_")):
                     self.settings[k] = v
+            # V8.1.8：旧客户端提交的「白嫖」统一改成「优惠白嫖」，防止改名回退
+            for _key in ("cats", "hideCats", "unhideCats"):
+                _arr = self.settings.get(_key)
+                if isinstance(_arr, list):
+                    self.settings[_key] = [_CAT_RENAME_818.get(c, c) for c in _arr]
+            _wls = self.settings.get("watchLists")
+            if isinstance(_wls, list):
+                for _w in _wls:
+                    if isinstance(_w, dict) and isinstance(_w.get("cats"), list):
+                        _w["cats"] = [_CAT_RENAME_818.get(c, c) for c in _w["cats"]]
             self.settings["cats"] = strip_drop_cats(norm_cats(self.settings.get("cats")))
             # V7.9.14：「推广」是广告位分类，不允许隐藏/删除（只能调整排序）
             if "推广" not in self.settings["cats"]:
@@ -2315,10 +3874,25 @@ class Config:
                 _ck = {}
             self.settings["cookies"] = {str(k)[:64]: str(v)[:2000]
                                         for k, v in list(_ck.items())[:10] if str(v or "").strip()}
+            # V8.1：我的关注清单 / LLM 配置随设置提交一并清洗
+            _wl, _ = _norm_watchlists(self.settings.get("watchLists"))
+            self.settings["watchLists"] = _wl
+            if self.settings.get("llmProvider") not in LLM_PRESETS:
+                self.settings["llmProvider"] = "zhipu"
+            try:
+                _lt2 = float(self.settings.get("llmTemp"))
+            except Exception:
+                _lt2 = 0.5
+            self.settings["llmTemp"] = max(0.0, min(1.5, _lt2))
         if isinstance(data.get("sources"), list):
             old = {s["id"] for s in self.sources}
             builtin = {s["id"] for s in DEFAULT_SOURCES}
             self.sources = self._norm_sources(data["sources"])
+            # V8.1.8：源分类做白嫖改名 + 去下线分类（楼市基建等），兼容旧客户端提交
+            for s in self.sources:
+                cs = [_CAT_RENAME_818.get(c, c) for c in split_cat(s.get("cat"))]
+                cs = [c for c in cs if c not in DROP_CATS]
+                s["cat"] = join_cat(cs)
             new_ids = {s["id"] for s in self.sources}
             gone = list(self.settings.get("srcDeleted") or [])
             for sid in (old & builtin) - new_ids:      # 用户主动删掉的内置源
@@ -2334,6 +3908,8 @@ class Config:
                     if c not in cats and len(cats) < CAT_MAXN:
                         cats.append(c)
             self.settings["cats"] = strip_drop_cats(cats)
+        # V8.1.9：提交上来的配置同样自愈（旧客户端/云同步可能带回 [''] 噪声串）
+        self._sanitize_cats_819()
         self.save()
         return {"settings": self.settings, "sources": self.sources}
 
@@ -2576,8 +4152,12 @@ def node_img(node):
 _OPENERS = {}
 
 
+_TLS = threading.local()   # 线程级 UA 覆盖（V8.0.12：混淆重试时换手机UA）
+
+
 def _opener(referer=None, no_verify=False):
-    key = (referer or "") + ("|nv" if no_verify else "")
+    _ua = getattr(_TLS, "ua", None)
+    key = (referer or "") + ("|nv" if no_verify else "") + ("|m" if _ua else "")
     if key in _OPENERS:
         return _OPENERS[key]
     import http.cookiejar
@@ -2595,7 +4175,7 @@ def _opener(referer=None, no_verify=False):
             pass
     op = urllib.request.build_opener(*handlers)
     op.addheaders = [
-        ("User-Agent", UA),
+        ("User-Agent", _ua or UA),
         ("Accept", "text/html,application/json,application/xhtml+xml,*/*;q=0.8"),
         ("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8"),
         ("Accept-Encoding", "gzip, deflate"),
@@ -2684,16 +4264,34 @@ def fetch_bytes(url, referer=None, timeout=14):
             charset = m.group(1) if m else None
     except Exception as e:
         if not _is_cert_error(e):
-            raise
-        _record_cert_issue(url, e)   # V7.8.1：记录证书问题站点，供「设置 → 证书修复」展示
-        # V7.8：证书验证失败 → 免校验重试（救活 .gov.cn、期刊官网等自签/断链证书站点）
-        op = _opener(referer, no_verify=True)
-        with op.open(req, timeout=timeout) as r:
-            raw = r.read()
-            enc = (r.headers.get("Content-Encoding") or "").lower()
-            ctype = (r.headers.get("Content-Type") or "").lower()
-            m = re.search(r"charset=([\w-]+)", ctype)
-            charset = m.group(1) if m else None
+            # V8.0.9：429/503 是「请求太快被限流」，等一下再试通常就过；
+            # 以前直接失败 → 明明站里有内容却显示抓取失败（VentureBeat 429 就是这个）。
+            raw = None
+            if _is_throttle_err(e):
+                for _wait in (1.2, 2.6):
+                    time.sleep(_retry_after(e, _wait))
+                    try:
+                        with _opener(referer).open(req, timeout=timeout) as r:
+                            raw = r.read()
+                            enc = (r.headers.get("Content-Encoding") or "").lower()
+                            ctype = (r.headers.get("Content-Type") or "").lower()
+                            m = re.search(r"charset=([\w-]+)", ctype)
+                            charset = m.group(1) if m else None
+                        break
+                    except Exception as e2:
+                        e = e2
+            if raw is None:
+                raise e
+        else:
+            _record_cert_issue(url, e)   # V7.8.1：记录证书问题站点，供「设置 → 证书修复」展示
+            # V7.8：证书验证失败 → 免校验重试（救活 .gov.cn、期刊官网等自签/断链证书站点）
+            op = _opener(referer, no_verify=True)
+            with op.open(req, timeout=timeout) as r:
+                raw = r.read()
+                enc = (r.headers.get("Content-Encoding") or "").lower()
+                ctype = (r.headers.get("Content-Type") or "").lower()
+                m = re.search(r"charset=([\w-]+)", ctype)
+                charset = m.group(1) if m else None
     if enc == "gzip":
         try:
             raw = gzip.decompress(raw)
@@ -2774,6 +4372,27 @@ def fetch_page_robust(url, timeout=12):
     return "", "；".join(errs)
 
 
+def _is_throttle_err(e):
+    """V8.0.9：429 / 503 这类「稍后再试」的错误"""
+    code = getattr(e, "code", 0)
+    if code in (429, 503):
+        return True
+    s = str(e)
+    return " 429" in s or "Too Many Requests" in s or " 503" in s
+
+
+def _retry_after(e, default):
+    """优先尊重站点给的 Retry-After，最长等 5 秒"""
+    try:
+        h = getattr(e, "headers", None)
+        v = h.get("Retry-After") if h else None
+        if v:
+            return max(0.3, min(5.0, float(str(v).strip())))
+    except Exception:
+        pass
+    return default
+
+
 def _net_err_desc(e):
     """把网络异常翻译成人话（前端直接显示）"""
     s = str(e) or e.__class__.__name__
@@ -2784,6 +4403,8 @@ def _net_err_desc(e):
         return "HTTPS 证书异常"
     if "getaddrinfo failed" in low or "name or service not known" in low:
         return "域名解析失败（地址拼错或站点已下线）"
+    if "429" in s or "Too Many Requests" in s:
+        return "请求太频繁（429，稍后会自动重试）"
     if "403" in s:
         return "网站拒绝访问（403，可能反爬）"
     if "404" in s:
@@ -2868,7 +4489,7 @@ try {
         import subprocess
         r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive",
                             "-EncodedCommand", _ps_b64(ps)],
-                           capture_output=True, timeout=30)
+                           capture_output=True, timeout=30, **_sub_hidden())
         out = r.stdout.decode("utf-8", errors="ignore").strip()
         if not out:
             return {"ok": False, "err": (r.stderr.decode("utf-8", errors="ignore")[:120] or "无输出")}
@@ -2909,7 +4530,7 @@ def cert_chain_install(host):
             continue
         try:
             r = subprocess.run(["certutil", "-addstore", "-user", "CA", c["file"]],
-                               capture_output=True, timeout=30)
+                               capture_output=True, timeout=30, **_sub_hidden())
             if r.returncode == 0:
                 c["installed"] = True
                 installed += 1
@@ -3045,8 +4666,39 @@ def img_url(u, referer=""):
     return q
 
 
+def _clean_rep_title(t):
+    """V8.0.27：原始标题里「同一段连续重复 ≥3 次」的折叠成 2 次（斯反斯反斯反…、
+    丙基-丙基-丙基-…这类源站/解析产生的重复串），段长 1~16 从长到短逐级压，循环到稳定。"""
+    if not t or len(t) < 6:
+        return t
+    prev = None
+    while prev != t:
+        prev = t
+        n = len(t)
+        for L in range(min(16, n // 3), 0, -1):
+            hit = False
+            i = 0
+            while i + 3 * L <= n:
+                seg = t[i:i + L]
+                if seg.strip() and t[i + L:i + 2 * L] == seg and t[i + 2 * L:i + 3 * L] == seg:
+                    j = i + 3 * L
+                    while t[j:j + L] == seg:
+                        j += L
+                    t = t[:i + 2 * L] + t[j:]
+                    hit = True
+                    n = len(t)
+                    i = 0
+                    continue
+                i += 1
+            if hit:
+                break
+    # 末趟：分隔符容忍的重复（丙基-丙基-丙基、AB·AB·AB 这类带间隔符的连续重复）
+    t = re.sub(r"(.{1,8}?)(?:[-·•—_/|\s]*\1){2,}", r"\1\1", t)
+    return t
+
+
 def mk_item(title, url, heat=None, img="", extra="", base=""):
-    title = clean_text(title)
+    title = _clean_rep_title(clean_text(title))
     if not title:
         return None
     url = clean_text(url)
@@ -3212,6 +4864,86 @@ def p_github(url):
     return finish(out)
 
 
+def _crossref_json(url, tries=3):
+    """V8.0.22：Crossref 并发一高就 429；退避重试，别把整本刊判成失败。
+    V8.1.3：429 退避加长（1.5s→3s 起步），并配合 _CROSSREF_LOCK 串行节流。"""
+    for i in range(max(1, tries)):
+        try:
+            return http_json(url, timeout=25)
+        except Exception as e:
+            if i >= tries - 1 or "429" not in str(e):
+                raise
+            time.sleep(3.0 + i * 2.0)
+    return {}
+
+
+_CROSSREF_LOCK = threading.Lock()
+_CROSSREF_LAST = [0.0]
+
+
+def _crossref_throttle(min_gap=0.75):
+    """V8.1.3：24 本英文刊同一时间并发打 api.crossref.org → 429 Too Many Requests
+    + SSL UNEXPECTED_EOF（限流服务端直接掐连接），抓取大面积失败 → 雷达四天 0 新增。
+    现在所有 crossref 请求过同一把锁 + 最小间隔（礼貌池速率），彻底去掉并发限流。"""
+    with _CROSSREF_LOCK:
+        gap = min_gap - (time.time() - _CROSSREF_LAST[0])
+        if gap > 0:
+            time.sleep(gap)
+        _CROSSREF_LAST[0] = time.time()
+
+
+def _radar_crossref_deep(issn, years=6, cap=300):
+    """V8.1.3（专修文档 二）：按刊按年整段拉近 N 年论文 —— 旧版 rows=20 只拿最新
+    20 条，54 本启用刊 39 本 0 条入库（SCOPE_TRUNCATED 实测确认）。
+    Crossref 支持 from-pub-date 过滤 + cursor 深分页：rows=100、节流串行，
+    单刊上限 cap 条（6 年 × ~8 篇/年 ≈ 50 条，cap 富余 6 倍防失控）。
+    返回 [{title,url,doi,pub,abstract}]，abstract 供变量对抽取的摘要通道。"""
+    from_date = "%s-01-01" % (int(time.strftime("%Y")) - max(1, int(years)) + 1)
+    base = ("https://api.crossref.org/journals/" + str(issn) + "/works"
+            "?rows=100&order=desc&sort=deposited"
+            "&select=title,DOI,published,published-online,issued,abstract"
+            "&filter=from-pub-date:" + from_date +
+            "&mailto=rebang-helper@outlook.com&cursor=")
+    # 注：sort=published 与 cursor 深分页组合会返回 400（Crossref 限制），用 deposited
+    cursor = "*"
+    out, seen_doi = [], set()
+    for _page in range(6):
+        try:
+            data = _crossref_json(base + urllib.parse.quote(cursor, safe=""))
+        except Exception:
+            break
+        msg = (data or {}).get("message") or {}
+        items = msg.get("items") or []
+        for it in items:
+            t = it.get("title")
+            title = (t[0] if t else "") if isinstance(t, list) else (t or "")
+            title = re.sub(r"<[^>]+>", "", str(title))       # JATS 残留（<sup>/<i>…）
+            title = re.sub(r"\s+", " ", title).strip()
+            doi = str(it.get("DOI") or "").strip()
+            if not title or not doi or doi in seen_doi:
+                continue
+            if re.match(r"(?i)^(back ?matter|front ?matter|issue information|correction|erratum)", title):
+                continue
+            seen_doi.add(doi)
+            day = ""
+            for kk in ("published", "published-online", "issued"):
+                parts = (it.get(kk) or {}).get("date-parts") or []
+                if parts and parts[0] and parts[0][0]:
+                    seq = parts[0]
+                    day = "-".join("%04d" % seq[0] if i == 0 else "%02d" % int(x)
+                                   for i, x in enumerate(seq[:3]) if x)
+                    break
+            out.append({"title": title, "url": "https://doi.org/" + doi, "doi": doi,
+                        "pub": day,
+                        "abstract": re.sub(r"<[^>]+>", " ", str(it.get("abstract") or "")).strip()})
+        nc = msg.get("next-cursor") or ""
+        if not items or not nc or len(out) >= cap:
+            break
+        cursor = nc
+        time.sleep(0.5)
+    return out
+
+
 def p_crossref(url):
     """Crossref 期刊最新论文：/journals/<ISSN>/works?rows=N&sort=published&order=desc
 
@@ -3219,7 +4951,8 @@ def p_crossref(url):
     但 Crossref 是公开的元数据 API，能稳定拿到「该刊最新发表的论文标题 + DOI」。
     坑：Crossref 的 title 是**数组**，直接 str() 会带上方括号（云端实测出现过
     "['TAVR in Patients ...']" 这种标题），这里必须取首元素。"""
-    data = http_json(url, timeout=20)
+    _crossref_throttle()                     # V8.1.3：全局串行节流（429 根因）
+    data = _crossref_json(url)
     items = ((data or {}).get("message") or {}).get("items") or []
     out = []
     for it in items:
@@ -3412,6 +5145,434 @@ def p_rss(url):
                 out.append(mk_item(_rss_unescape(t.group(1)), l.group(1), None, "", ""))
     if not out:
         raise RuntimeError("RSS 中未找到条目")
+    return finish(out)[:60]     # V8.0.27：RSS 全量归档源（如 openai news）截到 60 条，别撑爆存储
+
+
+def p_skillhub(url):
+    """V8.0.27：SkillHub（skillhub.cn）技能榜——站点是 SPA，直接走它的官方 API。
+    支持 query：sortBy=stars|score|downloads|trending，paid=paid / pricing_type=paid（只看收费技能）。
+    V8.1.2：URL 直接指向 api.skillhub.cn（如 /api/skills/top 或带 pageSize=50）时原样调用。
+    标题=技能名；小字=★Star/↓安装量 + 中文一句话简介（description_zh）。"""
+    if "api.skillhub.cn" in url:
+        api = url
+        if "page=" not in api:
+            api += ("&" if "?" in api else "?") + "page=1"
+    else:
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+        g = lambda k, d="": (q.get(k, [d])[0] or d)
+        sort_by = g("sortBy", "stars")
+        if sort_by not in ("stars", "score", "downloads", "trending", "updated_at"):
+            sort_by = "stars"
+        paid = g("paid") or g("pricing_type")
+        try:
+            page_size = min(50, max(10, int(g("pageSize", "25"))))
+        except Exception:
+            page_size = 25
+        api = ("https://api.skillhub.cn/api/skills?page=1&pageSize=%d&sortBy=%s&order=desc"
+               % (page_size, sort_by))
+        if paid and paid not in ("0", "false"):
+            api += "&pricing_type=paid"
+    data = http_json(api, timeout=18)
+    if (data.get("code") or 0) != 0:
+        raise RuntimeError("SkillHub 接口返回错误：%s" % (data.get("message") or data.get("code")))
+    sk = (data.get("data") or {}).get("skills") or []
+    out = []
+    for s in sk:
+        name = str(s.get("name") or "").strip()
+        if not name:
+            continue
+        slug = s.get("slug") or ""
+        link = "https://skillhub.cn/skills/%s" % slug if slug else url
+        desc = str(s.get("description_zh") or s.get("description") or "").strip()
+        star = s.get("stars") or 0
+        dl = s.get("downloads") or 0
+        bits = []
+        if star:
+            bits.append("★%s" % star)
+        if dl:
+            bits.append("↓%s" % dl)
+        if desc:
+            bits.append(desc[:60])
+        extra = " · ".join(bits)
+        out.append(mk_item(name, link, (to_heat(int(star)) if star else None), s.get("iconUrl") or "", extra, ""))
+    if not out:
+        raise RuntimeError("SkillHub 接口没有返回技能")
+    return finish(out)
+
+
+def p_deepseek_news(url):
+    """V8.0.27：DeepSeek 官方新闻——官网没有新闻索引页和 RSS（/news/ 直接 404），
+    但 sitemap.xml 实时列出全部 /news/newsXXXX/ 页面（文件名即日期）。
+    取最新 6 篇逐篇抓 og:description 当标题。"""
+    xml = http_text(url, timeout=18)
+    urls = [u for u in re.findall(r"<loc>\s*(https?://[^<\s]+/news/news[^<\s]*?)\s*</loc>", xml)]
+    if not urls:
+        raise RuntimeError("DeepSeek sitemap 中没有 news 页面")
+    urls = sorted(set(urls), reverse=True)[:6]
+    out = []
+    for u in urls:
+        try:
+            t = http_text(u, timeout=12)
+        except Exception:
+            continue
+        m = re.search(r'property="og:description"\s+content="(.*?)"', t, re.S) or \
+            re.search(r'name="description"\s+content="(.*?)"', t, re.S)
+        title = _html.unescape(m.group(1)).strip() if m else ""
+        if not title:
+            continue
+        out.append(mk_item(title, u, None, "", "", ""))
+    if not out:
+        raise RuntimeError("DeepSeek 新闻页解析失败")
+    return finish(out)
+
+
+def p_gh_releases(url):
+    """V8.0.27：GitHub releases.atom——标题只有版本号，这里补上仓库名与 release notes
+    首条亮点，让「Continue.dev 版本发布 / OpenCode 版本发布」这种源一眼能看懂。"""
+    xml = http_text(url, timeout=18)
+    m = re.search(r"<link[^>]*href=\"https://github\.com/([\w.-]+/[\w.-]+)/releases", xml)
+    repo = m.group(1).split("/")[1] if m else ""
+    disp = {"opencode": "OpenCode", "continue": "Continue.dev"}.get(repo.lower(),
+            repo[:1].upper() + repo[1:] if repo else "")
+    out = []
+    for blk in re.findall(r"<entry\b[^>]*>(.*?)</entry>", xml, re.S):
+        def g(tag):
+            mm = re.search(r"<%s[^>]*>(.*?)</%s>" % (tag, tag), blk, re.S)
+            return mm.group(1) if mm else ""
+        ver = _html.unescape(g("title")).strip()
+        lm = re.search(r"<link[^>]*href=\"(https://github\.com/[^\"]+)\"", blk)
+        if not ver or not lm:
+            continue
+        content = re.sub(r"<[^>]+>", " ", _html.unescape(g("content")))
+        content = re.sub(r"\s+", " ", content).strip()
+        line = ""
+        for seg in re.split(r"\s{2,}|: ", content):
+            seg = seg.strip()
+            if len(seg) >= 12 and not re.match(r"(?i)co-authored|^(vscode|vscode-)", seg):
+                line = seg
+                break
+        extra = (line[:120] + "…") if len(line) > 120 else line
+        out.append(mk_item("%s %s 更新" % (disp, ver), lm.group(1), None, "", extra, ""))
+    if not out:
+        raise RuntimeError("releases atom 中没有条目")
+    return finish(out)
+
+
+def p_gh_commits(url):
+    """V8.1.2：GitHub 仓库页 → commits.atom。用于「全量数据 / Open API 文档」这类
+    以仓库为载体的源：标题=仓库 提交说明首行，小字=提交时间。"""
+    m = re.match(r"https://github\.com/([\w.-]+/[\w.-]+)/?$", url.rstrip("/"))
+    repo_disp = (m.group(1).split("/")[1] if m else "") or "仓库"
+    xml = http_text(url.rstrip("/") + "/commits.atom", timeout=18)
+    entries = re.findall(r"<entry\b[^>]*>(.*?)</entry>", xml, re.S)
+    out = []
+    for blk in entries[:30]:
+        tm = re.search(r"<title[^>]*>(.*?)</title>", blk, re.S)
+        um = re.search(r"<link[^>]*href=\"(https://github\.com/[^\"]+/commit/[^\"]+)\"", blk)
+        dm = re.search(r"<updated>([^<]{10})[^<]*</updated>", blk)
+        if not tm or not um:
+            continue
+        msg = _html.unescape(tm.group(1)).strip()
+        if not msg:
+            continue
+        out.append(mk_item("%s 提交：%s" % (repo_disp, msg[:60]),
+                           um.group(1), None, "",
+                           ("提交于 " + dm.group(1)) if dm else "", ""))
+    if not out:
+        raise RuntimeError("commits.atom 中没有条目")
+    return finish(out)
+
+
+def p_linkly_csv(url):
+    """V8.1.2：LinklyAI best-skills 官方数据仓的 rankings CSV（每日更新）。
+    两种表形：
+    - skill 型（best-100 / top-installs / trending-7d / rising-stars / social-buzz / official-100）：
+      列含 rank,skill,url,repo_url,description_zh 与各平台口径指标；
+    - repo 型（top-repos）：rank,repo,stars,stars_1d,pushed_at,skills_tracked,topics,rank_change_7d。
+    标题=技能名/仓库名；小字=各口径指标 + 中文一句话简介。"""
+    import csv as _csv
+    txt = http_text(url, timeout=20)
+    rows = list(_csv.reader(io.StringIO(txt)))
+    if len(rows) < 2:
+        raise RuntimeError("CSV 没有数据行")
+    head = [h.strip().lstrip("\ufeff") for h in rows[0]]
+    idx = {h: i for i, h in enumerate(head)}
+    gv = lambda row, k: (row[idx[k]].strip() if k in idx and idx[k] < len(row) else "")
+    out = []
+    if "repo" in idx and "stars" in idx:                     # repo 型（top-repos）
+        for r in rows[1:]:
+            if len(r) < len(head) - 3 or not gv(r, "repo"):
+                continue
+            repo = gv(r, "repo")
+            try:
+                st = int(float(gv(r, "stars") or 0))
+                heat = to_heat(st)
+            except Exception:
+                st, heat = 0, None
+            bits = ["★%s" % (gv(r, "stars") or "—")]
+            if gv(r, "stars_1d"):
+                bits.append("+%s/日" % gv(r, "stars_1d"))
+            if gv(r, "skills_tracked") and gv(r, "skills_tracked") not in ("0", ""):
+                bits.append("%s 个 skill" % gv(r, "skills_tracked"))
+            rc = gv(r, "rank_change_7d")
+            if rc not in ("", "0"):
+                bits.append(("↑" if rc.lstrip("+-").isdigit() and int(rc) > 0 else "↓") + "7日")
+            out.append(mk_item(repo, "https://github.com/" + repo, heat, "", " · ".join(bits), ""))
+    else:                                                    # skill 型
+        num_cols = [c for c in ("installs_skillssh", "downloads_clawhub", "downloads_skillhub_cn",
+                                "installs", "weekly_recent", "growth_pct", "x_mentions_7d",
+                                "hn_hits_7d", "buzz_score", "pop_score", "first_seen_days",
+                                "trending_rank_skillssh", "rank_change_7d") if c in idx]
+        for r in rows[1:]:
+            name = gv(r, "skill")
+            if not name:
+                continue
+            link = gv(r, "url") or gv(r, "repo_url") or url
+            bits = []
+            for c in num_cols:
+                v = gv(r, c)
+                if v and v not in ("0", "0.0"):
+                    bits.append("%s=%s" % (c.replace("_skillssh", "").replace("_clawhub", "")
+                                           .replace("_skillhub_cn", "@SkillHub").replace("_cn", ""), v))
+            desc = gv(r, "description_zh") or gv(r, "description")
+            if desc:
+                bits.append(desc[:60])
+            out.append(mk_item(name, link, None, "", " · ".join(bits), ""))
+    if not out:
+        raise RuntimeError("CSV 解析出 0 条")
+    return finish(out)
+
+
+def p_skillssh(url):
+    """V8.1.2：skills.sh（SSR 页面）——锚点 href 为 /owner/repo/skill，条目文本
+    「排名 技能名 owner/repo 安装量」。标题=技能名；小字=仓库 + 安装量。"""
+    html = http_text(url, timeout=20)
+    out, seen = [], set()
+    for m in re.finditer(r'<a\b[^>]*href="(/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+)"[^>]*>(.*?)</a>',
+                         html, re.S):
+        href, inner = m.group(1), m.group(2)
+        if href in seen:   # V8.1.2 注：/a/b/c 共 3 个斜杠（含开头），别用 count 判段数
+            continue
+        txt = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", inner)).strip()
+        parts = txt.split(" ")
+        if len(parts) < 3:
+            continue
+        name = parts[1]
+        repo = parts[2] if "/" in parts[2] else ""
+        installs = parts[3] if len(parts) > 3 else ""
+        seen.add(href)
+        extra = " · ".join(x for x in (repo, installs) if x)
+        out.append(mk_item(name, "https://skills.sh" + href, None, "", extra, ""))
+        if len(out) >= 30:
+            break
+    if not out:
+        raise RuntimeError("skills.sh 页面没有解析到条目")
+    return finish(out)
+
+
+def p_openskills(url):
+    """V8.1.2：openskills.app（SPA）——SSR 侧的 SEO ld+json ItemList 带 24 条
+    （name + canonical 链接）。标题=技能名；小字=排名。"""
+    html = http_text(url, timeout=20)
+    m = re.search(r'<script type="application/ld\+json">(.*?)</script>', html, re.S)
+    if not m:
+        raise RuntimeError("Open Skills 页面没有 ld+json 数据")
+    try:
+        d = json.loads(m.group(1))
+    except Exception:
+        raise RuntimeError("Open Skills ld+json 解析失败")
+    out = []
+    for it in (d.get("itemListElement") or [])[:30]:
+        name = str(it.get("name") or "").strip()
+        link = str(it.get("url") or "").strip()
+        if not name or not link:
+            continue
+        pos = it.get("position")
+        out.append(mk_item(name, link, None, "",
+                           ("第 %s 名" % pos) if pos else "", ""))
+    if not out:
+        raise RuntimeError("Open Skills ItemList 为空")
+    return finish(out)
+
+
+def p_devsly(url):
+    """V8.1.2：devsly.io/best-skills（SSR）——两种块：
+    1) bsk-board-link（增长榜前 5，带 +28.5k Star/30天）；
+    2) bsk-shelf-track 的 bsk-tile 列表（名称 + 简介 + Star 数）。
+    board 在前，tiles 在后，合计约 40 条。"""
+    html = http_text(url, timeout=20)
+    out, seen = [], set()
+    for m in re.finditer(r'<a class="bsk-board-link" href="/git/([\w.-]+/[\w.-]+)"[^>]*>(.*?)</a>', html, re.S):
+        repo, inner = m.group(1), m.group(2)
+        if repo in seen:
+            continue
+        seen.add(repo)
+        tm = re.search(r'bsk-board-val[^>]*>\s*<strong[^>]*>([^<]+)</strong>', inner)
+        val = tm.group(1).strip() if tm else ""
+        rm = re.search(r'bsk-board-rank[^>]*>(\d+)', inner)
+        rk = rm.group(1) if rm else ""
+        extra = " · ".join(x for x in ((("第 %s 名" % rk) if rk else ""),
+                                       (val + " Star/30天") if val else "") if x)
+        out.append(mk_item(repo.split("/")[1], "https://devsly.io/git/" + repo, None, "", extra, ""))
+    for m in re.finditer(r'<li class="bsk-tile"[^>]*>(.*?)</li>', html, re.S):
+        inner = m.group(1)
+        nm = re.search(r'<a class="bsk-name-link" href="/git/([\w.-]+/[\w.-]+)"', inner)
+        if not nm:
+            continue
+        repo = nm.group(1)
+        if repo in seen:
+            continue
+        seen.add(repo)
+        nmm = re.search(r'bsk-repo">([^<]+)<', inner)
+        name = nmm.group(1).strip() if nmm else repo.split("/")[1]
+        dm = re.search(r'bsk-desc">(.*?)</p>', inner, re.S)
+        desc = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", dm.group(1))).strip() if dm else ""
+        sm = re.search(r'bsk-tile-stars[^>]*>.*?<strong>([^<]+)</strong>', inner, re.S)
+        bits = []
+        if sm: bits.append("★%s" % sm.group(1).strip())
+        if desc: bits.append(desc[:60])
+        out.append(mk_item(name, "https://devsly.io/git/" + repo, None, "", " · ".join(bits), ""))
+        if len(out) >= 40:
+            break
+    if not out:
+        raise RuntimeError("DevSly 页面没有解析到条目")
+    return finish(out)
+
+
+def p_skillsnav(url):
+    """V8.1.2：skillsnav.net（SSR）——leaderboard-item 锚点：
+    rank + h3 技能名 + skill-source owner/repo + stars-badge。"""
+    html = http_text(url, timeout=20)
+    out, seen = [], set()
+    for m in re.finditer(r'<a href="(/skills/[^"#?]+)" class="leaderboard-item"[^>]*>(.*?)</a>', html, re.S):
+        href, inner = m.group(1), m.group(2)
+        nm = re.search(r"<h3>(.*?)</h3>", inner, re.S)
+        sm = re.search(r'class="skill-source">([^<]+)<', inner)
+        tm = re.search(r'rank rank-\d+[^>]*>(\d+)', inner)
+        stm = re.search(r'stars-badge[^>]*title="([^"]*)"|stars-badge[^>]*>([^<]{1,24})<', inner)
+        name = _html.unescape(nm.group(1)).strip() if nm else ""
+        if not name:
+            continue
+        key = (sm.group(1).strip() if sm else "") + "|" + name
+        if key in seen:
+            continue
+        seen.add(key)
+        bits = []
+        if tm: bits.append("第 %s 名" % tm.group(1))
+        if sm: bits.append(sm.group(1).strip())
+        if stm: bits.append((stm.group(1) or stm.group(2) or "").strip())
+        out.append(mk_item(name, "https://skillsnav.net" + href, None, "", " · ".join(bits), ""))
+        if len(out) >= 30:
+            break
+    if not out:
+        raise RuntimeError("SkillsNav 页面没有解析到条目")
+    return finish(out)
+
+
+def p_skillhubnews(url):
+    """V8.1.2：skillhub.news 的数据来自 skillhub.gold/data/registry.json 公开目录
+    （1313 条，字段 n=名称 d=简介 a=作者 u=链接 hi=热度 hw=标签）。
+    按热度排序取前 30。"""
+    data = http_json("https://skillhub.gold/data/registry.json", timeout=25)
+    items = data.get("items") or []
+    if not items:
+        raise RuntimeError("SkillHub.news 目录为空")
+    items = sorted(items, key=lambda x: -(int(x.get("hi") or 0)))
+    out = []
+    for x in items[:30]:
+        name = str(x.get("n") or "").strip()
+        if not name:
+            continue
+        link = str(x.get("u") or "").strip() or "https://www.skillhub.news/"
+        bits = []
+        if x.get("a"): bits.append(str(x["a"]))
+        if x.get("hw"): bits.append(str(x["hw"]))
+        if x.get("hi"): bits.append("热度 %s" % x["hi"])
+        d = str(x.get("d") or "").strip()
+        if d: bits.append(d[:60])
+        out.append(mk_item(name, link, None, "", " · ".join(bits), ""))
+    if not out:
+        raise RuntimeError("SkillHub.news 解析出 0 条")
+    return finish(out)
+
+
+def p_clawhub(url):
+    """V8.1.2：ClawHub 官方 API——/api/v1/skills（可带 sort=downloads&limit=N）与
+    /api/v1/trending。标题=displayName；小字=下载/安装/Star + 简介。"""
+    data = http_json(url, timeout=20)
+    items = data.get("items") or data.get("results") or []
+    if not items:
+        raise RuntimeError("ClawHub API 返回 0 条")
+    out = []
+    for x in items[:30]:
+        name = str(x.get("displayName") or "").strip()
+        if not name:
+            continue
+        link = "https://clawhub.ai" + str(x.get("canonicalUrl") or x.get("slug") or "")
+        st = x.get("stats") or {}
+        mt = x.get("metrics") or {}
+        bits = []
+        if st.get("downloads") is not None:
+            bits.append("↓%s" % st["downloads"])
+        if st.get("installs"):
+            bits.append("装%s" % st["installs"])
+        if st.get("stars"):
+            bits.append("★%s" % st["stars"])
+        if mt.get("trending24hDownloads"):
+            bits.append("24h+%s" % mt["trending24hDownloads"])
+        if mt.get("lifetimeInstalls"):
+            bits.append("累计%s" % mt["lifetimeInstalls"])
+        desc = str(x.get("summary") or x.get("description") or "").strip()
+        if desc:
+            bits.append(desc[:60])
+        out.append(mk_item(name, link, None, "", " · ".join(bits), ""))
+    if not out:
+        raise RuntimeError("ClawHub API 解析出 0 条")
+    return finish(out)
+
+
+def p_topclaw(url):
+    """V8.1.2：topclawhubskills.com（SSR 周度盘点）——winner-card 块：
+    标题链接到 clawhub.ai/<owner>/skills/<slug>，带作者、简介、下载增长等。"""
+    html = http_text(url, timeout=20)
+    out, seen = [], set()
+    for m in re.finditer(r'<a href="(https://clawhub\.ai/[\w.-]+/skills/[\w.-]+)"[^>]*>([^<]{2,80})</a>', html):
+        link, name = m.group(1), m.group(2).strip()
+        if link in seen or not name:
+            continue
+        seen.add(link)
+        out.append(mk_item(name, link, None, "", "", ""))
+        if len(out) >= 30:
+            break
+    if not out:
+        raise RuntimeError("Top ClawHub 页面没有解析到条目")
+    return finish(out)
+
+
+def p_clawtrends(url):
+    """V8.1.2：clawhubtrends.com/rising.html（静态表）——行含 rank / skill 链接 /
+    Owner / Delta / % Change / Downloads / DL/day。"""
+    html = http_text(url, timeout=20)
+    out, seen = [], set()
+    for m in re.finditer(r'<tr[^>]*>\s*<td class="row-rank">(\d+)</td>\s*<td>\s*'
+                         r'<a href="(skills/[^"]+)">([^<]{4,140})</a>(.*?)(?:</tr>)', html, re.S):
+        rk, href, name, rest = m.group(1), m.group(2), m.group(3).strip(), m.group(4)
+        tds = re.findall(r"<td[^>]*>(.*?)</td>", rest, re.S)
+        plain = [re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", t)).strip() for t in tds]
+        # 行内tds顺序：Owner, Delta, %Change, Downloads, DL/day, Velocity, Age（Approx）
+        nums = [p for p in plain if p][:6]
+        key = href.split("/")[-1]
+        if key in seen:
+            continue
+        seen.add(key)
+        bits = [("第 %s 名" % rk)]
+        bits += nums[:4]
+        out.append(mk_item(name[:100], "https://clawhubtrends.com/" + href, None, "",
+                           " · ".join(bits), ""))
+        if len(out) >= 30:
+            break
+    if not out:
+        raise RuntimeError("ClawHub Trends 页面没有解析到条目")
     return finish(out)
 
 
@@ -4213,6 +6374,154 @@ def p_modelscope(url):
     return finish(out)
 
 
+# ---------------------------------------------------------------- HuggingFace（V8.0.22）
+# 官方无 Key JSON API：/api/models?sort=downloads（下载量榜）与 sort=trendingScore（上升榜）。
+# HF 国内直连不通，需要用户本机已配代理；抓不到就报「失败」，不影响其他开源/资源源。
+
+def _hf_fetch(url, sort_key):
+    u = str(url or "").strip()
+    if "huggingface.co/api/" not in u:
+        u = ("https://huggingface.co/api/models?sort=" + sort_key
+             + "&direction=-1&limit=30")
+    data = http_json(u, timeout=18)
+    rows = data if isinstance(data, list) else (data.get("models") or [])
+    out = []
+    for m in rows[:40]:
+        mid = (m.get("id") or "").strip()
+        if not mid:
+            continue
+        try:
+            dl, lk = int(m.get("downloads") or 0), int(m.get("likes") or 0)
+        except Exception:
+            dl, lk = 0, 0
+        ts = m.get("trendingScore")
+        task = (m.get("pipeline_tag") or "").strip()
+        heat = to_heat(dl) or to_heat(lk)
+        bits = []
+        if sort_key == "trendingScore" and ts:
+            bits.append("↑" + str(ts))
+        if dl:
+            bits.append("下载 " + format(dl, ","))
+        if lk:
+            bits.append("收藏 " + format(lk, ","))
+        if task:
+            bits.append(task)
+        out.append(mk_item(mid, "https://huggingface.co/" + mid, heat, "",
+                           " · ".join(bits)))
+    if not out:
+        raise RuntimeError("HuggingFace 未解析到模型（可能需要代理）")
+    return finish(out, sort_by_heat=(sort_key != "trendingScore"))
+
+
+def p_hf_models(url):
+    """HuggingFace 模型榜：按下载量排行（开源模型社区）"""
+    return _hf_fetch(url, "downloads")
+
+
+def p_hf_trending(url):
+    """HuggingFace 上升榜：按 trendingScore 排序，保持官方榜序"""
+    return _hf_fetch(url, "trendingScore")
+
+
+# ---------------------------------------------------------------- V8.1.4：Artificial Analysis 智力指数榜
+# artificialanalysis.ai 首页的 Intelligence Index 榜单图（用户指定要的「28 of 767 models」默认图）
+# 数据直接 SSR 在页面的 Next.js flight 载荷里：第一个 initialData 数组就是智力指数图的
+# 28 个默认模型（含 slug/name/intelligenceIndex/releaseDate，按分数降序）。
+# 官方免费 API 强制要求 key，故走「直读 SSR 载荷 → 浏览器渲染兜底」两通道。
+
+def _aa_index_parse(html, base):
+    """从 AA 页面 HTML 里提取智力指数榜（优先第一个 initialData 数组，失败再全文锚点扫描）"""
+    u = str(html or "").replace('\\"', '"')   # flight 载荷是转义 JSON，先反转义
+    rows, seen = [], set()
+
+    _cr_re = re.compile(r'"creator":\{"id":"[^"]*","slug":"[^"]*","name":"([^"]*)"[^}]*?"color":"([^"]*)"')
+
+    def _mk(slug, name, score, w):
+        bits = ["智力指数 " + ("%.1f" % score).rstrip("0").rstrip(".")]
+        rd = re.search(r'"releaseDate":"(\d{4}-\d{2}-\d{2})"', w)
+        if rd:
+            bits.append("发布 " + rd.group(1))
+        if re.search(r'"isOpenWeights":true', w):
+            bits.append("开源权重")
+        slug = (slug or "").strip() or "model"
+        name = (name or "").strip() or slug
+        link = base.rstrip("/") + "/models/" + slug
+        it = mk_item(name, link, to_heat(round(score)), "", " · ".join(bits))
+        if it:
+            # V8.1.5：官网载荷里 creator 自带 name + color，前端据此给柱子上色（比手写映射表更准）
+            cm = _cr_re.search(w)
+            if not cm:
+                # 通道1的模型片段会在 creator 内部的 UUID 处被切断，回全文按 slug 定位
+                p = u.find('"slug":"%s"' % slug)
+                if p >= 0:
+                    cm = _cr_re.search(u[p:p + 12000])
+            it["creator"] = cm.group(1) if cm else ""
+            it["color"] = cm.group(2) if cm else ""
+        return it
+
+    # 通道 1：第一个 initialData 数组 = 智力指数图的默认 28 模型
+    chunk = u.split('"initialData":')
+    if len(chunk) > 1:
+        seg = chunk[1][:300000]
+        objs = re.split(r'(?=\{"id":"[0-9a-f-]{36}")', seg)
+        for o in objs[1:]:
+            g = re.match(r'\{"id":"[0-9a-f-]{36}","slug":"([^"]*)","name":"([^"]*)"', o)
+            if not g:
+                continue
+            ii = re.search(r'"intelligenceIndex":([\d.]+|null)', o)
+            if not ii or ii.group(1) == "null":
+                continue
+            slug = g.group(1)
+            if slug in seen:
+                continue
+            seen.add(slug)
+            it = _mk(slug, g.group(2), float(ii.group(1)), o)
+            if it:
+                rows.append(it)
+    # 通道 2（兜底）：全文按 shortName 锚点扫模型对象
+    if len(rows) < 8:
+        seen.clear()
+        rows = []
+        ms = list(re.finditer(r'"slug":"([^"]+)","name":"([^"]+)","shortName":"[^"]*"', u))
+        for k, m in enumerate(ms):
+            end = ms[k + 1].start() if k + 1 < len(ms) else m.end() + 20000
+            w = u[m.end():end]
+            ii = re.search(r'"intelligenceIndex":([\d.]+|null)', w)
+            if not ii or ii.group(1) == "null":
+                continue
+            slug = m.group(1)
+            if slug in seen:
+                continue
+            seen.add(slug)
+            it = _mk(slug, m.group(2), float(ii.group(1)), w)
+            if it:
+                rows.append(it)
+    rows.sort(key=lambda x: -(x["heat"] or 0))
+    return rows
+
+
+def p_aa_index(url):
+    """Artificial Analysis 智力指数榜：直读 SSR 数据载荷，拿不到再浏览器渲染兜底"""
+    base = "https://artificialanalysis.ai/"
+    target = str(url or "").strip() or base
+    if "artificialanalysis" not in target:
+        target = base
+    items = []
+    try:
+        html = _get_html(target, timeout=25)
+        items = _aa_index_parse(html, base)
+    except Exception:
+        items = []
+    if len(items) < 8:
+        try:
+            items = _aa_index_parse(_render_dom(target, 20000, timeout=60), base) or items
+        except Exception:
+            pass
+    if len(items) < 8:
+        raise RuntimeError("AA 智力指数榜没解析到条目（站点改版或网络不通）")
+    return finish(items[:30], sort_by_heat=False)
+
+
 # ---------------------------------------------------------------- 学术期刊官网（V7.9.3）
 # 这一批不是"热榜"站：要的是「当期目录 / 最新论文 / 通知公告」里的文章题目，
 # 按网站自己的发布时间排序（不加热度、不按点击量），所以统一 finish(sort_by_heat=False)。
@@ -4283,6 +6592,122 @@ def p_ajcass(url):
         out.append(mk_item(t, "https://erj.ajcass.com/", None, "", extra))
     if not out:
         raise RuntimeError("经济研究 当期目录为空")
+    return finish(out, sort_by_heat=False)
+
+
+def p_ajcass2(url):
+    """ajcass 平台通用当期目录：URL 上带 JournalID（可选 ref=刊物站点，用于 Referer）。
+
+    V8.0.18：选题雷达的 26 本刊里，《财贸经济》《经济学动态》《劳动经济研究》都在
+    ajcass 平台，接口形状与经济研究一致，只是 JournalID 不同 —— 抽出来做通用解析器。
+    """
+    q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+    jid = (q.get("JournalID") or [""])[0].strip()
+    ref = urllib.parse.unquote((q.get("ref") or [""])[0]) or "https://www.ajcass.com/"
+    if not jid:
+        raise RuntimeError("缺少 JournalID")
+    data = http_json("https://api.ajcass.com/api/SiteWebApi/GetCurrentPeriod?JournalID=" + jid,
+                     referer=ref, timeout=20)
+    lst = ((data or {}).get("data") or {}).get("issueInfoList") or []
+    out = []
+    for a in lst:
+        t = clean_text(a.get("title") or "")
+        if len(t) < 6:
+            continue
+        yvi = clean_text(a.get("yearVolumeIssue") or "")
+        authors = clean_text(a.get("authors") or "")
+        extra = " · ".join([x for x in (yvi, authors) if x])[:70]
+        out.append(mk_item(t, ref, None, "", extra))
+    if not out:
+        raise RuntimeError("当期目录为空")
+    return finish(out, sort_by_heat=False)
+
+
+def p_ajcassmag(url):
+    """ajcass 站点首页/栏目页的「文章链接」（/Magazine/Show?id=xxx）。
+
+    首页标题是截断的，但 <a title="完整标题"> 里带全文，优先用 title 属性。
+    """
+    html = http_text(url, timeout=20)
+    rows = re.findall(r'<a[^>]+href="(/Magazine/Show\?id=\d+)"[^>]*?title="([^"]{4,200})"',
+                      html)
+    if not rows:
+        rows = [(h, _strip_tags(x)) for h, x in re.findall(
+            r'<a[^>]+href="(/Magazine/Show\?id=\d+)"[^>]*>(.*?)</a>', html, re.S)]
+    out, seen = [], set()
+    for href, raw in rows:
+        t = clean_text(raw)
+        if len(t) < 6 or t in seen:
+            continue
+        seen.add(t)
+        out.append(mk_item(t, abs_url(url, href), None, "", "当期文章", base=url))
+    if not out:
+        raise RuntimeError("未解析到文章")
+    return finish(out, sort_by_heat=False)
+
+
+def p_cnki_portal(url):
+    """CNKI 期刊门户（*.cbpt.cnki.net/portal）：首页侧栏列出最新文章。
+
+    V8.0.18：《统计研究》《社会保障评论》都是这个平台，结构一致：
+    <a href=".../client/paper/<hash>">文章标题</a>，第一条常是「本期导读」需跳过。
+    """
+    html = http_text(url, timeout=22)
+    rows = re.findall(
+        r'<a[^>]+href="(https?://[^"]*/client/paper/[^"]+)"[^>]*>([^<]{6,160})</a>', html)
+    out, seen = [], set()
+    for href, raw in rows:
+        t = clean_text(raw)
+        if not t or t in seen or t.startswith(("本期导读", "过刊浏览", "更多", "查看更多")):
+            continue
+        if len(t) < 6:
+            continue
+        seen.add(t)
+        out.append(mk_item(t, href, None, "", "当期文章"))
+    if not out:
+        raise RuntimeError("CNKI 门户未解析到文章")
+    return finish(out, sort_by_heat=False)
+
+
+def p_magtech_toc(url):
+    """勤云（Magtech）系期刊当期目录：两种链接形态都认。
+
+    - 人口研究：/CN/Y2026/V50/I5/3
+    - 数量经济技术经济研究：view_abstract.aspx?file_no=20261006&flag=1
+    """
+    html = http_text(url, timeout=22)
+    pat = (r'<a[^>]+href="([^"]*(?:/CN/Y\d{4}/V\d+/I\d+/\d+|view_abstract\.aspx\?file_no=\w+)[^"]*)"'
+           r'[^>]*>(.*?)</a>')
+    out, seen = [], set()
+    for href, raw in re.findall(pat, html, re.S):
+        t = clean_text(_strip_tags(raw))
+        if len(t) < 6 or t in seen:
+            continue
+        if re.match(r"^(首页|本刊简介|投稿须知|编委会|过刊浏览|下载|上一篇|下一篇)", t):
+            continue
+        seen.add(t)
+        out.append(mk_item(t, abs_url(url, href), None, "", "当期目录", base=url))
+    if not out:
+        raise RuntimeError("当期目录未解析到文章")
+    return finish(out, sort_by_heat=False)
+
+
+def p_isc_qk(url):
+    """中国保险学会期刊页：《保险研究》20260501-《标题》(作者) 日期 的条目流。"""
+    html = http_text(url, timeout=20)
+    out, seen = [], set()
+    for m in re.finditer(r"《保险研究》\d{8}-《(.+?)》\s*(?:\(([^)]{0,90})\))?\s*"
+                         r"(\d{4}-\d{2}-\d{2})?", html):
+        t = clean_text(m.group(1))
+        authors = clean_text(m.group(2) or "")
+        day = (m.group(3) or "").strip()
+        if len(t) < 6 or t in seen:
+            continue
+        seen.add(t)
+        extra = " · ".join([x for x in (authors, day) if x])[:70]
+        out.append(mk_item(t, url, None, "", extra))
+    if not out:
+        raise RuntimeError("未解析到《保险研究》条目")
     return finish(out, sort_by_heat=False)
 
 
@@ -4466,7 +6891,7 @@ def _render_dom(url, wait_ms=15000, timeout=45):
            "--dump-dom", url]
     try:
         r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                           timeout=timeout)
+                           timeout=timeout, **_sub_hidden())
         out = decode_bytes(r.stdout or b"")
     except subprocess.TimeoutExpired:
         raise RuntimeError("浏览器渲染超时（%s）" % url)
@@ -4820,8 +7245,83 @@ def p_sucaizy(url):
     return finish(out, sort_by_heat=False)
 
 
+def p_cnautonews(url):
+    """V8.0.14：中国汽车报网（mi4 模板站，正文 JS 渲染）——
+    文章数据在 /js/mi4_page_articles_guide.js 的 PAGE_INDEX_MAP 指向
+    /js/mi4_page_articles_日期.js（var MI4_PAGE_ARTICLE=[...]），直接取 JSON。"""
+    base = "http://www.cnautonews.com"
+    guide = http_text(base + "/js/mi4_page_articles_guide.js", timeout=15)
+    if len(guide) < 100:
+        raise RuntimeError("站点数据索引为空")
+    files = []
+    for m in re.finditer(r'"(mi4_page_articles_\d+)(?:\.js)?"', guide):
+        if m.group(1) not in files:
+            files.append(m.group(1))
+    if not files:
+        raise RuntimeError("站点数据索引里没有文章分页")
+    items, seen = [], set()
+    for name in files[:4]:
+        try:
+            data = http_text("%s/js/%s.js" % (base, name), timeout=15)
+        except Exception:
+            continue
+        m = re.search(r"MI4_PAGE_ARTICLE\s*=\s*(\[.*\])\s*;?\s*$", data, re.S)
+        if not m:
+            continue
+        try:
+            arr = json.loads(m.group(1))
+        except Exception:
+            continue
+        for a in arr:
+            if not isinstance(a, dict):
+                continue
+            t = clean_text(str(a.get("title") or ""))
+            u = str(a.get("url") or "").strip()
+            if not t or len(t) < 6 or not u or u in seen:
+                continue
+            seen.add(u)
+            items.append({"title": t, "url": u, "ts": str(a.get("pub_date") or "")})
+        if len(items) >= 30:
+            break
+    if not items:
+        raise RuntimeError("未提取到文章（站点数据接口可能已变更）")
+    return finish(items, sort_by_heat=False)
+
+
+def p_buzzing(url):
+    """V8.1.0：Buzzing 中文导读（buzzing.cc）——
+    页面是纯前端渲染，直接读官方 JSON Feed（feed.json），标题即新闻标题，
+    天然没有导航/分类目录文字，正好解决「抓到 Editor's Picks 这类目录」的问题。"""
+    txt = http_text(url, timeout=20)
+    try:
+        data = json.loads(txt)
+    except Exception:
+        raise RuntimeError("Buzzing Feed 不是合法 JSON（可能被拦截）")
+    items, seen = [], set()
+    for i, it in enumerate(data.get("items") or []):
+        if not isinstance(it, dict):
+            continue
+        t = clean_text(str(it.get("title") or ""))
+        u = str(it.get("url") or "").strip()
+        if not t or len(t) < 8 or not u.startswith("http") or u in seen:
+            continue
+        seen.add(u)
+        ts = str(it.get("date_published") or "").replace("T", " ")[:19]
+        items.append({"title": t, "url": u, "ts": ts, "heat": max(1, 2000 - i)})
+        if len(items) >= 60:
+            break
+    if not items:
+        raise RuntimeError("Buzzing Feed 里没有条目")
+    return finish(items, sort_by_heat=False)
+
+
 PARSERS = {
     "baidu": p_baidu, "weibo": p_weibo, "bilibili": p_bilibili, "github": p_github,    "crossref": p_crossref, "pubmed": p_pubmed, "gitea": p_gitea,
+    "skillhub": p_skillhub, "skillhub_top": p_skillhub, "deepseek_news": p_deepseek_news,
+    "gh_releases": p_gh_releases, "gh_commits": p_gh_commits, "linkly_csv": p_linkly_csv,
+    "skillssh": p_skillssh, "openskills": p_openskills, "devsly": p_devsly,
+    "skillsnav": p_skillsnav, "skillhubnews": p_skillhubnews, "clawhub": p_clawhub,
+    "topclaw": p_topclaw, "clawtrends": p_clawtrends,
     "d423": p_d423, "ypojie": p_ypojie, "cr173": p_cr173, "baicaio": p_baicaio,
     "toutiao": p_toutiao, "tophub": p_tophub, "qqnews": p_qqnews, "ithome": p_ithome,
     "sspai": p_sspai, "zhihudaily": p_zhihudaily,
@@ -4829,6 +7329,10 @@ PARSERS = {
     "jsonp": p_jsonp, "autohome": p_autohome, "oscar": p_oscar,
     "360news": p_360news, "sse": p_sse, "modelscope": p_modelscope,
     "weread": p_weread,
+    # V8.0.22：HuggingFace 官方 JSON API（下载量榜 / 上升榜）
+    "hf_models": p_hf_models, "hf_trending": p_hf_trending,
+    # V8.1.4：Artificial Analysis 智力指数榜（SSR 载荷直读 + 渲染兜底）
+    "aa_index": p_aa_index,
     # V7.9.3：学术期刊官网（当期目录 / 最新论文 / 通知公告 —— 取文章题目，按发布时间排序）
     "iwep": p_iwep, "ajcass": p_ajcass, "jryj": p_jryj, "cie": p_cie,
     "cfrn": p_cfrn, "nopss": p_nopss, "gjjryj": p_gjjryj,
@@ -4841,7 +7345,57 @@ PARSERS = {
     "fangchan": p_fangchan, "mur": p_mur, "planners": p_planners,
     # V8.0.2：国家统计局数据发布 / 吾爱破解（Discuz 版块列表）
     "stats": p_stats, "52pojie": p_52pojie, "sucaizy": p_sucaizy, "fanqie": p_fanqie,
+    # V8.0.14：中国汽车报网（mi4 模板站，正文 JS 渲染 → 官方数据 JS）
+    "cnautonews": p_cnautonews,
+    # V8.1.0：Buzzing 中文导读（JSON Feed，绕开前端渲染与导航目录）
+    "buzzing": p_buzzing,
+    # V8.0.18：选题雷达 26 本期刊源（ajcass 通用 / CNKI 门户 / 勤云目录 / 保险学会）
+    "ajcass2": p_ajcass2, "ajcassmag": p_ajcassmag, "cnki_portal": p_cnki_portal,
+    "magtech": p_magtech_toc, "isc_qk": p_isc_qk,
 }
+
+
+# ---------------------------------------------------------------- 反爬混淆拦截（V8.0.12）
+# 部分站对疑似爬虫返回「字符混淆」版内容：汉字被换成 ? + = 等符号（需要它家的字体才能显示
+# 正常）。这种数据既不是 PUA 字符、也不报错，一旦写进缓存用户会连着几天看到一堆问号。
+_GARB_RE = re.compile(r'(?:[?+=]\s*){6,}')
+
+
+def _looks_garbled(t):
+    """单条标题疑似混淆数据（V8.0.13：补上 ??、单字重复、等号堆等形态）"""
+    t = str(t or "").strip()
+    if not t:
+        return False
+    q = t.count("?")
+    plus = t.count("+")
+    eq = t.count("=")
+    cjk = len(re.findall(r"[\u3400-\u9fff]", t))
+    words = len(re.findall(r"[A-Za-z]{3,}", t))
+    # 1) 整条只有问号/空格/标点（如「??」「???」）
+    if q >= 1 and not re.sub(r"[?\s,，.。、:：;；!！~～\-—…'\"“”‘’()（）\[\]【】]", "", t):
+        return True
+    # 2) 问号扎堆
+    if q >= 3:
+        return True
+    # 3) 加号/等号堆（有正常英文单词的不算，避免误伤统计类标题）
+    if (plus >= 3 or eq >= 3) and words == 0:
+        return True
+    # 4) 单字/单符号重复（「树树树树树…」）
+    if len(t) >= 8 and len(set(t)) <= 2:
+        return True
+    # 5) 纯符号+数字碎片（既无汉字也无英文单词）
+    if cjk == 0 and words == 0 and (q >= 1 or plus >= 2 or eq >= 2) and len(t) >= 6:
+        return True
+    return False
+
+
+def _source_garbled(items):
+    """整源混淆判定：至少 2 条且占比超过两成，才拦（V8.0.13 收紧）"""
+    its = [it for it in (items or []) if str(it.get("title") or "").strip()]
+    if not its:
+        return False
+    bad = sum(1 for it in its if _looks_garbled(it.get("title")))
+    return bad >= 2 and bad / float(len(its)) > 0.2
 
 
 def run_parser(src, url=None):
@@ -4894,17 +7448,52 @@ def run_parser(src, url=None):
             continue
         _u, _, _p = _a.partition("|")
         cands.append((_u.strip(), _p.strip() or pid, {}))
-    _err = None
-    for _cu, _cp, _cs in cands:
-        try:
-            items = _try_fetch(_cu, _cp, _cs)
-            break
-        except Exception as _e:
-            _err = _e
-    else:
+
+    def _loop():
+        _err = None
+        for _cu, _cp, _cs in cands:
+            try:
+                return _try_fetch(_cu, _cp, _cs)
+            except Exception as _e:
+                _err = _e
         raise _err if _err else RuntimeError("全部通道失败")
+
+    items = _loop()
+    # V8.0.12：标题混淆拦截——换手机 UA 整源重抓一次；仍乱就报错，绝不把乱码写进缓存
+    if _source_garbled(items):
+        log("源 %s 返回混淆标题，换手机UA重试" % (src.get("id") or url))
+        _TLS.ua = _MOBILE_UA
+        try:
+            items2 = _loop()
+        except Exception:
+            items2 = None
+        finally:
+            _TLS.ua = None
+        if items2 and not _source_garbled(items2):
+            items = items2
+        else:
+            raise RuntimeError("该源返回了反爬混淆数据（标题变成问号/符号），已拦截不显示，稍后自动重试")
     if not items:
         raise RuntimeError("解析结果为空")
+    # V8.0.13：逐个剔除混淆条目（部分站只混淆其中几条，整源判定拦不住）
+    _clean = [it for it in items if not _looks_garbled(it.get("title"))]
+    # V8.0.14：剔除导航垃圾条目（「更多 >>」「查看更多」「浏览更多→」这类不是新闻标题）
+    _junk_re = re.compile(
+        r"^(更多|查看更多|浏览更多|点击更多|更多资讯|全部新闻|进入专题|点击查看|查看详情|"
+        r"详细内容|阅读更多|展开全部|返回顶部|首页|上一页|下一页|尾页|more)[\s>＞»→…。.]*$", re.I)
+    _n_junk = 0
+    _c2 = []
+    for _it in items:
+        _t = clean_text(_it.get("title"))
+        if _looks_garbled(_t) or _junk_re.match(_t):
+            _n_junk += 1
+            continue
+        _c2.append(_it)
+    if _n_junk:
+        log("源 %s 剔除混淆/垃圾条目 %d/%d" % (src.get("id") or url, _n_junk, len(items)))
+    items = _c2
+    if len(items) < 2:
+        raise RuntimeError("该源大量标题被反爬混淆，可用条目不足；稍后自动重试")
     # V8.0.8：字体加密检测——有的站（番茄小说等）把汉字换成私有区字符（U+E000~U+F8FF），
     # 读出来全是方框。这种情况下宁可报「需要校对」，也不要给用户一堆 □□□□。
     _pua = 0
@@ -4932,7 +7521,15 @@ class Store:
                 raw = json.load(f)
             for k, v in (raw.get("data") or {}).items():
                 if isinstance(v, dict) and v.get("items"):
-                    self.data[k] = {"items": v["items"], "ts": v.get("ts", 0), "error": ""}
+                    # V8.0.13：逐条剔除缓存里的混淆标题；剔完不够 2 条就整源丢弃重抓
+                    _its = [it for it in v["items"]
+                            if not _looks_garbled((it or {}).get("title"))]
+                    if len(_its) < 2:
+                        log("缓存源 %s 全是混淆数据，已清除待重抓" % k)
+                        continue
+                    if len(_its) < len(v["items"]):
+                        log("缓存源 %s 剔除混淆条目 %d 条" % (k, len(v["items"]) - len(_its)))
+                    self.data[k] = {"items": _its, "ts": v.get("ts", 0), "error": ""}
         except Exception:
             pass
 
@@ -5134,7 +7731,6337 @@ def _tl_flush_loop():
             log("题目缓存写入失败: %r" % (e,))
 
 
-threading.Thread(target=_tl_flush_loop, daemon=True).start()
+if os.environ.get("REBANG_JOB_WORKER") != "1":   # V8.0.25：job 子进程不跑定时任务
+    threading.Thread(target=_tl_flush_loop, daemon=True).start()
+
+
+# ================================================================ V8.1.6 期刊题目缓存（全量，不管入没入池）
+# 与新闻题目缓存（titles）分开：这里存的是选题雷达从期刊抓到的**所有**题录，
+# 含未通过打分阈值、没有入池的题，供用户以后做别的分析用。落盘到用户可配置目录。
+_RT_LOCK = threading.Lock()
+_RT_QUEUE = []                                  # [(ts, jid, jname, cat, title, url, doi, pub, pooled, score, lang, themes)]
+_RT_SEEN = {"day": "", "dir": "", "urls": set()}
+
+
+def radar_titles_dir():
+    """期刊题目缓存目录：可配置，默认 <研究工作台>/期刊题目缓存"""
+    d = str(CFG.settings.get("radarTitlesDir") or "").strip()
+    if not d:
+        d = os.path.join(research_dir(), "期刊题目缓存")
+    return d
+
+
+def _rt_safe_name(cat):
+    name = re.sub(r'[\\/:*?"<>|\r\n]', "_", str(cat or "未分类")).strip()
+    return (name or "未分类")[:40]
+
+
+def _rt_load_seen(day):
+    urls = set()
+    d = os.path.join(radar_titles_dir(), day)
+    try:
+        for fn in os.listdir(d):
+            if not fn.endswith(".jsonl"):
+                continue
+            with open(os.path.join(d, fn), "r", encoding="utf-8") as f:
+                for line in f:
+                    try:
+                        urls.add(json.loads(line).get("url"))
+                    except Exception:
+                        pass
+    except Exception:
+        pass
+    return urls
+
+
+def radar_titles_log(j, cat_id, items, pooled_flags=None, scores=None, langs=None, themes=None):
+    """把一个期刊本轮抓到的**所有**题录排入写盘队列（含未入池的）。
+    pooled_flags[i]=True 表示该条通过了打分阈值并入 radar_items。"""
+    try:
+        if not items or not isinstance(items, list):
+            return
+        now = time.time()
+        day = time.strftime("%Y-%m-%d", time.localtime(now))
+        ts = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now))
+        jid = str(j.get("id") or "")[:60]
+        jname = str(j.get("name") or jid)[:60]
+        cat = str(cat_id or "")[:40]
+        with _RT_LOCK:
+            cur = radar_titles_dir()
+            if _RT_SEEN["day"] != day or _RT_SEEN.get("dir") != cur:
+                _RT_SEEN["day"], _RT_SEEN["dir"] = day, cur
+                _RT_SEEN["urls"] = _rt_load_seen(day)
+            seen = _RT_SEEN["urls"]
+            rows = []
+            for i, it in enumerate(items):
+                if not isinstance(it, dict):
+                    continue
+                u = str(it.get("url") or "").strip()
+                title = str(it.get("title") or "").strip()
+                if not title or (u and u in seen):
+                    continue
+                if u:
+                    seen.add(u)
+                pooled = bool(pooled_flags[i]) if pooled_flags and i < len(pooled_flags) else False
+                sc = scores[i] if scores and i < len(scores) else None
+                lg = langs[i] if langs and i < len(langs) else ""
+                th = themes[i] if themes and i < len(themes) else ""
+                rows.append((day, ts, jid, jname, cat, title[:200], u,
+                             str(it.get("doi") or ""), str(it.get("pub") or ""),
+                             pooled, sc, lg, th))
+            if rows:
+                _RT_QUEUE.extend(rows)
+    except Exception:
+        pass
+
+
+def radar_titles_ensure_readme():
+    try:
+        root = radar_titles_dir()
+        os.makedirs(root, exist_ok=True)
+        p = os.path.join(root, "README-AI.txt")
+        if os.path.exists(p):
+            return
+        txt = (
+            "热榜助手 · 期刊题目缓存数据说明（给 AI / 智能体）\n"
+            "=============================================\n"
+            "这里保存选题雷达从期刊抓到的**全部题目**，包括没通过打分阈值、未入池的题，\n"
+            "供你以后做别的分析（选题趋势、变量频次、题名录入等）使用。\n"
+            "目录结构：期刊题目缓存/YYYY-MM-DD/_all.jsonl（当天全部期刊合并，一行一条）\n"
+            "          期刊题目缓存/YYYY-MM-DD/<期刊名>.jsonl（按期刊分文件）\n"
+            "文件格式：JSONL，每行一条独立 JSON，可直接按行流式解析。\n"
+            "字段说明：\n"
+            '  ts      抓取时间，如 "2026-11-30 09:31:05"\n'
+            '  jid     期刊内部 id\n'
+            '  jname   期刊名称\n'
+            '  cat     雷达分类 id\n'
+            '  title   论文题目\n'
+            '  url     原文链接（同一天 url 唯一，可做主键去重）\n'
+            '  doi     DOI（可能为空）\n'
+            '  pub     发表信息（卷期/页码，可能为空）\n'
+            '  pooled  是否已入池（True=通过打分阈值进 radar_items；False=未入池也照样缓存）\n'
+            '  score   打分（未入池的题也可能有分，>=阈值才 pooled）\n'
+            '  lang    语言\n'
+            '  themes  命中的主题\n'
+            "使用建议：\n"
+            "  · 看某天全部题目：读当天 _all.jsonl。\n"
+            "  · 只要入池的：过滤 pooled=true。\n"
+            "  · 找漏网选题：过滤 pooled=false，人工复查是否值得入库。\n"
+        )
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(txt)
+    except Exception:
+        pass
+
+
+def radar_titles_preview(limit=40):
+    """返回最近若干条缓存记录的精简预览（前端「预览」按钮用）"""
+    out = []
+    try:
+        root = radar_titles_dir()
+        days = sorted([d for d in os.listdir(root) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d)],
+                      reverse=True)[:3]
+        for day in days:
+            f = os.path.join(root, day, "_all.jsonl")
+            if not os.path.exists(f):
+                continue
+            with open(f, "r", encoding="utf-8") as fh:
+                lines = [x for x in fh if x.strip()][-limit:]
+            for line in reversed(lines):
+                try:
+                    r = json.loads(line)
+                    out.append({"ts": r.get("ts"), "title": r.get("title"),
+                                "jname": r.get("jname"), "pooled": bool(r.get("pooled")),
+                                "day": day})
+                except Exception:
+                    pass
+            if len(out) >= limit:
+                break
+    except Exception:
+        pass
+    return out[:limit]
+
+
+def _rt_flush_loop():
+    """后台落盘线程：2 秒一批把期刊题录写进 JSONL。"""
+    while True:
+        time.sleep(2)
+        try:
+            with _RT_LOCK:
+                if not _RT_QUEUE:
+                    continue
+                batch, _RT_QUEUE[:] = list(_RT_QUEUE), []
+            by_file = {}
+            for (day, ts, jid, jname, cat, title, url, doi, pub, pooled, sc, lg, th) in batch:
+                rec = {"ts": ts, "jid": jid, "jname": jname, "cat": cat,
+                       "title": title, "url": url, "doi": doi, "pub": pub,
+                       "pooled": pooled, "score": sc, "lang": lg, "themes": th}
+                line = json.dumps(rec, ensure_ascii=False)
+                by_file.setdefault((day, "_all"), []).append(line)
+                by_file.setdefault((day, _rt_safe_name(jname)), []).append(line)
+            root = radar_titles_dir()
+            for (day, fn), lines in by_file.items():
+                d = os.path.join(root, day)
+                os.makedirs(d, exist_ok=True)
+                with open(os.path.join(d, fn + ".jsonl"), "a", encoding="utf-8") as f:
+                    f.write("\n".join(lines) + "\n")
+            radar_titles_ensure_readme()
+        except Exception as e:
+            log("期刊题目缓存写入失败: %r" % (e,))
+
+
+if os.environ.get("REBANG_JOB_WORKER") != "1":
+    threading.Thread(target=_rt_flush_loop, daemon=True).start()
+
+
+# ================================================================ V8.1 研究工作台
+# 面向「没时间看新闻的科研用户」的三层产出（目录都在 研究工作台/ 下，可自定义根目录）：
+#   日报/  每日晨报（HTML 可点链接 + 同名 .json 数据）
+#   周报/  每周综述（高频议题 Top10 + 趋势 + LLM 选题提示）
+#   线索库/YYYY-MM.jsonl  命中关注词的标题按月归档（科研线索沉淀，字段齐全可二次分析）
+# 定时任务由后台线程执行，绝不阻塞抓取与页面显示；也提供 API 手动触发。
+
+_LLM_KEY_FILE = os.path.join(data_dir(), "llm_keys.json")   # LLM API Key（仅本机，不上云）
+
+
+def research_dir():
+    d = str(CFG.settings.get("researchDir") or "").strip()
+    if not d:
+        d = os.path.join(data_dir(), "研究工作台")
+    return d
+
+
+def _rsub(kind):
+    return os.path.join(research_dir(), kind)
+
+
+def _research_ensure_readme():
+    try:
+        root = research_dir()
+        os.makedirs(root, exist_ok=True)
+        p = os.path.join(root, "README.txt")
+        extra = (
+            "\n\n科研线索库（V8.1.0，AI 研究台）\n"
+            "---------------------------------------------\n"
+            "科研线索库/lab.db        SQLite：topics（匹配词库）/ leads（线索）/ pools（专题池）\n"
+            "                        与热榜 titles 缓存物理隔离，删掉这个目录 = 清空科研线索\n"
+            "日报/lab-YYYY-MM-DD.*    每日科研简报（HTML 可直接点标题跳原文 + 同名 JSON）\n"
+            "周报/lab-YYYY-Www.*      每周主题综述（含主线议题，可选 AI 选题提示）\n"
+            "线索字段：title/url/src/day/last_day/score/hits/core_hits/star/kind/region/\n"
+            "          inds（指标）/summary/note/fav/pool/links（同题多来源）/dup/invalid\n"
+            "入池规则：核心词 10 分 / 拓展词 4 分 / 阈值 6 分；全局排除词直接拦截（房价特例放行）\n"
+        )
+        if os.path.exists(p):
+            try:
+                old_txt = open(p, "r", encoding="utf-8").read()
+            except Exception:
+                old_txt = ""
+            if "科研线索库（V8.1.0" not in old_txt:
+                with open(p, "a", encoding="utf-8") as f:
+                    f.write(extra)
+            return
+        txt = (
+            "热榜助手 · 研究工作台数据说明\n"
+            "=============================================\n"
+            "日报/YYYY-MM-DD.html   每日晨报（浏览器直接打开，标题可点击跳原文）\n"
+            "日报/YYYY-MM-DD.json   同日晨报数据（结构化，程序可读）\n"
+            "周报/YYYY-Www.html     每周综述（高频议题、趋势、AI 选题提示）\n"
+            "周报/YYYY-Www.json     同周综述数据\n"
+            "线索库/YYYY-MM.jsonl   命中关注词的标题按月归档，每行一条 JSON：\n"
+            '  {"ts","day","type","title","url","src","cat","watch","score","hits"}\n'
+            "字段：ts 抓取时间 / day 日期 / type=news|weekly / title 标题 / url 原文链接 /\n"
+            "      src 来源 / cat 分类 / watch 命中的关注清单名 / score 权重得分 / hits 命中词\n"
+            "使用建议：写论文查政策时间线、事件日期时按月翻线索库；\n"
+            "定时生成时间在软件 设置 → AI 研究台 里调整。\n"
+        ) + extra
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(txt)
+    except Exception:
+        pass
+
+
+# ---------------- LLM 接口（OpenAI 兼容协议，标准库实现，无第三方依赖） ----------------
+
+def llm_key_get():
+    try:
+        with open(_LLM_KEY_FILE, "r", encoding="utf-8") as f:
+            return str(json.load(f).get("key") or "")
+    except Exception:
+        return ""
+
+
+def llm_key_set(key):
+    key = str(key or "").strip()
+    try:
+        if not key:
+            try:
+                os.remove(_LLM_KEY_FILE)
+            except OSError:
+                pass
+            return ""
+        tmp = _LLM_KEY_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"key": key[:2000]}, f)
+        os.replace(tmp, _LLM_KEY_FILE)
+        return key
+    except Exception as e:
+        log("保存 LLM Key 失败: %r" % (e,))
+        return ""
+
+
+def llm_key_masked():
+    k = llm_key_get()
+    if not k:
+        return ""
+    return (k[:4] + "****" + k[-4:]) if len(k) > 12 else "****"
+
+
+def _llm_resolve(provider=None, base=None, model=None, key=None):
+    """按预设 id 解析出 (base, model, key, err)；body 传值优先，其次配置，最后预设默认"""
+    pid = str(provider or CFG.settings.get("llmProvider") or "zhipu")
+    preset = LLM_PRESETS.get(pid)
+    if preset is None:
+        return "", "", "", "未知接口预设：%s" % pid
+    b = str(base or CFG.settings.get("llmBase") or "").strip() or preset["base"]
+    if pid == "custom" and not str(base or "").strip():
+        b = str(CFG.settings.get("llmBase") or "").strip()
+        if not b:
+            return "", "", "", "自定义接口需要填写接口地址"
+    m = str(model or CFG.settings.get("llmModel") or "").strip()
+    if not m:
+        m = preset["models"][0] if preset["models"] else ""
+    if not m:
+        return "", "", "", "未填写模型名"
+    k = str(key or "").strip() or llm_key_get()
+    if not k and pid != "custom":
+        return b, m, k, "还没有保存 API Key（设置 → AI 研究台）"
+    return b, m, k, ""
+
+
+def llm_chat(messages, provider=None, base=None, model=None, key=None,
+             temperature=None, max_tokens=None, timeout=60):
+    """调用 OpenAI 兼容 chat/completions。返回 (ok, 正文, 错误信息)。"""
+    b, m, k, err = _llm_resolve(provider, base, model, key)
+    if err:
+        return False, "", err
+    if not b.rstrip("/").endswith("/chat/completions"):
+        url = b.rstrip("/") + "/chat/completions"
+    else:
+        url = b.rstrip("/")
+    try:
+        try:
+            temp = float(temperature if temperature is not None
+                         else CFG.settings.get("llmTemp") or 0.5)
+        except Exception:
+            temp = 0.5
+        payload = {"model": m, "messages": messages, "temperature": max(0, min(1.5, temp)),
+                   "stream": False}
+        mt = max_tokens or 1400
+        if mt:
+            payload["max_tokens"] = int(mt)
+        req = urllib.request.Request(
+            url, data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json",
+                     "Authorization": "Bearer " + k})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8", "replace"))
+        txt = ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+        txt = str(txt).strip()
+        if not txt:
+            _llm_usage_add(fail=True)
+            return False, "", "接口返回了空内容"
+        # V8.0.23：tokens 与用量统计（响应里的 usage.total_tokens，缺省按字符数/2 粗估）
+        try:
+            tk = int(((data.get("usage") or {}).get("total_tokens")) or 0)
+        except Exception:
+            tk = 0
+        if not tk:
+            tk = (len(json.dumps(messages, ensure_ascii=False)) + len(txt)) // 2
+        _llm_last_tokens["total"] = tk
+        _llm_usage_add(tokens=tk)
+        return True, txt, ""
+    except Exception as e:
+        _llm_usage_add(fail=True)
+        return False, "", _net_err_desc(e) or (e.__class__.__name__ + ": " + str(e)[:160])
+
+
+# ---------------- V8.0.23：LLM 任务表 / 提示词版本 / 四道闸 / 用量（设置页六组信息架构） ----------------
+# 分工原则：LLM 负责「意思」，规则负责「数字」。相关度打分、去重聚类、统计曲线全部不走模型。
+
+LLM_THEMES = ["家庭金融", "行为经济学与行为金融学", "养老金融与家庭养老储蓄",
+              "住房财富与家庭跨期资产配置", "养老保障体系"]   # 受控词表：theme 5 选 1 🔒
+LLM_CLAIM_TYPES = ["实证", "政策文件", "评论", "报道"]          # 受控词表：claim_type 4 选 1 🔒
+
+LLM_TASKS_DEF = [
+    {"id": "event", "name": "① 事件与机制句", "temp": 0.2, "maxN": 200,
+     "desc": "每条内容一次，事件句纯事实 + 机制句因果链（缺环留 ？），永久缓存",
+     "prompt": "你是家庭金融/养老金融/住房财富方向的研究助理。给定一条内容（新闻或期刊文献）的标题与摘要，只输出 JSON，不要任何解释文字：\n"
+               "{\"event\":\"≤40字，纯事实，无评价\",\"mechanism\":\"≤50字因果链 A→B→C，无证据的环节末尾加 ？\",\"evidence\":\"≤60字原文逐字摘录，没有合适句则 null\",\"claim_type\":\"实证|政策文件|评论|报道\"}\n"
+               "铁律：1.抽不到就填 null，禁止推测补全。2.不得使用「表明/证明/说明/显示」等强断言，除非 evidence 有对应原句。3.claim_type=评论或报道时 mechanism 结尾加「（评论，非实证）」或「（报道，待核）」。"},
+    {"id": "trio", "name": "② 三元组抽取", "temp": 0.2, "maxN": 200,
+     "desc": "变量对 × 数据 × 情境，缺口雷达的数据来源；抽不出就 null",
+     "prompt": "你是实证研究助理。从给定标题与摘要中抽取三元组，只输出 JSON：\n"
+               "{\"variables\":{\"x\":\"解释变量\",\"y\":\"被解释变量\",\"dataset\":\"数据集如 CHFS/CFPS/CHARLS，没提就 null\",\"method\":\"方法，没提就 null\",\"context\":\"≤20字情境\"},\"evidence\":\"支撑抽取的原文逐字句，没有则 null\"}\n"
+               "铁律：1.五项必须来自原文明确表述，只提「研究」没提数据的 dataset=null。2.三元组任一缺失时 variables 整体输出 null，caveat 写「三元组不全」。3.变量名英文保留英文并括注中文。"},
+    {"id": "rel", "name": "③ 个性化归类", "temp": 0.3, "maxN": 200,
+     "desc": "归属主题 + 理由（不打分——分数由规则算）",
+     "prompt": "你是研究助理。判断给定内容与哪个研究主题相关，只输出 JSON：\n"
+               "{\"theme\":\"家庭金融|行为经济学与行为金融学|养老金融与家庭养老储蓄|住房财富与家庭跨期资产配置|养老保障体系\",\"secondary\":\"次要主题，可 null\",\"why_relevant\":\"≤30字理由\",\"confidence\":0-100}\n"
+               "铁律：theme 只能从给定 5 个里选 1 个，禁止自造分类；跨两个选最主要的，另一个写进 secondary。摘要不足 80 字 confidence 上限 70。"},
+    {"id": "revsent", "name": "④ 综述句", "temp": 0.6, "maxN": 60,
+     "desc": "三套模板（事实型/机制型/张力型），价值最高；默认标「待核」",
+     "prompt": "你是学术写作助手。只依据给定材料生成句子，不得引入材料外的任何信息。输出 JSON：\n"
+               "{\"sentence_type\":\"事实型|机制型|张力型\",\"sentence\":\"1-3句中文书面语\",\"risk\":\"≤20字最易被质疑处，无则 null\"}\n"
+               "规则：1.每个断言都要能在 evidence 中找到对应原文片段，给不出就不许写。2.数字必须与原文完全一致，不得换算。3.一句只引一个来源。4.没有 method 时不许出现「估计/检验/回归」。5.张力型必须真的包含「一方面…另一方面…」。6.输出统一标「待核」。"},
+    {"id": "gap", "name": "⑤ 缺口解释", "temp": 0.4, "maxN": 30,
+     "desc": "缺口雷达每行一条：为什么值得做 + 选题草案（草案仅供选题参考）",
+     "prompt": "你是选题评审。给定一个「变量对 × 情境」空白及其证据（篇数/撞车数/覆盖源数/政策命中/顶刊篇数/可用数据集），只输出 JSON：\n"
+               "{\"verdict\":\"可做实证选题|需补数据或改口径|仅理论空白\",\"why\":\"≤60字，必须引用给定证据中的数字\",\"data_check\":\"≤40字可用数据集，无则写「需自建数据」\",\"topic_draft\":\"≤40字选题草案\",\"caveat\":\"≤30字最不确定处\"}\n"
+               "铁律：1.why 里每个数字必须来自输入，禁止新增。2.数据集不匹配主流微观调查时 verdict 直接给「需自建数据」。3.topic_draft 不得出现具体系数、显著性等未验证结论。"},
+    {"id": "eventname", "name": "⑥ 同事件识别", "temp": 0.2, "maxN": 100,
+     "desc": "跨源合并同一事件并给事件名（作热度曲线标签）",
+     "prompt": "你是新闻分析助手。给定两条标题，判断是否同一事件，只输出 JSON：\n"
+               "{\"same\":true|false,\"event_name\":\"≤12字事件名，如「个人养老金缴费上限调整」，不同事件则 null\"}\n"
+               "铁律：拿不准就 same=false；事件名必须是中性名词短语，不带评价。"},
+    {"id": "weeklyline", "name": "⑦ 周主线判定", "temp": 0.6, "maxN": 4,
+     "desc": "每周一次：区分「政策发布型脉冲」与「持续议题」",
+     "prompt": "你是研究周评助理。给定本周各议题的覆盖天数/源数/条数/层级分布，只输出 JSON：\n"
+               "{\"mainline\":\"≤50字主线判断，必须区分「脉冲」与「持续」\",\"pulse\":true|false,\"why\":\"≤40字，引用给定数字\"}\n"
+               "铁律：覆盖 1 天的议题不得写成趋势；why 中的数字必须来自输入。"},
+    {"id": "term", "name": "⑧ 概念辨析", "temp": 0.3, "maxN": 10,
+     "desc": "右键动作：术语对照与辨析（低频高价值，不进信息流）",
+     "prompt": "你是经济学词典助手。给定两个概念，输出 JSON：\n"
+               "{\"diff\":\"≤80字辨析\",\"en\":\"两个概念的标准英文术语\",\"note\":\"≤30字常见混用点\"}\n"
+               "铁律：不编造文献出处；辨析基于学科通识。"},
+]
+
+DEFAULT_SETTINGS_TASKS = [{"id": t["id"], "on": False, "model": "", "temp": t["temp"],
+                           "maxN": t["maxN"]} for t in LLM_TASKS_DEF]
+# 默认只开价值最高的三个（对应方案 8.8 第 1 周），其余待用户逐个打开
+for _t in DEFAULT_SETTINGS_TASKS:
+    if _t["id"] in ("event", "trio", "revsent"):
+        _t["on"] = True
+
+_LLM_GATES_DEF = {"evidence": True, "numbers": True, "assertion": True, "schema": True}
+_LLM_SEND_DEF = {"title": True, "summary": True, "fulltext": False, "notes": False, "theme": False}
+
+_LLM_PROMPT_VER = 3   # 初始版本号（对应方案文档提示词 v3）
+
+_LLM_ASSERT_WORDS = ("表明", "证明", "说明", "显示", "显著")
+
+
+def _llm_tasks_norm(raw):
+    """把配置里的任务表规范化为 8 条（新增任务自动补默认，多余丢弃）"""
+    by = {}
+    if isinstance(raw, list):
+        for x in raw:
+            if isinstance(x, dict) and x.get("id"):
+                by[str(x["id"])] = x
+    out = []
+    for d in LLM_TASKS_DEF:
+        x = by.get(d["id"]) or {}
+        try:
+            temp = float(x.get("temp", d["temp"]))
+        except Exception:
+            temp = d["temp"]
+        try:
+            maxN = int(x.get("maxN", d["maxN"]))
+        except Exception:
+            maxN = d["maxN"]
+        out.append({"id": d["id"], "on": bool(x.get("on", d["id"] in ("event", "trio", "revsent"))),
+                    "model": str(x.get("model") or "")[:60], "temp": max(0.0, min(1.5, temp)),
+                    "maxN": max(1, min(500, maxN))})
+    return out
+
+
+def _llm_gates_norm(raw):
+    g = dict(_LLM_GATES_DEF)
+    if isinstance(raw, dict):
+        for k in g:
+            if k in raw:
+                g[k] = bool(raw.get(k))
+    return g
+
+
+def _llm_send_norm(raw):
+    s = dict(_LLM_SEND_DEF)
+    if isinstance(raw, dict):
+        for k in s:
+            if k in raw:
+                s[k] = bool(raw.get(k))
+    return s
+
+
+def _llm_gates_off(gates):
+    """关了哪些闸（界面要提示「输出可能含未验证数字」）"""
+    return [k for k, v in (gates or {}).items() if not v]
+
+
+# ---- 用量统计（llm_usage.json：本月调用 / tokens / 缓存命中 / 今日调用） ----
+_LLM_USAGE = {"month": "", "calls": 0, "tokens": 0, "cacheHits": 0,
+              "today": "", "todayCalls": 0, "fail": 0}
+_LLM_USAGE_LK = threading.Lock()
+
+
+def _llm_usage_load():
+    try:
+        with open(os.path.join(data_dir(), "llm_usage.json"), "r", encoding="utf-8") as f:
+            d = json.loads(f.read() or "{}")
+        if isinstance(d, dict):
+            _LLM_USAGE.update({k: d.get(k, v) for k, v in _LLM_USAGE.items()})
+    except Exception:
+        pass
+
+
+def _llm_usage_save():
+    try:
+        tmp = os.path.join(data_dir(), "llm_usage.json.tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(_LLM_USAGE, f, ensure_ascii=False)
+        os.replace(tmp, os.path.join(data_dir(), "llm_usage.json"))
+    except Exception:
+        pass
+
+
+def _llm_usage_add(tokens=0, cached=False, fail=False):
+    with _LLM_USAGE_LK:
+        month = time.strftime("%Y-%m")
+        today = time.strftime("%Y-%m-%d")
+        if _LLM_USAGE.get("month") != month:
+            _LLM_USAGE.update({"month": month, "calls": 0, "tokens": 0, "cacheHits": 0})
+        if _LLM_USAGE.get("today") != today:
+            _LLM_USAGE.update({"today": today, "todayCalls": 0})
+        if fail:
+            _LLM_USAGE["fail"] = _LLM_USAGE.get("fail", 0) + 1
+            _LLM_USAGE["todayCalls"] += 1   # 失败调用也占每日上限（防抖动拖垮整批）
+        else:
+            _LLM_USAGE["calls"] += 1
+            _LLM_USAGE["todayCalls"] += 1
+            _LLM_USAGE["tokens"] += max(0, int(tokens or 0))
+            if cached:
+                _LLM_USAGE["cacheHits"] += 1
+        _llm_usage_save()
+
+
+def _llm_usage_snapshot():
+    with _LLM_USAGE_LK:
+        u = dict(_LLM_USAGE)
+    calls = max(1, u.get("calls", 0))
+    u["cacheRate"] = round((u.get("cacheHits", 0) or 0) * 100.0 / calls) if u.get("cacheHits") else 0
+    u["costYuan"] = round(u.get("tokens", 0) * 2.0 / 1000000.0, 2)  # 按 ¥2/百万 tokens 混合估算
+    return u
+
+
+# ---- 响应缓存：同 (模型,温度,输入) 6 小时内直接复用（同簇只对代表条生成的兜底） ----
+_LLM_CACHE = {}
+_LLM_CACHE_LK = threading.Lock()
+_LLM_CACHE_TTL = 6 * 3600
+
+
+def _llm_cache_key(model, temp, messages):
+    try:
+        raw = json.dumps({"m": model, "t": temp, "msg": messages}, ensure_ascii=False, sort_keys=True)
+        return hashlib.md5(raw.encode("utf-8")).hexdigest()
+    except Exception:
+        return ""
+
+
+def _llm_cache_get(key):
+    if not key:
+        return None
+    with _LLM_CACHE_LK:
+        hit = _LLM_CACHE.get(key)
+        if not hit:
+            return None
+        ts, txt = hit
+        if time.time() - ts > _LLM_CACHE_TTL:
+            _LLM_CACHE.pop(key, None)
+            return None
+        return txt
+
+
+def _llm_cache_put(key, txt):
+    if not key or not txt:
+        return
+    with _LLM_CACHE_LK:
+        if len(_LLM_CACHE) > 400:
+            for k in list(_LLM_CACHE)[:100]:
+                _LLM_CACHE.pop(k, None)
+        _LLM_CACHE[key] = (time.time(), txt)
+
+
+_llm_usage_load()
+
+
+# ---- 提示词版本库（存配置 llmPrompts：{task: {cur, ver, hist:[{v,text,ts}]}}） ----
+def _llm_prompts_norm(raw):
+    by = {}
+    if isinstance(raw, dict):
+        by = raw
+    out = {}
+    for d in LLM_TASKS_DEF:
+        x = by.get(d["id"]) or {}
+        cur = str(x.get("cur") or d["prompt"])
+        ver = int(x.get("ver") or _LLM_PROMPT_VER)
+        hist = x.get("hist") if isinstance(x.get("hist"), list) else []
+        hist = [h for h in hist if isinstance(h, dict) and h.get("text")][:5]
+        out[d["id"]] = {"cur": cur, "ver": ver, "hist": hist,
+                        "default": d["prompt"], "name": d["name"]}
+    return out
+
+
+def _llm_prompt_text(task_id):
+    ps = _llm_prompts_norm(CFG.settings.get("llmPrompts"))
+    return (ps.get(task_id) or {}).get("cur") or ""
+
+
+def llm_task_run(task_id, user_content, model=None, temperature=None, max_tokens=None):
+    """按任务跑一次 LLM：继承任务级模型/温度，走缓存与用量统计，返回 (ok, 文本, 错误)"""
+    task = next((t for t in LLM_TASKS_DEF if t["id"] == task_id), None)
+    if task is None:
+        return False, "", "未知任务：" + str(task_id)
+    tasks = _llm_tasks_norm(CFG.settings.get("llmTasks"))
+    row = next((x for x in tasks if x["id"] == task_id), {})
+    cap = int(CFG.settings.get("llmDailyCap") or 300)
+    u = _llm_usage_snapshot()
+    if cap > 0 and u.get("todayCalls", 0) >= cap:
+        return False, "", "已达每日调用上限 %d 次，任务转「延后执行」（明天自动继续）" % cap
+    temp = temperature if temperature is not None else row.get("temp", task["temp"])
+    model = model or row.get("model") or ""
+    key = _llm_cache_key(model or (CFG.settings.get("llmModel") or ""), temp, user_content)
+    cached = _llm_cache_get(key)
+    if cached is not None:
+        _llm_usage_add(0, cached=True)
+        return True, cached, "（缓存）"
+    ok, txt, err = llm_chat([{"role": "user", "content": user_content}],
+                            model=model, temperature=temp, max_tokens=max_tokens)
+    if not ok:
+        # 失败降级：任务不报错中断，由调用方回退到规则结果（用量已在 llm_chat 里记 fail）
+        return False, "", err
+    _llm_cache_put(key, txt)
+    return True, txt, ""
+
+
+_llm_last_tokens = {"total": 0}   # llm_chat 最近一次响应的 tokens（用量统计用）
+
+
+def _llm_gate_checks(parsed, source_text, gates):
+    """四道闸逐项校验，返回 (通过数, [失败项说明])；gates 为 None 表示全开"""
+    g = gates or _LLM_GATES_DEF
+    fails = []
+    if not isinstance(parsed, dict):
+        return 0, ["JSON 解析失败（输出不是合法 JSON 对象）"]
+    total = 0
+    body = json.dumps(parsed, ensure_ascii=False)
+    if g.get("evidence", True):
+        total += 1
+        ev = str(parsed.get("evidence") or "")
+        if ev and ev.strip("…") and source_text and ev.strip("…") not in source_text:
+            fails.append("证据闸：evidence 不是原文子串（疑似编造）")
+    if g.get("numbers", True):
+        total += 1
+        for num in re.findall(r"\d+(?:\.\d+)?(?:%|万|亿|元|人|篇|条)?", body):
+            if len(num) >= 2 and source_text and num not in source_text:
+                fails.append("数字闸：输出含原文没有的数字 %s" % num)
+                break
+    if g.get("assertion", True):
+        total += 1
+        ev = str(parsed.get("evidence") or "")
+        for w in _LLM_ASSERT_WORDS:
+            if w in body and ev and w not in ev:
+                fails.append("强断言闸：出现「%s」但 evidence 无对应原句" % w)
+                break
+    if g.get("schema", True):
+        total += 1
+        th = parsed.get("theme")
+        if th is not None and th not in LLM_THEMES:
+            fails.append("Schema 闸：theme=%s 不在受控词表（5 选 1）" % th)
+        ct = parsed.get("claim_type")
+        if ct is not None and ct not in LLM_CLAIM_TYPES:
+            fails.append("Schema 闸：claim_type=%s 不在受控词表（4 选 1）" % ct)
+    return (total - len(fails), fails)
+
+
+def llm_preview(task_id, n=3):
+    """用当前 n 条真实线索跑一遍任务提示词：返回输入/输出/耗时/闸门结果"""
+    task = next((t for t in LLM_TASKS_DEF if t["id"] == task_id), None)
+    if task is None:
+        return {"ok": False, "error": "未知任务"}
+    prompt = _llm_prompt_text(task_id)
+    if not prompt:
+        return {"ok": False, "error": "提示词为空"}
+    n = max(1, min(5, int(n or 3)))
+    _lab_init()
+    names = {t["id"]: t["name"] for t in lab_topic_list(False)}
+    c = _lab_conn()
+    try:
+        rows = c.execute(
+            "SELECT * FROM leads ORDER BY created DESC LIMIT ?", (n,)).fetchall()
+    finally:
+        c.close()
+    if not rows:
+        return {"ok": False, "error": "线索库还没有数据，先跑一次「立即匹配」"}
+    send = _llm_send_norm(CFG.settings.get("llmSend"))
+    theme_list = "、".join(LLM_THEMES)
+    items = []
+    for r in rows:
+        d = _lab_row_out(r, names)
+        parts = ["【条目 %d】" % (len(items) + 1)]
+        if send.get("title", True):
+            parts.append("标题：" + str(d.get("title") or ""))
+        if send.get("summary", True):
+            sm = str(d.get("summary") or d.get("pre") or "")
+            if sm:
+                parts.append("摘要：" + sm[:200])
+        if send.get("theme", False):
+            parts.append("所属主题：" + str(d.get("topicName") or ""))
+        items.append("\n".join(parts))
+    user_content = prompt + "\n\n以下是 %d 条真实数据：\n%s\n\n只输出 JSON。" % (
+        len(items), "\n\n".join(items))
+    t0 = time.time()
+    ok, txt, err = llm_task_run(task_id, user_content, max_tokens=900)
+    ms = int((time.time() - t0) * 1000)
+    out = {"ok": ok, "task": task_id, "ms": ms,
+           "input": user_content[-600:], "sentScope": send,
+           "cache": bool(err == "（缓存）")}
+    if not ok:
+        out["error"] = err
+        return out
+    parsed = None
+    try:
+        m = re.search(r"\{[\s\S]*\}", txt)
+        parsed = json.loads(m.group(0)) if m else None
+    except Exception:
+        parsed = None
+    out["output"] = txt[:1200]
+    out["parsed"] = parsed
+    src_text = "\n".join(str(r["title"]) + " " + str(r["summary"] or r["pre"] or "")
+                         for r in rows)
+    pass_n, fails = _llm_gate_checks(parsed, src_text, CFG.settings.get("llmGates"))
+    out["checks"] = {"pass": pass_n, "fails": fails,
+                     "schemaPass": parsed is not None}
+    return out
+
+
+# ---------------- 我的关注：匹配与打分（后端供晨报/周综述/线索库用） ----------------
+
+def watch_active_lists():
+    out, _ = _norm_watchlists(CFG.settings.get("watchLists"))
+    return [l for l in out if l.get("enabled") and l.get("kws")]
+
+
+def watch_score_title(title, kws):
+    score, hits = 0, []
+    tl = str(title or "").lower()
+    for kw in (kws or []):
+        k = str(kw.get("k") or "").strip().lower()
+        if k and k in tl:
+            score += int(kw.get("w") or 1)
+            hits.append(kw.get("k"))
+    return score, hits
+
+
+def _tl_read_days(n_days, end_day=None):
+    """读最近 n_days 天的题目缓存（含 end_day 当天），返回 [(day, row), ...]"""
+    root = titles_dir()
+    days = []
+    if os.path.isdir(root):
+        for fn in os.listdir(root):
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", fn):
+                days.append(fn)
+    days.sort()
+    if end_day:
+        days = [d for d in days if d <= end_day]
+    days = days[-n_days:]
+    rows = []
+    for day in days:
+        p = os.path.join(root, day, "_all.jsonl")
+        if not os.path.isfile(p):
+            continue
+        try:
+            with open(p, "r", encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        rows.append((day, json.loads(line)))
+                    except Exception:
+                        continue
+        except Exception:
+            pass
+    return rows
+
+
+def collect_watch_rows(days=1, seen_urls=None):
+    """把最近 days 天的缓存按当前关注清单打分。返回 {list_name: [row,...]}，按得分降序。"""
+    lists = watch_active_lists()
+    if not lists:
+        return {}
+    out = {l["name"]: [] for l in lists}
+    seen = seen_urls if seen_urls is not None else set()
+    for day, row in _tl_read_days(days):
+        title = str(row.get("title") or "")
+        url = str(row.get("url") or "")
+        if not title or not url:
+            continue
+        for l in lists:
+            score, hits = watch_score_title(title, l["kws"])
+            if score <= 0:
+                continue
+            key = url + "|" + l["name"]
+            if key in seen:
+                continue
+            seen.add(key)
+            out[l["name"]].append({
+                "ts": row.get("ts", ""), "day": day, "type": "news",
+                "title": title[:160], "url": url,
+                "src": str(row.get("src") or "")[:40],
+                "cat": str(row.get("cat") or "")[:40],
+                "watch": l["name"], "score": score, "hits": hits})
+    for name in out:
+        out[name].sort(key=lambda r: -r["score"])
+    return out
+
+
+# ---------------- 晨报 / 周综述生成 ----------------
+
+_REPORT_CSS = (
+    "body{font-family:-apple-system,'Segoe UI','Microsoft YaHei',sans-serif;max-width:860px;"
+    "margin:0 auto;padding:24px 18px;color:#222;background:#fafafa;line-height:1.6}"
+    "h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:22px 0 8px;"
+    "border-left:4px solid #c0392b;padding-left:10px}"
+    ".sub{color:#888;font-size:12.5px;margin-bottom:18px}"
+    ".item{padding:7px 4px;border-bottom:1px dashed #e3e3e3;font-size:14px}"
+    ".item a{color:#1a4b8f;text-decoration:none}a:hover{text-decoration:underline}"
+    ".meta{color:#999;font-size:12px;margin-left:6px}"
+    ".score{display:inline-block;background:#fdf0e3;color:#b05c0e;border-radius:8px;"
+    "padding:0 8px;font-size:12px;margin-right:6px}"
+    ".hits{color:#b05c0e;font-size:12px}"
+    ".box{background:#fff;border:1px solid #eee;border-radius:10px;padding:6px 12px;margin-bottom:14px}"
+    ".tip{background:#eef4ff;border:1px solid #d5e3f7;border-radius:10px;padding:10px 14px;"
+    "font-size:13.5px;white-space:pre-wrap}"
+    ".empty{color:#999;font-size:13px;padding:14px 4px}"
+)
+
+
+def _report_html(title, sub, body):
+    return ("<!DOCTYPE html><html lang='zh-CN'><head><meta charset='utf-8'>"
+            "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+            "<title>%s</title><style>%s</style></head><body>"
+            "<h1>%s</h1><div class='sub'>%s</div>%s"
+            "</body></html>" % (esc_html(title), _REPORT_CSS,
+                                esc_html(title), sub, body))
+
+
+def esc_html(s):
+    return (str(s or "").replace("&", "&amp;").replace("<", "&lt;")
+            .replace(">", "&gt;").replace('"', "&quot;"))
+
+
+def _items_html(items):
+    if not items:
+        return "<div class='empty'>这一天没有命中任何关注词。</div>"
+    rows = []
+    for r in items[:80]:
+        # V8.0.25 P0-4：命中词按原始词条输出、顿号分隔，禁止空格拼接（行为 金融 → 行为金融）
+        hits = "、".join(esc_html(h) for h in (r.get("hits") or []))
+        rows.append(
+            "<div class='item'><span class='score'>权重 %s</span>"
+            "<a href='%s' target='_blank' rel='noopener'>%s</a>"
+            "<span class='meta'>%s · %s · %s</span>%s</div>"
+            % (r.get("score", 0), esc_html(r.get("url") or "#"),
+               esc_html(r.get("title") or ""), esc_html(r.get("src") or ""),
+               esc_html(r.get("cat") or ""), esc_html(r.get("ts") or ""),
+               ("<div class='hits'>命中：" + hits + "</div>") if hits else ""))
+    return "<div class='box'>" + "".join(rows) + "</div>"
+
+
+def _clue_append(rows):
+    """命中记录按月追加进线索库（jsonl，逐行可被 AI/Excel 直接读）"""
+    try:
+        if not rows:
+            return
+        months = {}
+        for r in rows:
+            months.setdefault(str(r.get("day") or "")[:7], []).append(r)
+        d = _rsub("线索库")
+        os.makedirs(d, exist_ok=True)
+        for mon, rs in months.items():
+            mon = mon or time.strftime("%Y-%m")
+            with open(os.path.join(d, mon + ".jsonl"), "a", encoding="utf-8") as f:
+                for r in rs:
+                    f.write(json.dumps(r, ensure_ascii=False) + "\n")
+    except Exception as e:
+        log("线索库写入失败: %r" % (e,))
+
+
+def _sched_state():
+    try:
+        with open(os.path.join(research_dir(), ".sched.json"), "r", encoding="utf-8") as f:
+            v = json.load(f)
+        return v if isinstance(v, dict) else {}
+    except Exception:
+        return {}
+
+
+def _sched_state_save(v):
+    try:
+        os.makedirs(research_dir(), exist_ok=True)
+        tmp = os.path.join(research_dir(), ".sched.json.tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(v, f)
+        os.replace(tmp, os.path.join(research_dir(), ".sched.json"))
+    except Exception:
+        pass
+
+
+def gen_morning_report(force=False, day=None):
+    """生成当日晨报：默认统计「昨天 + 今天」48 小时窗口内命中关注词的标题"""
+    try:
+        _research_ensure_readme()
+        day = day or time.strftime("%Y-%m-%d")
+        done = _sched_state().get("morning")
+        if done == day and not force:
+            return {"ok": True, "skip": True, "msg": "今天已经生成过晨报"}
+        groups = collect_watch_rows(days=2)
+        items_all = []
+        body = []
+        for name, items in groups.items():
+            body.append("<h2>&#x2B50; %s（%d 条）</h2>" % (esc_html(name), len(items)))
+            body.append(_items_html(items))
+            items_all.extend(items)
+        if not groups:
+            body.append("<div class='empty'>还没有启用的「我的关注」清单，"
+                        "去软件 设置 → 我的关注 建一个（关键词权重表）。</div>")
+        sub = "生成时间 %s · 统计窗口：近 48 小时 · 共命中 %d 条 · 点击标题可跳原文" % (
+            time.strftime("%Y-%m-%d %H:%M"), len(items_all))
+        html = _report_html("每日晨报 · %s" % day, sub, "".join(body))
+        d = _rsub("日报")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, day + ".html"), "w", encoding="utf-8") as f:
+            f.write(html)
+        with open(os.path.join(d, day + ".json"), "w", encoding="utf-8") as f:
+            json.dump({"day": day, "generated": time.strftime("%Y-%m-%d %H:%M:%S"),
+                       "groups": groups}, f, ensure_ascii=False, indent=1)
+        _clue_append(items_all)
+        st = _sched_state()
+        st["morning"] = day
+        _sched_state_save(st)
+        log("晨报已生成：%s（命中 %d 条）" % (day, len(items_all)))
+        return {"ok": True, "day": day, "count": len(items_all),
+                "path": os.path.join(d, day + ".html")}
+    except Exception as e:
+        log("生成晨报失败: %r" % (e,))
+        return {"ok": False, "error": str(e)[:160]}
+
+
+def _week_label(dt=None):
+    dt = dt or time.localtime()
+    return time.strftime("%Y-W%W", dt)
+
+
+def gen_weekly_report(force=False):
+    """生成本周综述：近 7 天高频议题 Top10 + 逐日趋势 + LLM 选题提示（配置了才调）"""
+    try:
+        _research_ensure_readme()
+        wk = _week_label()
+        done = _sched_state().get("weekly")
+        if done == wk and not force:
+            return {"ok": True, "skip": True, "msg": "本周已经生成过综述"}
+        lists = watch_active_lists()
+        rows = _tl_read_days(7)
+        if not rows:
+            return {"ok": False, "error": "题目缓存还没有数据，先让软件抓取一天再看"}
+        day_cnt = {}
+        for day, _ in rows:
+            day_cnt.setdefault(day, 0)
+        days_sorted = sorted(day_cnt)
+        # 议题频次：所有清单的全部关键词 × 每天命中标题数
+        all_kws = {}
+        for l in lists:
+            for kw in l["kws"]:
+                k = str(kw.get("k") or "").strip()
+                if k and k not in all_kws:
+                    all_kws[k] = {"k": k, "per_day": {d: 0 for d in days_sorted},
+                                  "titles": []}
+        seen_url = set()
+        total_titles = 0
+        for day, row in rows:
+            t = str(row.get("title") or "")
+            u = str(row.get("url") or "")
+            if not t or not u:
+                continue
+            total_titles += 1
+            tl = t.lower()
+            for k, o in all_kws.items():
+                if k.lower() in tl:
+                    o["per_day"][day] += 1
+                    seen_url.add(u)
+                    if len(o["titles"]) < 8:
+                        o["titles"].append({"day": day, "title": t[:120],
+                                            "url": u,
+                                            "src": str(row.get("src") or "")[:40]})
+        topics = sorted(all_kws.values(),
+                        key=lambda o: -sum(o["per_day"].values()))[:10]
+        # 连续出现的天数 = 趋势信号
+        for o in topics:
+            o["total"] = sum(o["per_day"].values())
+            streak = 0
+            for d in reversed(days_sorted):
+                if o["per_day"].get(d, 0) > 0:
+                    streak += 1
+                else:
+                    break
+            o["streak"] = streak
+        tb = ["<table class='box' style='border-collapse:collapse;width:100%'>"
+              "<tr style='color:#666'><th style='text-align:left;padding:6px'>议题/关键词</th>"
+              "<th style='padding:6px'>7 天合计</th><th style='padding:6px'>连续天数</th>"
+              "<th style='text-align:left;padding:6px'>逐日出现次数</th></tr>"]
+        for i, o in enumerate(topics):
+            per = " ".join("<span style='color:%s;font-size:11.5px;margin-right:6px'>%s:%d</span>"
+                           % ("#c0392b" if v else "#bbb", d[5:], v)
+                           for d, v in sorted(o["per_day"].items()))
+            hot = " &#x1F525;" if o["streak"] >= 3 else ""
+            tb.append("<tr style='border-top:1px dashed #e3e3e3'>"
+                      "<td style='padding:6px'><b>%d. %s</b>%s</td>"
+                      "<td style='text-align:center;padding:6px'>%d</td>"
+                      "<td style='text-align:center;padding:6px'>%d 天</td>"
+                      "<td style='padding:6px'>%s</td></tr>"
+                      % (i + 1, esc_html(o["k"]), hot, o["total"], o["streak"], per))
+        tb.append("</table>")
+        body = "".join(tb)
+        # 各清单本周命中明细（折叠在议题表下面）
+        groups = collect_watch_rows(days=7, seen_urls=set())
+        for name, items in groups.items():
+            body += "<h2>&#x2B50; %s（本周 %d 条）</h2>" % (esc_html(name), len(items))
+            body += _items_html(items)
+        # LLM 选题提示（配置了 Key 才调；失败静默跳过）
+        llm_tip = ""
+        if lists and topics:
+            tip_in = "、".join("%s(%d次)" % (o["k"], o["total"]) for o in topics[:8])
+            sample = "\n".join("- %s" % t["title"]
+                               for o in topics[:5] for t in o["titles"][:3])
+            ok, tip, _err = llm_chat([
+                {"role": "system", "content":
+                    "你是金融/房地产经济方向的科研助理。根据一周新闻高频议题，为研究者提出"
+                    "2~3 个可做的实证研究问题。每个问题给出：研究问题、可能的识别策略（如政策"
+                    "落地时间差做 DiD）、需要的数据。用简体中文，总长不超过 300 字。"},
+                {"role": "user", "content":
+                    "本周高频议题：%s\n\n代表性标题：\n%s" % (tip_in, sample)}],
+                max_tokens=700, timeout=45)
+            if ok and tip:
+                llm_tip = tip
+                body += ("<h2>&#x1F9E0; AI 选题提示（%s）</h2>"
+                         "<div class='tip'>%s</div>"
+                         % (esc_html(str(CFG.settings.get("llmModel")
+                                         or LLM_PRESETS.get(CFG.settings.get("llmProvider"),
+                                             {}).get("models", [""])[0])), esc_html(tip)))
+        sub = ("统计窗口：%s ~ %s（7 天）· 缓存标题 %d 条 · 高频议题 Top10 · "
+               "连续 3 天以上出现的议题标 🔥（政策信号）" % (
+                   days_sorted[0] if days_sorted else "",
+                   days_sorted[-1] if days_sorted else "", total_titles))
+        html = _report_html("每周综述 · %s" % wk, sub, body)
+        d = _rsub("周报")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, wk + ".html"), "w", encoding="utf-8") as f:
+            f.write(html)
+        data = {"week": wk, "generated": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "topics": [{"k": o["k"], "total": o["total"], "streak": o["streak"],
+                            "per_day": o["per_day"]} for o in topics],
+                "llmTip": llm_tip, "groups": groups}
+        with open(os.path.join(d, wk + ".json"), "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+        clue_rows = [dict(type="weekly", day=time.strftime("%Y-%m-%d"),
+                          ts=time.strftime("%Y-%m-%d %H:%M:%S"),
+                          title="[周综述 %s] 议题「%s」周出现 %d 次，连续 %d 天"
+                                % (wk, o["k"], o["total"], o["streak"]),
+                          url="", src="周综述", cat="", watch="", score=o["total"],
+                          hits=[o["k"]])
+                     for o in topics]
+        _clue_append(clue_rows)
+        st = _sched_state()
+        st["weekly"] = wk
+        _sched_state_save(st)
+        log("周综述已生成：%s" % wk)
+        return {"ok": True, "week": wk, "topics": len(topics),
+                "path": os.path.join(d, wk + ".html")}
+    except Exception as e:
+        log("生成周综述失败: %r" % (e,))
+        return {"ok": False, "error": str(e)[:160]}
+
+
+def _reports_list(kind):
+    d = _rsub(kind)
+    out = []
+    try:
+        for fn in sorted(os.listdir(d), reverse=True):
+            if fn.endswith(".html"):
+                out.append({"file": fn,
+                            "path": os.path.join(d, fn),
+                            "ts": os.path.getmtime(os.path.join(d, fn))})
+    except Exception:
+        pass
+    return out[:24]
+
+
+def _safe_report_path(p):
+    """只允许打开研究工作台目录里的文件（防路径穿越）"""
+    try:
+        root = os.path.realpath(research_dir())
+        real = os.path.realpath(p)
+        return real.startswith(root + os.sep) and os.path.isfile(real)
+    except Exception:
+        return False
+
+
+# ================================================================ V8.1.0 科研线索库（Lab）
+# 面向家庭金融 / 行为金融 / 养老金融 / 住房财富 / 养老保障五个研究方向的“科研级”信息流。
+# 处理顺序（严格按此顺序，避免脏数据进入线索池）：
+#   ① 抓取清洗（导航目录/栏目名/乱码标题剔除，复用热榜清洗规则）
+#   ② 词库打分（强核心词 10 分 / 关联拓展词 4 分，主题阈值默认 ≥6 分才入池）
+#   ③ 排除词拦截（楼盘/土拍/房企等营销与企业风险新闻直接丢；房价特例放行）
+#   ④ 事件去重（同题不同源合并为一条线索，保留全部来源链接与首发时间）
+#   ⑤ 打标签（研究方向 / 内容类型 / 地域 / 指标实体）+ 星级判定（官方政策、权威数据、学界观点）
+#   ⑥ 入库（SQLite，路径 研究工作台/科研线索库/lab.db，与普通热榜缓存物理隔离）
+# 所有产出（线索、专题池、备注、日报、周报）都在 研究工作台/ 下，删掉即清空，不影响热榜。
+
+_LAB_DB_NAME = "lab.db"
+_LAB_READY = [False]
+_LAB_WLOCK = threading.RLock()
+
+# 五个研究主题的默认词库（可在「匹配词库」界面里改，改完立即生效）
+_LAB_TOPICS_SEED = [
+    {"id": "t1", "name": "家庭金融", "core": [
+        "家庭金融", "居民资产", "家庭负债", "居民负债", "家庭信贷", "居民借贷",
+        "家庭储蓄", "居民储蓄", "家庭风险分担", "家庭财务"],
+     "ext": ["居民收支", "家庭收支", "居民杠杆", "家庭杠杆率", "家庭流动性",
+             "居民债务", "家庭财务脆弱性", "家庭保险", "居民金融参与"]},
+    {"id": "t2", "name": "行为经济学 & 行为金融学", "core": [
+        "行为金融", "行为金融学", "行为经济学", "金融素养", "风险偏好", "风险认知",
+        "理财决策", "心理账户", "行为偏差"],
+     "ext": ["过度自信", "损失厌恶", "框架效应", "从众理财", "居民金融认知",
+             "投资心理", "储蓄动机", "决策偏差", "家庭理财行为"]},
+    {"id": "t3", "name": "养老金融、家庭养老储蓄", "core": [
+        "养老金融", "养老储蓄", "个人养老金", "养老年金", "养老理财",
+        "养老储蓄存款", "第三支柱养老", "养老资产"],
+     "ext": ["养老规划", "养老缴费", "养老收入", "养老资金", "养老缺口",
+             "养老储备", "养老投资", "居民养老储蓄"]},
+    {"id": "t4", "name": "住房财富、家庭跨期资产配置", "core": [
+        "住房财富", "房产财富效应", "家庭资产配置", "跨期消费", "跨期配置",
+        "住房资产", "房产占比", "房产挤出效应"],
+     "ext": ["房价预期", "房产抵押", "住房资产增值", "房价对消费影响",
+             "家庭资产结构", "房产财富冲击", "住房负债", "房产储蓄替代"]},
+    {"id": "t5", "name": "养老保障体系", "core": [
+        "养老保障", "养老保险", "养老体系", "基本养老金", "延迟退休",
+        "长期护理保险", "养老制度", "社会保障", "养老改革"],
+     "ext": ["养老金替代率", "养老参保", "养老统筹", "养老政策",
+             "养老服务保障", "社保养老", "养老制度改革"]},
+]
+
+# V8.0.17：英文词表（路透 / FT / Bloomberg / WSJ 等英文源、英文期刊标题用）。
+# 英文命中与中文同权：强核心 10 分、拓展 4 分；匹配时统一转小写。
+_LAB_EN_SEED = {
+    "t1": {"core": ["household finance", "household debt", "household saving",
+                    "household savings", "household credit", "household portfolio",
+                    "household leverage"],
+           "ext": ["household income", "household balance sheet", "financial fragility",
+                   "precautionary saving", "debt-to-income", "consumer credit"]},
+    "t2": {"core": ["behavioral finance", "behavioural finance", "behavioral economics",
+                    "financial literacy", "risk preference", "risk perception",
+                    "mental accounting", "behavioral bias"],
+           "ext": ["loss aversion", "overconfidence", "framing effect", "investment psychology",
+                   "saving motive", "decision bias", "household investment behavior"]},
+    "t3": {"core": ["pension finance", "pension savings", "personal pension",
+                    "private pension", "third pillar", "retirement savings",
+                    "pension annuity", "pension asset"],
+           "ext": ["retirement planning", "pension contribution", "pension gap",
+                   "retirement income", "annuity product", "pension investment"]},
+    "t4": {"core": ["housing wealth", "housing asset", "house price", "wealth effect",
+                    "portfolio allocation", "housing equity", "intertemporal consumption"],
+           "ext": ["homeownership", "property wealth", "housing wealth effect",
+                   "crowding out", "asset allocation", "housing debt",
+                   "house price expectation"]},
+    "t5": {"core": ["pension system", "old-age insurance", "social security",
+                    "basic pension", "long-term care insurance", "delayed retirement",
+                    "pension reform"],
+           "ext": ["replacement rate", "pension coverage", "social insurance",
+                   "pension scheme", "retirement age", "social pension"]},
+}
+for _t in _LAB_TOPICS_SEED:
+    _en = _LAB_EN_SEED.get(_t["id"]) or {}
+    _t["core"] = list(_t["core"]) + [w for w in (_en.get("core") or []) if w not in _t["core"]]
+    _t["ext"] = list(_t["ext"]) + [w for w in (_en.get("ext") or []) if w not in _t["ext"]]
+
+# 全局排除词（优先级最高：命中即丢，专门挡楼盘营销 / 房企风险 / 土拍这类企业端新闻）
+_LAB_EXCL_SEED = [
+    "楼盘", "开盘", "房企", "地产商", "开发商", "拿地", "土拍", "土地出让",
+    "楼盘促销", "现房", "期房", "房价涨跌", "房企债务", "房企暴雷", "城投",
+    "工地", "新房", "二手房成交", "楼盘优惠", "购房团购", "楼市营销",
+    "公寓商铺", "土地拍卖", "房企融资",
+]
+
+# 默认专题池（长期聚合，按研究子问题而不是按日期）
+_LAB_POOLS_SEED = [
+    {"id": "p1", "name": "住房财富效应：住房资产对家庭储蓄、消费的影响",
+     "desc": "收集房价、住房资产占比变化带来居民跨期消费、预防性储蓄调整的报道、调研与政策解读",
+     "topic": "t4", "auto": ["住房财富", "房产财富效应", "住房资产", "房价预期", "房产挤出"]},
+    {"id": "p2", "name": "养老第三支柱：个人养老金与养老储蓄产品试点进展",
+     "desc": "个人养老金制度、第三支柱、养老理财与储蓄产品的试点扩容、缴存与投资进展",
+     "topic": "t3", "auto": ["个人养老金", "第三支柱", "养老储蓄", "养老理财", "养老年金"]},
+    {"id": "p3", "name": "金融素养、认知偏差对家庭金融决策的影响",
+     "desc": "行为金融方向：金融素养、风险认知、心理账户、过度自信等对家庭投资与储蓄决策的影响",
+     "topic": "t2", "auto": ["金融素养", "风险偏好", "风险认知", "心理账户", "行为偏差", "过度自信"]},
+    {"id": "p4", "name": "养老保障体系改革：延迟退休、长护险、养老金统筹",
+     "desc": "基本养老保险、延迟退休、长期护理保险、养老金全国统筹与制度改革的政策与讨论",
+     "topic": "t5", "auto": ["延迟退休", "长期护理", "养老保障", "基本养老金", "养老统筹", "养老改革"]},
+    {"id": "p5", "name": "家庭债务、居民杠杆与家庭财务脆弱性",
+     "desc": "居民杠杆率、家庭负债结构、房贷压力与财务脆弱性相关的事实、数据与研究",
+     "topic": "t1", "auto": ["家庭负债", "居民负债", "居民杠杆", "家庭杠杆", "家庭债务", "财务脆弱"]},
+]
+
+_LAB_KIND_LABEL = {"policy": "政策", "data": "数据", "research": "研究", "news": "报道"}
+_LAB_REGION_LABEL = {"cn": "国内", "ov": "海外"}
+
+# 官方发布主体：命中即认定为政策/官方数据（自动加星）
+_LAB_OFFICIAL = [
+    "国务院", "人民银行", "央行", "统计局", "人社部", "人力资源和社会保障部", "财政部",
+    "住房和城乡建设部", "住建部", "发展改革委", "发改委", "金融监管总局", "银保监",
+    "证监会", "民政部", "国家医保局", "医保局", "社科院", "中国社会科学院",
+]
+# 权威研究机构 / 国际组织（调查、报告类自动加星）
+_LAB_AUTHORITY = [
+    "IMF", "国际货币基金组织", "世界银行", "OECD", "经合组织", "CHFS", "CHARLS",
+    "中国家庭金融调查", "西南财经大学", "北大", "北京大学", "清华", "清华大学",
+    "人民大学", "中国人民大学", "麦肯锡", "贝莱德", "布鲁金斯", "社科院",
+]
+# 内容类型判定（顺序：政策 → 数据 → 研究 → 报道）
+_LAB_POLICY_WORDS = ["政策", "通知", "意见", "办法", "条例", "规定", "规划", "改革",
+                     "试点", "部署", "决定", "印发", "出台", "落地", "实施", "征求意见"]
+_LAB_DATA_WORDS = ["数据", "统计", "公报", "调查", "指数", "报告显示", "发布", "测算",
+                   "问卷", "普查", "抽样", "同比", "环比", "规模达"]
+_LAB_RESEARCH_WORDS = ["研究", "论文", "学者", "实证", "观点", "教授", "课题组",
+                       "白皮书", "研讨", "学术", "期刊", "实验", "机制"]
+# 指标实体（P2 进阶：按指标筛选线索）
+_LAB_IND_DICT = {
+    "储蓄率": ["储蓄率", "储蓄倾向", "储蓄存款", "居民储蓄", "储蓄意愿"],
+    "住房资产占比": ["住房资产占比", "房产占比", "住房资产占", "房产占家庭", "住房财富占",
+                 "住房资产"],
+    "参保率": ["参保率", "参保人数", "覆盖人数", "参保覆盖面", "参保比例", "参保扩面"],
+    "养老金替代率": ["替代率", "养老金替代", "退休金替代"],
+    "居民杠杆率": ["杠杆率", "负债率", "债务收入比"],
+    "消费率": ["消费率", "消费倾向", "边际消费", "消费支出"],
+    "金融素养指数": ["金融素养指数", "金融知识指数", "金融素养", "金融知识"],
+    "风险偏好": ["风险偏好", "风险厌恶", "风险承受", "风险态度", "风险容忍"],
+    "养老缴费": ["缴费", "缴存", "缴费基数", "缴费上限", "缴费年限", "税优额度"],
+    "房贷利率": ["房贷利率", "住房贷款利率", "LPR", "按揭利率", "首付比例"],
+    "风险认知": ["风险认知", "风险意识", "风险感知", "风险判断", "风险识别"],
+    "家庭债务": ["家庭债务", "家庭负债", "住户部门债务", "居民债务", "房贷余额"],
+    "养老资产": ["养老资产", "养老财富", "养老储备", "第三支柱资产", "个人养老金账户"],
+    "预期寿命": ["预期寿命", "健康预期", "寿命延长"],
+    "生育意愿": ["生育意愿", "生育率", "二孩", "三孩", "育儿成本"],
+    "数字金融": ["数字金融", "数字普惠", "移动支付", "互联网理财", "数字信贷"],
+}
+# 海外信源 / 地域判定
+_LAB_OV_SRC = ["路透", "reuters", "ft", "金融时报", "wsj", "华尔街日报", "bloomberg", "彭博",
+               "nytimes", "纽约时报", "economist", "经济学人", "nikkei", "日经", "cnn", "bbc",
+               "imf", "world bank", "世界银行"]
+_LAB_OV_TITLE = ["美国", "欧洲", "欧元区", "日本", "英国", "德国", "法国", "全球", "海外",
+                 "新兴市场", "美联储", "OECD", "IMF", "世界银行"]
+
+_LAB_JUNK_RE = re.compile(
+    r"^(更多|查看更多|浏览更多|点击更多|更多资讯|更多内容|全部新闻|进入专题|点击查看|查看详情|"
+    r"首页|主页|登录|注册|退出|上一页|下一页|下载|详情|评论|广告|推广|栏目|频道|"
+    r"editor'?s\s*picks?|most\s*popular|read\s*more|see\s*more)\b", re.I)
+_LAB_DROP_RE = re.compile(
+    r"(更多\s*[>》]|查看更多|浏览更多|点击查看更多|进入专题|查看全部|返回首页|"
+    r"^\s*[\|｜·•\-—_]{2,}\s*$|^\s*\d+\s*$)")
+# V8.0.16：定向检索会捞到营销稿/问答稿，按「研究价值」判废（宁可少一条，不放广告进来）
+_LAB_AD_RE = re.compile(
+    r"(哪家好|哪家保险|多少钱一年|值得买|划算吗|怎么买|如何购买|投保入口|保费测算|"
+    r"免费领取|限时优惠|立即咨询|咨询热线|扫码|微信号|加微|代理招募|加盟|招商|"
+    r"点击进入|点此|抢购|秒杀|直播带货|明星代言|产品发布会|开门红|爆款|榜单揭晓)", re.I)
+# 投顾/荐股软文、课程题库、地方批次公示 —— 检索通道的高频噪声，全部拒收
+_LAB_SPAM_RE = re.compile(
+    r"(可以退款吗|能退费|退费|荐股|诊股|牛股|涨停|炒股软件|投顾|证券投资顾问|"
+    r"金证|九方|巨丰|和信|顶点财经|华讯|亚商|"
+    r"智投|三笔钱|理财课|训练营|网课|公开课|课全|课件|讲义|题库|\d+讲|"
+    r"章节精选|考点|真题|报名入口|课程大纲|"
+    r"(失能等级|护理需求|评估|评定|认定)(结果|结论)?公示|"
+    r"拟定点|名单公示$|遴选公告|招标公告|比选公告|采购公告|"
+    r"第[一二三四五六七八九十\d]+批)", re.I)
+# 疑问式/猜测式标题（“养老金不涨了吗？”“什么时候公布？”）—— 不是事实，是流量稿
+_LAB_ASK_RE = re.compile(r"([?？]\s*$|了吗|涨不涨|会不会|是不是|什么时候公布)")
+# 机构宣传稿 / 股市快评 / 诈骗辟谣 / 卖方周报：检索通道里最占位的几类，按关键字判废
+_LAB_PR_RE = re.compile(
+    r"(分行|支行|农商行|村镇银行|营业部|绘就|答卷|新图景|大文章|获评|获颁|揭牌|"
+    r"人才培[养训]|党建|清廉金融|金融文化|普及月|宣传月|"
+    r"A股|港股|大盘|题材|行情|涨停|缩量|放量|北向资金|金股|选股|周报|晨会|策略会|"
+    r"诈骗|获刑|判了|落网|谣言|辟谣|别轻信|织密|建章立制|保驾护航|深入贯彻|专题党课|"
+    r"夜读|荐读|必读|心头爱|琳琅满目|"
+    r"下乡|集中宣传|缴费提醒|倒计时|精准服务|股份有限公司|分公司|支公司|"
+    r"我市|我县|我区|走进|"
+    r"取得圆满成功|顺利举行|成功举办|拉开帷幕|"
+    r"基金[^,，。]{0,10}[:：]|加配|配置正当时|布局正当时)", re.I)
+# 机构英文简写开头（"CBCX:家庭负债压力…"）多是经纪商/平台软文
+_LAB_BROKER_RE = re.compile(r"^[A-Za-z]{2,8}\s*[:：]")
+
+
+def lab_db_path():
+    return os.path.join(research_dir(), "科研线索库", _LAB_DB_NAME)
+
+
+def _lab_conn():
+    p = lab_db_path()
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    c = sqlite3.connect(p, timeout=12)
+    c.row_factory = sqlite3.Row
+    try:
+        c.execute("PRAGMA journal_mode=WAL")
+        c.execute("PRAGMA busy_timeout=5000")
+        c.execute("PRAGMA synchronous=NORMAL")
+    except Exception:
+        pass
+    return c
+
+
+def _lab_init():
+    """建表 + 首次写入 5 套词库 / 5 个专题池 / 排除词（幂等，启动/每次请求都会快速过一次）"""
+    if _LAB_READY[0]:
+        return
+    with _LAB_WLOCK:
+        if _LAB_READY[0]:
+            return
+        c = _lab_conn()
+        try:
+            c.executescript("""
+            CREATE TABLE IF NOT EXISTS topics(
+              id TEXT PRIMARY KEY, name TEXT NOT NULL, ord INTEGER DEFAULT 0,
+              thr INTEGER DEFAULT 6, enabled INTEGER DEFAULT 1, builtin INTEGER DEFAULT 0,
+              core TEXT DEFAULT '[]', ext TEXT DEFAULT '[]');
+            CREATE TABLE IF NOT EXISTS leads(
+              id TEXT PRIMARY KEY, topic TEXT, evkey TEXT, pre TEXT,
+              title TEXT, url TEXT, src TEXT, cat TEXT,
+              day TEXT, last_day TEXT, ts TEXT,
+              score INTEGER DEFAULT 0, hits TEXT DEFAULT '[]', core_hits TEXT DEFAULT '[]',
+              star INTEGER DEFAULT 0, kind TEXT DEFAULT 'news', region TEXT DEFAULT 'cn',
+              inds TEXT DEFAULT '[]', summary TEXT DEFAULT '', note TEXT DEFAULT '',
+              fav INTEGER DEFAULT 0, pool TEXT DEFAULT '', pool_auto INTEGER DEFAULT 0,
+              links TEXT DEFAULT '[]', dup INTEGER DEFAULT 0,
+              invalid INTEGER DEFAULT 0, chk TEXT DEFAULT '',
+              created TEXT, updated TEXT);
+            CREATE INDEX IF NOT EXISTS idx_leads_topic ON leads(topic, last_day);
+            CREATE INDEX IF NOT EXISTS idx_leads_pre ON leads(topic, pre);
+            CREATE INDEX IF NOT EXISTS idx_leads_star ON leads(star);
+            CREATE INDEX IF NOT EXISTS idx_leads_fav ON leads(fav);
+            CREATE INDEX IF NOT EXISTS idx_leads_pool ON leads(pool);
+            CREATE TABLE IF NOT EXISTS pools(
+              id TEXT PRIMARY KEY, name TEXT, desc TEXT, ord INTEGER DEFAULT 0,
+              topic TEXT DEFAULT '', auto TEXT DEFAULT '[]', builtin INTEGER DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
+            CREATE TABLE IF NOT EXISTS snapshots(
+              id TEXT PRIMARY KEY, item_id TEXT, kind TEXT DEFAULT 'lead', url TEXT,
+              title TEXT, plain TEXT, sha256 TEXT, bytes INTEGER DEFAULT 0,
+              created TEXT);
+            CREATE INDEX IF NOT EXISTS idx_snap_item ON snapshots(item_id);
+            """)
+            # V8.0.17：已读标记（老库补列，老线索一律视为未读，方便用户第一次过一遍）
+            try:
+                c.execute("ALTER TABLE leads ADD COLUMN read INTEGER DEFAULT 0")
+            except Exception:
+                pass
+            n = c.execute("SELECT COUNT(*) FROM topics").fetchone()[0]
+            if not n:
+                for i, t in enumerate(_LAB_TOPICS_SEED):
+                    c.execute("INSERT INTO topics(id,name,ord,thr,enabled,builtin,core,ext)"
+                              " VALUES(?,?,?,?,1,1,?,?)",
+                              (t["id"], t["name"], i, 6,
+                               json.dumps(t["core"], ensure_ascii=False),
+                               json.dumps(t["ext"], ensure_ascii=False)))
+            n = c.execute("SELECT COUNT(*) FROM pools").fetchone()[0]
+            if not n:
+                for i, p in enumerate(_LAB_POOLS_SEED):
+                    c.execute("INSERT INTO pools(id,name,\"desc\",ord,topic,auto,builtin)"
+                              " VALUES(?,?,?,?,?,?,1)",
+                              (p["id"], p["name"], p["desc"], i, p.get("topic") or "",
+                               json.dumps(p.get("auto") or [], ensure_ascii=False)))
+            if not c.execute("SELECT v FROM meta WHERE k='excl'").fetchone():
+                c.execute("INSERT INTO meta(k,v) VALUES('excl',?)",
+                          (json.dumps(_LAB_EXCL_SEED, ensure_ascii=False),))
+            # 老库补英文词表（只补一次；之后用户手改的词库不会被覆盖）
+            if not c.execute("SELECT v FROM meta WHERE k='seed_en_v1'").fetchone():
+                for tid, en in _LAB_EN_SEED.items():
+                    row = c.execute("SELECT core,ext FROM topics WHERE id=?", (tid,)).fetchone()
+                    if not row:
+                        continue
+                    try:
+                        core = json.loads(row[0] or "[]")
+                        ext = json.loads(row[1] or "[]")
+                    except Exception:
+                        continue
+                    core += [w for w in (en.get("core") or []) if w not in core]
+                    ext += [w for w in (en.get("ext") or []) if w not in ext]
+                    c.execute("UPDATE topics SET core=?,ext=? WHERE id=?",
+                              (json.dumps(core, ensure_ascii=False),
+                               json.dumps(ext, ensure_ascii=False), tid))
+                c.execute("INSERT INTO meta(k,v) VALUES('seed_en_v1','1')")
+            c.commit()
+            _LAB_READY[0] = True
+        finally:
+            c.close()
+
+
+def _lab_meta_get(k, default=""):
+    _lab_init()
+    c = _lab_conn()
+    try:
+        r = c.execute("SELECT v FROM meta WHERE k=?", (k,)).fetchone()
+        return r[0] if r else default
+    except Exception:
+        return default
+    finally:
+        c.close()
+
+
+def _lab_meta_set(k, v):
+    with _LAB_WLOCK:
+        c = _lab_conn()
+        try:
+            c.execute("INSERT INTO meta(k,v) VALUES(?,?)"
+                      " ON CONFLICT(k) DO UPDATE SET v=excluded.v", (k, str(v)))
+            c.commit()
+        finally:
+            c.close()
+
+
+def lab_excl_list():
+    try:
+        v = json.loads(_lab_meta_get("excl", "[]"))
+        return [str(x).strip() for x in v if str(x).strip()]
+    except Exception:
+        return list(_LAB_EXCL_SEED)
+
+
+def lab_excl_save(words):
+    if not isinstance(words, list):
+        return lab_excl_list()
+    clean, seen = [], set()
+    for w in words[:400]:
+        w = str(w).strip()[:20]
+        if w and w not in seen:
+            seen.add(w)
+            clean.append(w)
+    _lab_meta_set("excl", json.dumps(clean, ensure_ascii=False))
+    return clean
+
+
+def lab_topic_list(with_counts=True):
+    _lab_init()
+    c = _lab_conn()
+    out = []
+    try:
+        rows = c.execute("SELECT * FROM topics ORDER BY ord, name").fetchall()
+        counts = {}
+        if with_counts:
+            for r in c.execute("SELECT topic, COUNT(*) n FROM leads GROUP BY topic").fetchall():
+                counts[r["topic"]] = r["n"]
+        for r in rows:
+            try:
+                core = json.loads(r["core"] or "[]")
+            except Exception:
+                core = []
+            try:
+                ext = json.loads(r["ext"] or "[]")
+            except Exception:
+                ext = []
+            out.append({"id": r["id"], "name": r["name"], "ord": r["ord"],
+                        "thr": int(r["thr"] or 6), "enabled": bool(r["enabled"]),
+                        "builtin": bool(r["builtin"]), "core": core, "ext": ext,
+                        "count": counts.get(r["id"], 0)})
+    finally:
+        c.close()
+    return out
+
+
+def lab_topic_get(tid):
+    for t in lab_topic_list(False):
+        if t["id"] == tid:
+            return t
+    return None
+
+
+def _lab_words_clean(words, cap=200):
+    out, seen = [], set()
+    for w in (words or [])[:cap]:
+        w = str(w).strip()
+        if not w or w in seen:
+            continue
+        seen.add(w)
+        out.append(w[:40])
+    return out
+
+
+def lab_topic_save(body):
+    """新建 / 修改主题词库。name 必填；core/ext 接受数组或换行/顿号分隔的文本。"""
+    _lab_init()
+    tid = str(body.get("id") or "").strip()
+    name = str(body.get("name") or "").strip()[:30]
+    core = body.get("core")
+    ext = body.get("ext")
+    if isinstance(core, str):
+        core = re.split(r"[\n,，、;；]+", core)
+    if isinstance(ext, str):
+        ext = re.split(r"[\n,，、;；]+", ext)
+    core = _lab_words_clean(core or [])
+    ext = _lab_words_clean(ext or [])
+    if not name:
+        return {"ok": False, "error": "分类名称不能为空"}
+    if not core and not ext:
+        return {"ok": False, "error": "至少填一个关键词"}
+    try:
+        thr = max(1, min(50, int(body.get("thr") or 6)))
+    except Exception:
+        thr = 6
+    enabled = 1 if body.get("enabled", True) else 0
+    with _LAB_WLOCK:
+        c = _lab_conn()
+        try:
+            if tid:
+                row = c.execute("SELECT id FROM topics WHERE id=?", (tid,)).fetchone()
+                if not row:
+                    return {"ok": False, "error": "分类不存在（可能已被删除）"}
+                c.execute("UPDATE topics SET name=?,thr=?,enabled=?,core=?,ext=? WHERE id=?",
+                          (name, thr, enabled, json.dumps(core, ensure_ascii=False),
+                           json.dumps(ext, ensure_ascii=False), tid))
+            else:
+                tid = "u%x" % (int(time.time() * 1000) & 0xFFFFFFFF)
+                if c.execute("SELECT 1 FROM topics WHERE id=?", (tid,)).fetchone():
+                    tid = "u%x%x" % (int(time.time() * 1000) & 0xFFFFFFFF, os.getpid())
+                mx = c.execute("SELECT MAX(ord) FROM topics").fetchone()[0] or 0
+                c.execute("INSERT INTO topics(id,name,ord,thr,enabled,builtin,core,ext)"
+                          " VALUES(?,?,?,?,?,0,?,?)",
+                          (tid, name, int(mx) + 1, thr, enabled,
+                           json.dumps(core, ensure_ascii=False),
+                           json.dumps(ext, ensure_ascii=False)))
+            c.commit()
+        finally:
+            c.close()
+    return {"ok": True, "id": tid, "topics": lab_topic_list()}
+
+
+def lab_topic_del(tid):
+    _lab_init()
+    t = lab_topic_get(tid)
+    if not t:
+        return {"ok": False, "error": "分类不存在"}
+    with _LAB_WLOCK:
+        c = _lab_conn()
+        try:
+            c.execute("DELETE FROM topics WHERE id=?", (tid,))
+            c.execute("DELETE FROM leads WHERE topic=?", (tid,))
+            c.commit()
+        finally:
+            c.close()
+    return {"ok": True, "topics": lab_topic_list()}
+
+
+def lab_pool_list():
+    _lab_init()
+    c = _lab_conn()
+    out = []
+    try:
+        for r in c.execute("SELECT * FROM pools ORDER BY ord, name").fetchall():
+            try:
+                auto = json.loads(r["auto"] or "[]")
+            except Exception:
+                auto = []
+            n = c.execute("SELECT COUNT(*) FROM leads WHERE pool=?", (r["id"],)).fetchone()[0]
+            un = c.execute("SELECT COUNT(*) FROM leads WHERE COALESCE(pool,'')=''").fetchone()[0]
+            out.append({"id": r["id"], "name": r["name"], "desc": r["desc"],
+                        "topic": r["topic"], "auto": auto, "count": n,
+                        "unassigned": un, "builtin": bool(r["builtin"])})
+    finally:
+        c.close()
+    return out
+
+
+def lab_pool_save(body):
+    _lab_init()
+    pid = str(body.get("id") or "").strip()
+    name = str(body.get("name") or "").strip()[:60]
+    desc = str(body.get("desc") or "").strip()[:240]
+    topic = str(body.get("topic") or "").strip()
+    auto = body.get("auto")
+    if isinstance(auto, str):
+        auto = re.split(r"[\n,，、;；]+", auto)
+    auto = _lab_words_clean(auto or [])
+    if not name:
+        return {"ok": False, "error": "专题名称不能为空"}
+    with _LAB_WLOCK:
+        c = _lab_conn()
+        try:
+            if pid:
+                c.execute("UPDATE pools SET name=?,desc=?,topic=?,auto=? WHERE id=?",
+                          (name, desc, topic, json.dumps(auto, ensure_ascii=False), pid))
+            else:
+                pid = "q%x" % (int(time.time() * 1000) & 0xFFFFFFFF)
+                mx = c.execute("SELECT MAX(ord) FROM pools").fetchone()[0] or 0
+                c.execute("INSERT INTO pools(id,name,\"desc\",ord,topic,auto,builtin)"
+                          " VALUES(?,?,?,?,?,?,0)",
+                          (pid, name, desc, int(mx) + 1, topic,
+                           json.dumps(auto, ensure_ascii=False)))
+            c.commit()
+        finally:
+            c.close()
+    return {"ok": True, "id": pid, "pools": lab_pool_list()}
+
+
+def lab_pool_del(pid):
+    _lab_init()
+    with _LAB_WLOCK:
+        c = _lab_conn()
+        try:
+            c.execute("DELETE FROM pools WHERE id=?", (pid,))
+            c.execute("UPDATE leads SET pool='' WHERE pool=?", (pid,))
+            c.commit()
+        finally:
+            c.close()
+    return {"ok": True, "pools": lab_pool_list()}
+
+
+# ---------------- 文本清洗 / 打分 / 标签 ----------------
+
+# 繁简折叠表：Buzzing/FB 等港台信源常用繁体，词库是简体。
+# 只覆盖研究词库里会出现的字，够用且零依赖（不做全文转换，避免误改专有名词）。
+_LAB_T2S = {}
+for _pair in ("養养 儲储 財财 務务 負负 債债 貸贷 產产 資资 險险 風风 為为 會会 與与 "
+              "學学 際际 計计 齡龄 護护 醫医 統统 籌筹 費费 繳缴 給给 預预 調调 認认 "
+              "帳账 戶户 傾倾 損损 厭厌 眾众 動动 機机 構构 參参 遲迟 長长 試试 點点 "
+              "個个 樓楼 開开 盤盘 營营 銷销 團团 購购 優优 現现 發发 價价 漲涨 結结 "
+              "從从 體体 規规 劃划 決决 惡恶 壽寿 銀银 國国 內内 貸贷 債债 萬万 億亿 "
+              "業務 數據据 調查查 統計计 發佈布 頒布布 實施实 監管监 風險险 資產资 "
+              "擴扩 縣县 鎮镇 鄉乡 農农 業业 匯汇 幣币 歐欧 亞亚 灣湾 臺台 網网 絡络 "
+              "訊讯 報报 導导 讀读 題题 關关 鍵键 總总 現现 趨趋 勢势 數数 據据 顯显 "
+              "學学 術术 雜杂 誌志 圖图 書书 館馆 與与 為为 個个 這这 說说 時时 間间 "
+              "負債债 儲蓄储 養老养 保險险 養護护 醫保医 統籌筹 繳費缴 參保参 延遲迟 "
+              "退休休 制度度 改革革 試點试 個人个 家庭庭 住房房 房價价 房產产 財富富 "
+              "效應应 擠出挤 跨期期 配置置 消費费 槓桿杠 脆弱弱 認知认 偏差差 心理理 "
+              "帳戶账 損失损 厭惡恶 框架架 從眾从 投資资 儲蓄储 動機动 金融融 素養养 "
+              "風險险 偏好好 理財财 決策决 行為为 社會会 保障障 體系体 基本本 長期长 "
+              "護理护 養老金金 替代代 率率 統籌筹 政策策 服務务 社保保 改革革").split():
+    if len(_pair) == 2:
+        _LAB_T2S[ord(_pair[0])] = _pair[1]
+
+
+def _lab_fold(t):
+    try:
+        return str(t or "").translate(_LAB_T2S).lower()
+    except Exception:
+        return str(t or "").lower()
+
+
+def lab_clean_title(t):
+    """标题清洗：解实体、去栏目前缀、去导航残留。只做“轻清洗”，不改写原意。"""
+    t = _html.unescape(str(t or "")).strip()
+    t = re.sub(r"^[\s\-—|｜:：]+", "", t)
+    t = re.sub(r"^[\s'\"‘’“”]+", "", t)
+    # 聚合站常见的「'47'' 标题」「标题 101（阅读数）」编号/引号残留
+    t = re.sub(r"^\d{1,4}[\s'\"‘’“”]{1,4}", "", t)
+    t = re.sub(r"\s+\d{1,4}$", "", t)
+    t = re.sub(r"^[\[【(（][^\]】)）]{1,12}[\]】)）]\s*", "", t)
+    # 检索结果里的章节编号：「一、」「（三）」「1.」「2、」——不属于标题本身
+    t = re.sub(r"^[\(（][一二三四五六七八九十\d]{1,3}[\)）]\s*", "", t)
+    t = re.sub(r"^[一二三四五六七八九十]{1,2}[、\.．]\s*", "", t)
+    t = re.sub(r"^\d{1,2}[、\.．]\s*", "", t)
+    t = re.sub(r"\s+", " ", t)
+    return t[:220]
+
+
+def lab_title_ok(t):
+    """前置清洗判定：导航目录、栏目标签、纯符号、“更多>>”这类一律不收。"""
+    if not t or len(t) < 6:
+        return False
+    if _LAB_JUNK_RE.match(t) or _LAB_DROP_RE.search(t):
+        return False
+    if t.count("?") >= 3 or t.count("＋") >= 3:
+        return False
+    # 问卷/清单式长标题（“你对养老、托育、教育、医疗、就业…”）不是新闻事件，挡在线索池外
+    if len(t) >= 45 and t.count("、") >= 4:
+        return False
+    # 营销稿/问答稿：检索结果里常混进来，研究价值为零
+    if _LAB_AD_RE.search(t) or _LAB_BROKER_RE.match(t):
+        return False
+    # 泛问句（“发挥怎样的作用？”“扮演什么角色？”）：没有事实内核
+    if re.search(r"(怎样的作用|什么角色|能做什么|该怎么办)", t):
+        return False
+    # 投顾软文、课程题库、地方批次公示：检索通道的高频噪声
+    if _LAB_SPAM_RE.search(t):
+        return False
+    # 疑问/猜测式标题：只在带「吗/呢/涨/公布」时才判废，别误伤「一文读懂」这类解释稿
+    if _LAB_ASK_RE.search(t) and any(k in t for k in ("吗", "呢", "涨", "公布", "多少")):
+        return False
+    # 机构宣传稿、股市快评、诈骗辟谣、卖方周报
+    if _LAB_PR_RE.search(t):
+        return False
+    # 纯课程页（“行为金融学-中央财经大学”）
+    if re.search(r"[-—－]\s*\S{0,10}(大学|学院|培训)\s*$", t):
+        return False
+    try:
+        if _looks_garbled(t):
+            return False
+    except Exception:
+        pass
+    return True
+
+
+def lab_norm_title(t):
+    s = _lab_fold(t)
+    s = re.sub(r"^[\[【(（][^\]】)）]{1,12}[\]】)）]", "", s)
+    s = re.sub(r"[\s\u3000]+", "", s)
+    s = re.sub(r"[^0-9a-z\u4e00-\u9fff]+", "", s)
+    s = re.sub(r"^(重磅|独家|快讯|最新|刚刚|突发|热点|观察|深度|解读|聚焦|关注|图解)", "", s)
+    return s[:60]
+
+
+def _lab_bigrams(s):
+    return set(s[i:i + 2] for i in range(max(0, len(s) - 1)))
+
+
+def _lab_sim(a, b):
+    if not a or not b:
+        return 0.0
+    if a == b:
+        return 1.0
+    A, B = _lab_bigrams(a), _lab_bigrams(b)
+    if not A or not B:
+        return 0.0
+    return len(A & B) / float(len(A | B))
+
+
+def _lab_same_event(a, b):
+    """同事件判定：前 4 字相同 + 较短标题有 80% 以上字符能被长标题覆盖。
+    （媒体转发时常只删改「显示/记者/来源」等少量字，覆盖率比 Jaccard 更稳）"""
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    if a[:4] != b[:4]:
+        return False
+    sm = difflib.SequenceMatcher(None, a, b, autojunk=False)
+    matched = sum(x.size for x in sm.get_matching_blocks())
+    return matched / float(min(len(a), len(b))) >= 0.80
+
+
+def lab_score_title(title, topic):
+    """强核心词 10 分、关联拓展词 4 分；同一词只计一次，封顶 50 分。"""
+    tl = _lab_fold(title)
+    score = 0
+    hits, core_hits, ext_hits = [], [], []
+    for w in (topic.get("core") or []):
+        wl = str(w).lower()
+        if wl and wl in tl:
+            score += 10
+            hits.append(w)
+            core_hits.append(w)
+    for w in (topic.get("ext") or []):
+        wl = str(w).lower()
+        if wl and wl in tl and w not in hits:
+            score += 4
+            hits.append(w)
+            ext_hits.append(w)
+    return min(score, 50), hits, core_hits, ext_hits
+
+
+def lab_excl_hits(title, core_hits, words=None):
+    """排除词判定。特例：命中「住房财富 / 房产财富效应」且标题含「房价」→ 放行。"""
+    if not title:
+        return []
+    _t = _lab_fold(title)
+    hit = [w for w in (words if words is not None else lab_excl_list())
+           if w and _lab_fold(w) in _t]
+    if not hit:
+        return []
+    if "房价" in title and (set(core_hits) & {"住房财富", "房产财富效应"}):
+        return []
+    return hit
+
+
+def lab_classify(title, src):
+    t = _lab_fold(title)
+    s = _lab_fold(src)
+    kind = "news"
+    def _has(ws, text):
+        return any(str(w).lower() in text for w in ws)
+
+    if _has(_LAB_POLICY_WORDS, t) or _has(_LAB_OFFICIAL, t) or _has(_LAB_OFFICIAL, s):
+        kind = "policy"
+    if _has(_LAB_DATA_WORDS, t) and kind != "policy":
+        kind = "data"
+    elif _has(_LAB_RESEARCH_WORDS, t) and kind == "news":
+        kind = "research"
+    if _has(_LAB_DATA_WORDS, t) and kind == "policy" and not _has(
+            ("通知", "意见", "办法", "条例", "印发", "出台"), t):
+        kind = "data"
+    star = 0
+    if _has(_LAB_OFFICIAL, s) or _has(_LAB_OFFICIAL, t[:24]):
+        star = 1
+    elif _has(_LAB_AUTHORITY, s) or _has(_LAB_AUTHORITY, t):
+        if _has(("调查", "研究", "报告", "数据", "实证", "白皮书", "测算"), t):
+            star = 1
+    if kind in ("policy", "data") and _has(_LAB_OFFICIAL, t):
+        star = 1
+    region = "cn"
+    if _has(_LAB_OV_SRC, s) or _has(_LAB_OV_TITLE, t):
+        region = "ov"
+    inds = []
+    for name, pats in _LAB_IND_DICT.items():
+        if any(p.lower() in t.lower() for p in pats):
+            inds.append(name)
+    tags = []
+    if star:
+        tags.append("重点")
+    tags.append(_LAB_KIND_LABEL.get(kind, "报道"))
+    tags.append(_LAB_REGION_LABEL.get(region, "国内"))
+    tags.extend(inds[:3])
+    return kind, star, region, inds, tags
+
+
+def lab_auto_summary(title, kind, core_hits, inds, star):
+    """一句话摘要：先摘「事实内核」（带数字/主体的分句），再给研究用法提示。
+    没配大模型时也能读：前半句说这条讲了什么，后半句说能怎么用。"""
+    ind = "、".join((inds or [])[:2])
+    segs = [x.strip() for x in re.split(r"[，,；;｜|。]", title) if len(x.strip()) >= 6]
+    fact = ""
+    for sgm in segs:                     # 优先带数字的分句：数据/时间点通常是研究入口
+        if re.search(r"\d", sgm) and 6 <= len(sgm) <= 34:
+            fact = sgm
+            break
+    if not fact and segs:
+        fact = max(segs[:3], key=len)[:34]
+    if not fact:
+        fact = title[:34]
+    lead = {"policy": "政策要点", "data": "数据点",
+            "research": "研究观点"}.get(kind, "事件")
+    tail = {"policy": "核对发布主体与生效时间，可直接补进政策时间线",
+            "data": "可作典型事实/描述性统计，先确认样本口径与年份",
+            "research": "可作文献综述或机制解释的引子，注意区分实证与作者评论"
+            }.get(kind, "核对数据口径与发布时间，再决定用在论文哪一节")
+    if ind:
+        tail += "（涉及%s）" % ind
+    elif star:
+        tail += "（⭐权威来源，优先读）"
+    # 短标题：摘要别把标题再抄一遍，直接给「这是什么 + 怎么用」
+    if fact and fact in title and len(fact) >= len(title) - 6:
+        return ("%s；%s" % (lead, tail))[:150]
+    return ("%s：%s；%s" % (lead, fact, tail))[:150]
+
+
+def _lab_pool_auto(title, pools=None):
+    ft = _lab_fold(title)
+    try:
+        for p in (pools if pools is not None else lab_pool_list()):
+            if any(k and _lab_fold(k) in ft for k in (p.get("auto") or [])):
+                return p["id"]
+    except Exception:
+        pass
+    return ""
+
+
+# ---------------- 线索挖掘（清洗 → 打分 → 排除 → 去重 → 入库） ----------------
+
+def _lab_mine_days():
+    """按上次挖矿时间决定要补几天：首次 7 天，之后 N 天没开就补 N+2 天（上限 14 天）。"""
+    last = _lab_meta_get("last_mine", "")
+    if not last:
+        return 7
+    try:
+        d0 = time.mktime(time.strptime(last[:10], "%Y-%m-%d"))
+        gap = int((time.time() - d0) // 86400)
+        return max(2, min(14, gap + 2))
+    except Exception:
+        return 2
+
+
+# ---------------- V8.0.16：定向检索通道（热榜里没有学术/政策内容时的保底） ----------------
+# 起因：热榜源（微博/头条/抖音）几乎不可能出现「家庭金融」「住房财富效应」这类词，
+# 只靠缓存挖掘，晨报会长期空白。这里按每个词库的强核心词去新闻检索，把命中的标题
+# 喂进同一条 清洗→打分→排除→去重→打标 管线，保证「宁缺毋滥」的前提下总有真线索。
+
+_LAB_HARVEST_CACHE = {"day": "", "got": {}}      # 同一天同一个词不重复检索
+
+
+# ---------------- V8.0.17：SciEngine 期刊检索（研究台专属通道，5 个词） ----------------
+# 站点检索页是纯前端渲染，直接走它的检索接口（与热榜里的 econ_sci_* 同一个 p_sci 解析器）。
+_LAB_SCI_TERMS = ["家庭经济", "行为经济", "养老金融", "住房财富", "养老保障体系"]
+_LAB_SCI_CACHE = {"day": "", "got": {}}
+_LAB_JR_CACHE = {"ts": 0.0, "rows": []}   # V8.0.22：期刊库通道（雷达期刊库 → 线索库）
+_LAB_SCI_URL = "https://www.sciengine.com/plat/search?queryField_a="
+
+
+def _lab_sciengine_rows(terms=None):
+    """按 5 个研究词检索 SciEngine 期刊论文 → [(day, row)]，喂进同一条清洗/打分管线。
+    当天结果内存缓存，30 分钟一轮后续零网络。"""
+    today = time.strftime("%Y-%m-%d")
+    if _LAB_SCI_CACHE["day"] != today:
+        _LAB_SCI_CACHE["day"] = today
+        _LAB_SCI_CACHE["got"] = {}
+    lex = []
+    for t in lab_topic_list(False):
+        for w in (t.get("core") or []) + (t.get("ext") or []):
+            if w and w not in lex:
+                lex.append(w)
+    rows, seen = [], set()
+    for term in (terms or _LAB_SCI_TERMS):
+        if term in _LAB_SCI_CACHE["got"]:
+            cand = _LAB_SCI_CACHE["got"][term]
+        else:
+            cand = []
+            try:
+                txt = _post_multipart(SCI_API, {"queryField_a": term, "page": "1",
+                                                "size": "60"},
+                                      "https://www.sciengine.com/search?queryField_a="
+                                      + urllib.parse.quote(term))
+                recs = ((json.loads(txt).get("data") or {}).get("records") or [])
+                for r in recs:
+                    doi = (r.get("doi") or "").strip()
+                    if not doi:
+                        continue
+                    kws = []
+                    for k in (r.get("keywordZhs") or []):
+                        kws.append(k.get("keyword") if isinstance(k, dict) else str(k))
+                    date = ""
+                    try:
+                        date = time.strftime("%Y-%m-%d",
+                                             time.localtime(int(r.get("pubDate") or 0) / 1000))
+                    except Exception:
+                        date = ""
+                    extra = " · ".join([x for x in ((r.get("journalTitleZh") or "").strip(),
+                                                    date[:7]) if x])
+                    cand.append({"title": (r.get("titleZh") or "").strip(),
+                                 "url": "https://www.sciengine.com/doi/" + doi,
+                                 "extra": extra or "期刊论文", "keywords": kws})
+            except Exception as e:
+                log("SciEngine 检索失败 %s: %r" % (term, e))
+            _LAB_SCI_CACHE["got"][term] = cand
+            time.sleep(0.4)
+        for it in cand:
+            title = (it.get("title") or "").strip()
+            url = (it.get("url") or "").strip()
+            if not title or not url.startswith("http") or url in seen:
+                continue
+            # SciEngine 全文检索噪声很大（"家庭发展韧性"也会被"家庭经济"捞出来），
+            # 只有标题或作者关键词真的含研究词 / 词库词，才算候选；其余交给词库打分。
+            hay = title + " " + " ".join(it.get("keywords") or [])
+            if term not in hay and not any(w and w in hay for w in lex):
+                continue
+            seen.add(url)
+            extra = (it.get("extra") or "期刊").strip()
+            rows.append((today, {
+                "title": title, "url": url,
+                "src": ("SciEngine · " + extra)[:40],
+                "cat": "期刊", "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+            }))
+    return rows
+
+
+def _lab_journal_due():
+    """V8.0.24：期刊是慢流，按周推更贴合（日推只会天天看到同一批新刊目录）。
+    labJournalEvery=7 表示每 7 天跑一次；=1 退回每天。"""
+    try:
+        every = int(CFG.settings.get("labJournalEvery") or 7)
+    except Exception:
+        every = 7
+    if every <= 1:
+        return True
+    last = str(_lab_meta_get("last_journal_day", "") or "")[:10]
+    if not last:
+        return True
+    try:
+        d0 = time.mktime(time.strptime(last, "%Y-%m-%d"))
+        d1 = time.mktime(time.strptime(time.strftime("%Y-%m-%d"), "%Y-%m-%d"))
+        return (d1 - d0) / 86400.0 >= every - 0.5
+    except Exception:
+        return True
+
+
+def _lab_journal_rows(per=8, max_journals=60, ttl=None, force=False):
+    """V8.0.22：把「选题雷达·期刊库」（26 本种子 + 经济期刊分类下的国内/国外期刊源）
+    的最新文章标题喂进线索库管线。进程内缓存 ttl 秒，避免每轮挖矿都去抓几十本刊。
+    V8.0.24：默认按周（ttl=7 天），force=True 强制重抓。"""
+    now = time.time()
+    if ttl is None:
+        try:
+            ttl = max(3600, int(CFG.settings.get("labJournalEvery") or 7) * 86400)
+        except Exception:
+            ttl = 7 * 86400
+    if not force and _LAB_JR_CACHE["rows"] and now - _LAB_JR_CACHE["ts"] < ttl:
+        return _LAB_JR_CACHE["rows"]
+    try:
+        cfg = _radar_load()
+    except Exception as e:
+        log("线索库期刊通道读配置失败: %r" % (e,))
+        return []
+    jobs = []
+    for j in (cfg.get("journals") or []):
+        if not j.get("enabled", True):
+            continue
+        sid = str(j.get("id") or "")
+        # 检索通道（las / nstl / kd / sci）本就有专属通道，避免重复抓
+        if any(sid.startswith("js_" + x) for x in _RADAR_SRC_SKIP_LAB):
+            continue
+        jobs.append(j)
+    jobs = jobs[:max_journals]
+    if not jobs:
+        return []
+    today = time.strftime("%Y-%m-%d")
+    ts = time.strftime("%Y-%m-%d %H:%M:%S")
+    rows, seen = [], set()
+
+    def work(j):
+        try:
+            return j, _radar_feed(j, per), ""
+        except Exception as e:
+            return j, [], str(e)[:80]
+
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        for j, items, err in ex.map(work, jobs):
+            for it in items:
+                u = (it.get("url") or "").strip()
+                t = (it.get("title") or "").strip()
+                if not t or not u.startswith("http") or u in seen:
+                    continue
+                seen.add(u)
+                rows.append((today, {"title": t, "url": u,
+                                     "src": ("期刊 · " + (j.get("name") or ""))[:40],
+                                     "cat": "期刊", "ts": ts}))
+    _LAB_JR_CACHE["ts"] = now
+    _LAB_JR_CACHE["rows"] = rows
+    _lab_meta_set("last_journal_day", today)
+    _lab_meta_set("last_journal_stat", json.dumps(
+        {"day": today, "journals": len(jobs), "rows": len(rows), "ts": ts},
+        ensure_ascii=False))
+    log("线索库期刊通道：%d 本刊 / %d 条标题入管线" % (len(jobs), len(rows)))
+    return rows
+
+
+def _lab_fix_titles(limit=15):
+    """补全被检索源截断的标题（以 ... / … 结尾）：抓原文页 og:title / <title> 回填。
+    失败就保持原样——绝不把标题改坏；只处理带省略号的条目，成本可控。"""
+    _lab_init()
+    c = _lab_conn()
+    try:
+        rows = c.execute(
+            "SELECT id,title,url FROM leads "
+            "WHERE (title LIKE '%...' OR title LIKE '%…') AND url LIKE 'http%' LIMIT ?",
+            (max(1, min(40, int(limit or 15))),)).fetchall()
+    finally:
+        c.close()
+    fixed = 0
+    for r in rows:
+        url = r["url"] or ""
+        try:
+            h = http_text(url, timeout=10)
+        except Exception:
+            continue
+        cand = ""
+        m = re.search(r'<meta[^>]+(?:property|name)=["\']og:title["\'][^>]*content=["\']([^"\']{6,200})', h, re.I)
+        if not m:
+            m = re.search(r'<meta[^>]+content=["\']([^"\']{6,200})["\'][^>]*(?:property|name)=["\']og:title', h, re.I)
+        if not m:
+            m = re.search(r'<title[^>]*>([^<]{6,200})</title>', h, re.I)
+        if m:
+            cand = _html.unescape(m.group(1))
+        cand = lab_clean_title(re.split(r"[|｜_]", cand)[0].strip())
+        old = (r["title"] or "").rstrip(".… ")
+        if not cand or len(cand) <= len(old) + 1:
+            continue
+        # 这里只做「补全已有线索的标题」，不再按入库规则判废：
+        # 原文页标题常含「成功举办」这类宣传词，但线索本身已经过词库与排除词筛选。
+        if len(cand) < 6 or not re.search(r"[\u4e00-\u9fa5A-Za-z]", cand):
+            continue
+        with _LAB_WLOCK:
+            c2 = _lab_conn()
+            try:
+                c2.execute("UPDATE leads SET title=?, updated=? WHERE id=?",
+                           (cand[:220], time.strftime("%Y-%m-%d %H:%M:%S"), r["id"]))
+                c2.commit()
+                fixed += 1
+            finally:
+                c2.close()
+        log("线索标题补全：%s → %s" % (old[:28], cand[:50]))
+    return fixed
+
+
+def _lab_harvest_terms(topic, n=2):
+    """挑检索词：按用户词库里的顺序取强核心词（她自己把最重要的写在前面）。"""
+    core = [w for w in (topic.get("core") or []) if 3 <= len(w) <= 14]
+    if not core:
+        core = [w for w in (topic.get("ext") or []) if 3 <= len(w) <= 14]
+    out = []
+    for w in core:
+        if w not in out:
+            out.append(w)
+        if len(out) >= max(1, min(4, int(n or 2))):
+            break
+    return out
+
+
+def _lab_harvest_rows(topics, per_topic=2, pages=1, gap=0.6):
+    """按词库核心词做新闻检索 → 返回 [(day, row)]，结构与标题缓存行一致。"""
+    today = time.strftime("%Y-%m-%d")
+    if _LAB_HARVEST_CACHE["day"] != today:
+        _LAB_HARVEST_CACHE["day"] = today
+        _LAB_HARVEST_CACHE["got"] = {}
+    rows, seen = [], set()
+    for t in topics:
+        for term in _lab_harvest_terms(t, per_topic):
+            key = term
+            if key in _LAB_HARVEST_CACHE["got"]:
+                cand = _LAB_HARVEST_CACHE["got"][key]
+            else:
+                cand = []
+                for pg in range(1, max(1, pages) + 1):
+                    try:
+                        u = ("https://news.so.com/ns?q=" + urllib.parse.quote(term) +
+                             "&pn=%d" % pg)
+                        cand.extend(p_360news(u) or [])
+                    except Exception as e:
+                        log("线索检索失败 %s: %r" % (term, e))
+                    time.sleep(gap)
+                _LAB_HARVEST_CACHE["got"][key] = cand
+            for it in cand:
+                title = (it.get("title") or "").strip()
+                url = (it.get("url") or "").strip()
+                if not title or not url.startswith("http"):
+                    continue
+                if url in seen:
+                    continue
+                seen.add(url)
+                rows.append((today, {
+                    "title": title, "url": url,
+                    "src": (it.get("extra") or "新闻检索")[:40],
+                    "cat": "检索", "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+                }))
+    return rows
+
+
+# ==================== V8.0.21 可信层 + 可引层 ====================
+# 字段有名有姓（tier）/ 原文快照（snapshots）/ 引文卡（GB/T 7714 + APA）/ 0 值三态机
+
+_TIER_LEGEND = (
+    "T1 部委/央行/统计局等官网原文 ｜ T2 主流财经媒体原创 ｜ "
+    "T3 地方媒体或转载 ｜ T4 聚合号/自媒体（仅参考）")
+
+_TIER_RULES = [
+    ("T1", (".gov.cn", ".gov", "pbc.gov.cn", "stats.gov.cn", "mohrss.gov.cn",
+            "mof.gov.cn", "ndrc.gov.cn", "cdek.org.cn")),
+    ("T2", ("财新", "第一财经", "经济观察", "21世纪经济报道", "证券时报", "中国证券报",
+            "上海证券报", "金融时报", "每日经济新闻", "澎湃", "界面", "财经", "新华社",
+            "人民日报", "央视", "光明网", "中新", "工人日报", "中国青年报", "经济日报")),
+    ("T4", ("百家号", "搜狐号", "网易号", "头条号", "快照", "自媒体", "百家", "头条")),
+]
+
+def _tier_of(url="", src=""):
+    """来源层级 T1–T4：域名规则 + 媒体名规则，猜不出按 T3。"""
+    u = (url or "").lower()
+    s = src or ""
+    for t, keys in _TIER_RULES:
+        for k in keys:
+            if k in u or k in s:
+                return t
+    if any(k in s for k in ("网", "日报", "晚报", "时报", "周刊", "电台", "电视台")):
+        return "T3"
+    return "T3"
+
+def _snap_strip_html(html):
+    """HTML → 纯文本：去 script/style，块级标签换行。只存首 12000 字（版权边界：本地私有存档）。"""
+    html = re.sub(r"(?is)<(script|style|noscript|svg|iframe)[^>]*>.*?</\1>", " ", html)
+    html = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</li>|</h[1-6]>|</tr>", "\n", html)
+    text = re.sub(r"(?s)<[^>]+>", " ", html)
+    import html as _h
+    try:
+        text = _h.unescape(text)
+    except Exception:
+        pass
+    lines = [ln.strip() for ln in text.split("\n")]
+    lines = [ln for ln in lines if ln]
+    return "\n".join(lines)[:12000]
+
+def _snap_fetch(url, timeout=8):
+    req = urllib.request.Request(url, headers={
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        "Accept": "text/html,application/xhtml+xml"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read(400000)
+        ct = resp.headers.get("Content-Type", "") or ""
+    charset = "utf-8"
+    m = re.search(r"charset=([\w\-]+)", ct)
+    if m:
+        charset = m.group(1)
+    elif raw[:2000].lower().find(b"charset=gb") >= 0:
+        charset = "gb18030"
+    try:
+        html = raw.decode(charset, errors="replace")
+    except Exception:
+        html = raw.decode("utf-8", errors="replace")
+    return raw, html
+
+def _snap_save(kind, item_id, url, title=""):
+    """入库即存：抓正文纯文本 + sha256 去重。返回快照 id 或 None。仅本地私有存档。"""
+    if not url or not str(url).startswith("http"):
+        return None
+    try:
+        raw, html = _snap_fetch(url)
+        plain = _snap_strip_html(html)
+        if len(plain) < 40:
+            return None
+        sha = hashlib.sha256(raw).hexdigest()
+        c = _lab_conn()
+        try:
+            dup = c.execute("SELECT id FROM snapshots WHERE sha256=? LIMIT 1", (sha,)).fetchone()
+            if dup:
+                c.execute("UPDATE snapshots SET item_id=? WHERE id=?", (item_id, dup["id"]))
+                c.commit()
+                return dup["id"]
+            sid = hashlib.md5(("snap|" + item_id + "|" + sha).encode("utf-8")).hexdigest()[:16]
+            c.execute("INSERT OR IGNORE INTO snapshots(id,item_id,kind,url,title,plain,sha256,"
+                      "bytes,created) VALUES(?,?,?,?,?,?,?,?,?)",
+                      (sid, item_id, kind, url, (title or "")[:200], plain, sha,
+                       len(raw), time.strftime("%Y-%m-%d %H:%M:%S")))
+            c.commit()
+            return sid
+        finally:
+            c.close()
+    except Exception:
+        return None
+
+def _snap_save_bg(entries):
+    """后台线程给新线索存快照（每轮最多 8 条，防止拖慢挖矿）。"""
+    def _run():
+        for kind, iid, url, title in entries[:8]:
+            _snap_save(kind, iid, url, title)
+    try:
+        th = threading.Thread(target=_run, daemon=True)
+        th.start()
+    except Exception:
+        pass
+
+def _snap_map(item_ids):
+    """一批线索的快照状态：{item_id: 'ok'|'missing'} + 快照时间。"""
+    out = {}
+    if not item_ids:
+        return out
+    c = _lab_conn()
+    try:
+        qs = ",".join("?" * min(len(item_ids), 400))
+        for r in c.execute("SELECT item_id, MAX(created) mc FROM snapshots WHERE item_id IN (%s) "
+                           "GROUP BY item_id" % qs, list(item_ids)[:400]).fetchall():
+            out[r["item_id"]] = {"status": "ok", "created": r["mc"]}
+    except Exception:
+        pass
+    finally:
+        c.close()
+    for iid in item_ids:
+        if iid not in out:
+            out[iid] = {"status": "missing", "created": ""}
+    return out
+
+def lab_snapshot_get(item_id, refetch=False):
+    """读取原文快照；没有则尝试现抓一次（链接已死就明确报缺失）。"""
+    _lab_init()
+    c = _lab_conn()
+    try:
+        row = c.execute("SELECT * FROM snapshots WHERE item_id=? ORDER BY created DESC LIMIT 1",
+                        (item_id,)).fetchone()
+        lead = c.execute("SELECT title,url,src FROM leads WHERE id=?", (item_id,)).fetchone()
+    finally:
+        c.close()
+    if row and not refetch:
+        return {"ok": True, "found": True, "plain": row["plain"],
+                "created": row["created"], "bytes": row["bytes"] or 0,
+                "title": row["title"] or (lead["title"] if lead else "")}
+    url = lead["url"] if lead else ""
+    sid = _snap_save("lead", item_id, url, lead["title"] if lead else "")
+    if sid:
+        c2 = _lab_conn()
+        try:
+            row = c2.execute("SELECT * FROM snapshots WHERE id=?", (sid,)).fetchone()
+        finally:
+            c2.close()
+        return {"ok": True, "found": True, "plain": row["plain"],
+                "created": row["created"], "bytes": row["bytes"] or 0,
+                "title": row["title"]}
+    return {"ok": True, "found": False,
+            "error": "快照缺失：入库时未能存档，且当前抓取失败（原文可能已失效）",
+            "title": lead["title"] if lead else ""}
+
+def _cite_missing(**fields):
+    return [k for k, v in fields.items() if not v]
+
+def lab_cite(kind, item_id):
+    """引文卡：GB/T 7714-2015 + APA 7 双格式；缺字段显式占位〔佚名〕〔卷期待补〕，不静默省略。
+    附带一条规则拼装的「综述句」（默认待核，不使用模型，杜绝幻觉）。"""
+    _lab_init()
+    today = time.strftime("%Y-%m-%d")
+    c = _lab_conn()
+    try:
+        if kind == "doc":
+            row = c.execute("SELECT * FROM radar_items WHERE id=?", (item_id,)).fetchone()
+        else:
+            row = c.execute("SELECT * FROM leads WHERE id=?", (item_id,)).fetchone()
+    finally:
+        c.close()
+    if not row:
+        return {"ok": False, "error": "条目不存在"}
+    d = dict(row)
+    missing = []
+    if kind == "doc":
+        title = d.get("title") or ""
+        journal = d.get("journal") or ""
+        year = ""
+        m = re.search(r"(20\d{2})", d.get("pub") or "")
+        if m:
+            year = m.group(1)
+        if not year:
+            m = re.search(r"(20\d{2})", d.get("created") or "")
+            year = m.group(1) if m else ""
+        doi = d.get("doi") or ""
+        url = d.get("url") or ""
+        missing = _cite_missing(author="佚名占位", title=title, journal=journal, year=year,
+                                doi=doi)
+        if not doi:
+            missing.append("DOI")
+        missing.append("卷期")
+        missing.append("页码")
+        gbt = ("%s. %s[J]. %s, %s〔卷期待补〕. %s." %
+               ("〔佚名〕", title, journal, year,
+                ("https://doi.org/" + doi) if doi else (url + "（访问日期 %s）" % today)))
+        apa = ("%s. (%s). %s. %s%s%s." %
+               ("〔佚名〕", year, title, journal,
+                (". https://doi.org/" + doi) if doi else (". Retrieved from " + url),
+                ""))
+        x, y = (d.get("vpair") or "").split("↔", 1) if "↔" in (d.get("vpair") or "") else ("", "")
+        if x and y:
+            parts = ["已有研究"]
+            if d.get("context"):
+                parts.append("以%s为情境" % d["context"])
+            if d.get("method"):
+                parts.append("采用%s" % d["method"])
+            parts.append("考察了%s与%s的关系（%s，%s）〔待核：请对照原文确认方向与显著性〕"
+                         % (x.strip(), y.strip(), "〔佚名〕", year))
+            sentence = "".join(parts)
+        else:
+            sentence = "%s发表于《%s》（%s）〔待核〕" % (title, journal or "〔刊名待补〕", year)
+        head = "〔文献引文 · 部分字段缺失已标注〕"
+    else:
+        title = d.get("title") or ""
+        pub = d.get("src") or ""
+        if pub.startswith("期刊 · "):      # V8.0.22：期刊通道入库的线索，引文里只留刊名
+            pub = pub[len("期刊 · "):]
+        day = d.get("day") or ""
+        url = d.get("url") or ""
+        missing = _cite_missing(title=title, pub=pub, day=day, url=url)
+        if not pub:
+            missing.append("发布主体")
+        gbt = ("%s. %s[EB/OL]. (%s)[%s]. %s." %
+               (pub or "〔佚名〕", title, day or "〔日期待补〕", today, url))
+        y, mo = day[:4], ""
+        m = re.match(r"20\d{2}-(\d{2})", day)
+        if m:
+            mo = m.group(1)
+        apa = ("%s. (%s%s). %s. %s" %
+               (pub or "〔佚名〕", y, ("，" + mo + "月") if mo else "",
+                title, "取自 " + url))
+        tier = _tier_of(url, pub)
+        star = "⭐" if d.get("star") else ""
+        pub_disp = pub if pub and pub not in ("新闻检索", "检索", "SciEngine", "期刊检索") else ""
+        if pub_disp:
+            sentence = ("%s年%s月，%s%s：%s。〔待核：事实请对照原文快照确认〕"
+                        % (y, mo or "", pub_disp, star, title))
+        else:
+            sentence = ("%s年%s月：%s%s。〔待核：事实请对照原文快照确认〕"
+                        % (y, mo or "", star, title))
+        head = "〔新闻/政策引文〕"
+    return {"ok": True, "kind": kind, "gbt": gbt, "apa": apa, "missing": missing,
+            "sentence": sentence, "head": head, "visited": today}
+
+def _zero_state(scanned=0, added=0, excluded=0, low=0, total=-1, fail=0, not_ready=False):
+    """0 值三态机：FETCH_FAIL → FILTERED_ALL → NO_CONTENT → NOT_READY。任何 0 必须带 state。"""
+    if not_ready or total == 0:
+        return {"state": "NOT_READY",
+                "text": "尚无数据：请先跑「立即匹配」，或到「规则配置」确认词库与期刊源已启用"}
+    if added > 0:
+        return {"state": "OK", "text": ""}
+    if fail > 0 and scanned == 0:
+        return {"state": "FETCH_FAIL",
+                "text": "今日 0 条：%d 个源抓取失败，没有可匹配的内容" % fail,
+                "fail": fail}
+    if scanned > 0 and (excluded > 0 or low > 0):
+        return {"state": "FILTERED_ALL",
+                "text": "今日 0 条：抓到 %d 条，全部被规则处理（排除词拦截 %d、低分丢弃 %d）"
+                        % (scanned, excluded, low),
+                "scanned": scanned, "excluded": excluded, "low": low}
+    if scanned == 0:
+        return {"state": "FETCH_FAIL",
+                "text": "今日 0 条：本轮没有抓到任何可匹配的标题（抓取可能失败）"}
+    return {"state": "NO_CONTENT",
+            "text": "今日 0 条：已扫描 %d 条，确认无新内容（下次抓取见后台计划）" % scanned}
+
+def lab_mine(days=0, force=False, max_rows=20000, harvest=None):
+    """把最近 days 天的标题缓存跑一遍词库，写入线索库。幂等：重复跑只补新条目。
+    harvest=True 时额外按核心词做新闻检索（热榜源喂不饱科研词库时的保底通道）。"""
+    _lab_init()
+    if not days or days < 1:
+        days = _lab_mine_days()
+    t0 = time.time()
+    topics = [t for t in lab_topic_list(False) if t["enabled"]]
+    if not topics:
+        return {"ok": True, "added": 0, "merged": 0, "scanned": 0,
+                "msg": "没有启用的匹配词库"}
+    if harvest is None:
+        harvest = bool(CFG.settings.get("labHarvest", True))
+    rows = _tl_read_days(days)[-max_rows:]
+    hrows, srows, jrows = [], [], []   # V8.0.27：jrows/jdue 提到外层——harvest=False 时返回值统计也要用
+    jdue = False
+    if harvest:
+        try:
+            hrows = _lab_harvest_rows(topics, int(CFG.settings.get("labHarvestN") or 3))
+        except Exception as e:
+            log("定向检索异常: %r" % (e,))
+        try:
+            srows = _lab_sciengine_rows()
+        except Exception as e:
+            log("期刊检索异常: %r" % (e,))
+        jrows, jdue = [], False
+        if CFG.settings.get("labJournals", True):
+            try:
+                jdue = _lab_journal_due()          # V8.0.24：期刊按周推，不到期不抓
+                if jdue:
+                    jrows = _lab_journal_rows(force=True)
+            except Exception as e:
+                log("期刊库通道异常: %r" % (e,))
+        rows = hrows + jrows + srows + rows   # 检索结果排前面：同样的事件优先用检索到的信源打底
+    excl_words = lab_excl_list()          # 一次读出，循环内不再开库（否则 2500 行会慢 50 倍）
+    pools_all = lab_pool_list()
+    added = merged = skipped_excl = skipped_low = 0
+    scanned = 0
+    new_ids = []          # V8.0.21：本轮新入库的线索 → 后台存原文快照
+    ex_samples = []       # 被排除词拦掉的样本（供「是否误伤」抽查）
+    low_samples = []      # 低分丢弃的样本
+    seen_batch = set()
+    now = time.strftime("%Y-%m-%d %H:%M:%S")
+    today = time.strftime("%Y-%m-%d")
+    with _LAB_WLOCK:
+        c = _lab_conn()
+        try:
+            for day, row in rows:
+                raw = row.get("title") or ""
+                title = lab_clean_title(raw)
+                if not lab_title_ok(title):
+                    continue
+                url = str(row.get("url") or "").strip()
+                if not url or not url.startswith("http"):
+                    continue
+                scanned += 1
+                norm = lab_norm_title(title)
+                if not norm:
+                    continue
+                # 前置排除：命中排除词且不属于「住房财富 + 房价」特例 → 整条丢弃（不进任何主题）
+                _ex = [w for w in excl_words if w and w in title]
+                if _ex and not ("房价" in title and
+                                ("住房财富" in title or "房产财富效应" in title)):
+                    skipped_excl += 1
+                    if len(ex_samples) < 3:
+                        ex_samples.append({"title": title[:80], "why": "命中排除词：" + "、".join(_ex[:2])})
+                    continue
+                src = str(row.get("src") or "")[:40]
+                cat = str(row.get("cat") or "")[:40]
+                ts = str(row.get("ts") or "")[:19]
+                # V8.0.25 [43] 源级黑名单：券商专利稿、基金营销稿不入研究线索
+                # （判据写进通道：专利公示 / 券商研报 / 基金营销，不误伤「中国证券报」这类权威媒体）
+                if (re.search(r"申请.{0,10}专利|专利号|专利公示|路演|策略会|基金发行|产品说明书|认购|赎回|业绩比较基准", title)
+                        or re.search(r"专利|券商研报", src)):
+                    skipped_excl += 1
+                    if len(ex_samples) < 3:
+                        ex_samples.append({"title": title[:80], "why": "源级黑名单（券商/基金营销/专利稿）"})
+                    continue
+                # V8.0.16：一条线索只归到「得分最高的词库」，否则同一条新闻会在几个分类里重复出现
+                _best_id, _best_s = "", 0
+                for _t in topics:
+                    _s2 = lab_score_title(title, _t)[0]
+                    if _s2 > _best_s:
+                        _best_id, _best_s = _t["id"], _s2
+                for t in topics:
+                    if t["id"] != _best_id:
+                        continue
+                    score, hits, core_hits, _ext = lab_score_title(title, t)
+                    if score <= 0:
+                        continue
+                    if score < int(t.get("thr") or 6):
+                        skipped_low += 1
+                        if len(low_samples) < 3:
+                            low_samples.append({"title": title[:80], "why": "得分 %d 低于阈值 %d" % (score, int(t.get("thr") or 6))})
+                        continue
+                    if lab_excl_hits(title, core_hits, excl_words):
+                        skipped_excl += 1
+                        if len(ex_samples) < 3:
+                            ex_samples.append({"title": title[:80], "why": "命中排除词（二次校验）"})
+                        continue
+                    bk = t["id"] + "|" + norm
+                    if bk in seen_batch:
+                        continue
+                    seen_batch.add(bk)
+                    pre = norm[:8]
+                    # 去重：同主题、近 7 天，先按前 4 字缩小范围，再用序列相似度 ≥0.78 合并
+                    cand, self_hit = None, False
+                    for r in c.execute(
+                            "SELECT id,title,evkey,links,dup,score,star,url,src,day,last_day,"
+                            "hits,core_hits,inds "
+                            "FROM leads WHERE topic=? AND last_day>=? "
+                            "ORDER BY last_day DESC LIMIT 120",
+                            (t["id"], _lab_day_shift(today, -7))).fetchall():
+                        ev = r["evkey"] or ""
+                        if r["url"] == url and ev == norm:
+                            cand, self_hit = r, True      # 同一条新闻重复跑：跳过，不重复计数
+                            break
+                        if _lab_same_event(norm, ev):
+                            cand = r
+                            break
+                    kind, star, region, inds, tags = lab_classify(title, src)
+                    summary = lab_auto_summary(title, kind, core_hits, inds, star)
+                    if cand is not None and self_hit:
+                        continue
+                    if cand is not None:
+                        try:
+                            links = json.loads(cand["links"] or "[]")
+                        except Exception:
+                            links = []
+                        # 清掉历史版本可能写进去的「自己」（同 url），避免看起来像重复来源
+                        _ls, _seen = [], set()
+                        for l in links:
+                            if not isinstance(l, dict):
+                                continue
+                            u = l.get("url") or ""
+                            if not u or u == cand["url"] or u in _seen:
+                                continue
+                            _seen.add(u)
+                            _ls.append(l)
+                        links = _ls
+                        if any((l.get("url") == url) for l in links):
+                            continue          # 这个来源已经并过，不用再改
+                        if not links:
+                            links = [{"url": cand["url"], "src": cand["src"] or "",
+                                      "day": cand["day"] or "",
+                                      "title": (cand["title"] or "")[:120]}]
+                        links.append({"url": url, "src": src, "day": day, "title": title[:120]})
+                        # 命中词/指标取并集，分数取较大值（同一事件后续报道可能补充新标签）
+                        def _uni(a, b):
+                            try:
+                                old = json.loads(cand[a] or "[]")
+                            except Exception:
+                                old = []
+                            return json.dumps(list(dict.fromkeys(
+                                [str(x) for x in old] + [str(x) for x in b])),
+                                ensure_ascii=False)
+                        c.execute("UPDATE leads SET links=?, dup=?, score=MAX(score,?), "
+                                  "star=MAX(star,?), last_day=MAX(last_day,?), "
+                                  "hits=?, core_hits=?, inds=?, updated=? WHERE id=?",
+                                  (json.dumps(links[-12:], ensure_ascii=False),
+                                   max(int(cand["dup"] or 0), len(links) - 1),
+                                   score, star, day,
+                                   _uni("hits", hits), _uni("core_hits", core_hits),
+                                   _uni("inds", inds),
+                                   now, cand["id"]))
+                        merged += 1
+                        continue
+                    lid = hashlib.md5((t["id"] + "|" + day + "|" + norm).encode("utf-8")).hexdigest()[:16]
+                    pool = _lab_pool_auto(title, pools_all)
+                    c.execute(
+                        "INSERT OR IGNORE INTO leads(id,topic,evkey,pre,title,url,src,cat,"
+                        "day,last_day,ts,score,hits,core_hits,star,kind,region,inds,summary,"
+                        "pool,pool_auto,links,created,updated) "
+                        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (lid, t["id"], norm, pre, title[:200], url, src, cat,
+                         day, day, ts, score,
+                         json.dumps(hits, ensure_ascii=False),
+                         json.dumps(core_hits, ensure_ascii=False),
+                         star, kind, region,
+                         json.dumps(inds, ensure_ascii=False), summary,
+                         pool, 1 if pool else 0, "[]", now, now))
+                    added += 1
+                    new_ids.append((lid, url, title))
+            # 兜底清洗：早期版本入库的清单式长标题 / 导航文字，这一轮顺手剔除；
+            # 同时把历史版本误写进 links 的「自己」去掉，dup 按真实来源数重算
+            try:
+                for r in c.execute("SELECT id,title,url,links,dup,summary,inds,core_hits,"
+                                   "kind,star FROM leads").fetchall():
+                    if not lab_title_ok(r["title"]):
+                        c.execute("DELETE FROM leads WHERE id=?", (r["id"],))
+                        continue
+                    # 旧版模板摘要（“议题跟踪：…”）换成新的「事实内核 + 用法」写法
+                    _old = (r["summary"] or "")
+                    if _old.startswith(("议题跟踪：", "政策/官方动态：", "数据类线索：",
+                                        "研究观点：")):
+                        try:
+                            _inds = json.loads(r["inds"] or "[]")
+                        except Exception:
+                            _inds = []
+                        c.execute("UPDATE leads SET summary=? WHERE id=?",
+                                  (lab_auto_summary(r["title"], r["kind"] or "news",
+                                                    [], _inds, bool(r["star"])), r["id"]))
+                    try:
+                        ls = json.loads(r["links"] or "[]")
+                    except Exception:
+                        ls = []
+                    clean, _seen = [], set()
+                    for l in ls:
+                        if not isinstance(l, dict):
+                            continue
+                        u = l.get("url") or ""
+                        if not u or u == r["url"] or u in _seen:
+                            continue
+                        _seen.add(u)
+                        clean.append(l)
+                    if clean != ls:
+                        c.execute("UPDATE leads SET links=?, dup=? WHERE id=?",
+                                  (json.dumps(clean, ensure_ascii=False),
+                                   max(0, len(clean) - 1), r["id"]))
+            except Exception:
+                pass
+            c.commit()
+        finally:
+            c.close()
+    try:
+        _lab_fix_titles(8)
+    except Exception as e:
+        log("标题补全异常: %r" % (e,))
+    _lab_meta_set("last_mine", now)
+    _lab_meta_set("last_mine_stat", json.dumps(
+        {"added": added, "merged": merged, "scanned": scanned, "harvest": len(hrows),
+         "sci": len(srows), "days": days, "ms": int((time.time() - t0) * 1000),
+         "exSamples": ex_samples, "lowSamples": low_samples},
+        ensure_ascii=False))
+    if new_ids:
+        _snap_save_bg([("lead", iid, url, title) for iid, url, title in new_ids])
+    log("科研线索库：扫描 %d 条（新闻检索 %d / 期刊检索 %d），新增 %d，合并 %d，排除词拦截 %d，低分丢弃 %d（%dms）"
+        % (scanned, len(hrows), len(srows), added, merged, skipped_excl, skipped_low,
+           int((time.time() - t0) * 1000)))
+    return {"ok": True, "added": added, "merged": merged, "scanned": scanned,
+            "harvest": len(hrows), "sci": len(srows), "journals": len(jrows),
+            "journalRun": bool(jdue),
+            "excluded": skipped_excl, "low": skipped_low,
+            "ms": int((time.time() - t0) * 1000)}
+
+
+def _lab_day_shift(day, delta):
+    try:
+        t = time.mktime(time.strptime(day, "%Y-%m-%d")) + delta * 86400
+        return time.strftime("%Y-%m-%d", time.localtime(t))
+    except Exception:
+        return day
+
+
+# ---------------- 线索查询 / 更新 / 统计 ----------------
+
+def _lab_row_out(r, names=None):
+    d = dict(r)
+    for k in ("hits", "core_hits", "inds", "links"):
+        try:
+            d[k] = json.loads(d.get(k) or "[]")
+        except Exception:
+            d[k] = []
+    for k in ("star", "fav", "invalid", "pool_auto", "read"):
+        d[k] = bool(d.get(k))
+    d["kindLabel"] = _LAB_KIND_LABEL.get(d.get("kind"), "报道")
+    d["regionLabel"] = _LAB_REGION_LABEL.get(d.get("region"), "国内")
+    d["tier"] = _tier_of(d.get("url") or "", d.get("src") or "")   # V8.0.21：T1–T4
+    if names is not None:
+        d["topicName"] = names.get(d.get("topic"), d.get("topic") or "")
+    return d
+
+
+def lab_query(topic="", pool=None, star=None, fav=None, q="", day="", days=0,
+              kind="", ind="", limit=80, offset=0, invalid=None, order="smart", unread=False):
+    """线索查询。pool: None=全部 / ''=待归档 / 具体 id；star/fav: True 只看；days>0 只看近 N 天。"""
+    _lab_init()
+    names = {t["id"]: t["name"] for t in lab_topic_list(False)}
+    where, args = ["1=1"], []
+    if topic and topic not in ("__all", "*"):
+        where.append("topic=?")
+        args.append(topic)
+    if pool is not None:
+        if pool == "":
+            where.append("COALESCE(pool,'')=''")
+        else:
+            where.append("pool=?")
+            args.append(pool)
+    if star:
+        where.append("star=1")
+    if fav:
+        where.append("fav=1")
+    if unread:
+        where.append("COALESCE(read,0)=0")
+    if invalid is not None:
+        where.append("invalid=?")
+        args.append(1 if invalid else 0)
+    if q:
+        where.append("(title LIKE ? OR summary LIKE ? OR note LIKE ?)")
+        like = "%" + str(q)[:60] + "%"
+        args.extend([like, like, like])
+    if day:
+        where.append("day=?")
+        args.append(day)
+    if days and not day:
+        where.append("last_day>=?")
+        args.append(_lab_day_shift(time.strftime("%Y-%m-%d"), -int(days)))
+    if kind:
+        where.append("kind=?")
+        args.append(kind)
+    if ind:
+        where.append("inds LIKE ?")
+        args.append('%"%s"%' % str(ind)[:20])
+    sql_order = {
+        "new": "day DESC, star DESC, score DESC",
+        "score": "score DESC, star DESC, day DESC",
+        "smart": "star DESC, last_day DESC, score DESC",
+    }.get(order, "star DESC, last_day DESC, score DESC")
+    sql = ("SELECT * FROM leads WHERE " + " AND ".join(where) +
+           " ORDER BY " + sql_order + " LIMIT ? OFFSET ?")
+    c = _lab_conn()
+    try:
+        total = c.execute("SELECT COUNT(*) FROM leads WHERE " + " AND ".join(where),
+                          args).fetchone()[0]
+        rows = c.execute(sql, args + [max(1, min(500, int(limit))), max(0, int(offset))]).fetchall()
+        items = [_lab_row_out(r, names) for r in rows]
+        # V8.0.21：附快照状态（ok=已存档 / missing=未存到）
+        try:
+            smap = _snap_map([x["id"] for x in items])
+            for x in items:
+                x["snap"] = smap.get(x["id"]) or {"status": "missing", "created": ""}
+        except Exception:
+            for x in items:
+                x["snap"] = {"status": "missing", "created": ""}
+        return {"total": total, "items": items}
+    finally:
+        c.close()
+
+
+def lab_stats():
+    _lab_init()
+    today = time.strftime("%Y-%m-%d")
+    week = _lab_day_shift(today, -7)
+    c = _lab_conn()
+    try:
+        g = lambda sql, *a: c.execute(sql, a).fetchone()[0]
+        by_topic = {r["topic"]: {"total": r["n"], "today": r["t"] or 0}
+                    for r in c.execute(
+                        "SELECT topic, COUNT(*) n, SUM(day=?) t FROM leads GROUP BY topic",
+                        (today,)).fetchall()}
+        st = {"total": g("SELECT COUNT(*) FROM leads"),
+              "today": g("SELECT COUNT(*) FROM leads WHERE day=?", today),
+              "week": g("SELECT COUNT(*) FROM leads WHERE last_day>=?", week),
+              "star": g("SELECT COUNT(*) FROM leads WHERE star=1"),
+              "fav": g("SELECT COUNT(*) FROM leads WHERE fav=1 OR COALESCE(note,'')<>''"),
+              "unread": g("SELECT COUNT(*) FROM leads WHERE COALESCE(read,0)=0"),
+              "unassigned": g("SELECT COUNT(*) FROM leads WHERE COALESCE(pool,'')=''"),
+              "invalid": g("SELECT COUNT(*) FROM leads WHERE invalid=1"),
+              "byTopic": by_topic,
+              "lastMine": _lab_meta_get("last_mine", ""),
+              "lastStat": {}}
+        try:
+            st["lastStat"] = json.loads(_lab_meta_get("last_mine_stat", "{}"))
+        except Exception:
+            st["lastStat"] = {}
+        # V8.0.21：今日新增的 0 值三态机（禁止裸 0）
+        ls = st["lastStat"] or {}
+        st["todayState"] = _zero_state(
+            scanned=int(ls.get("scanned") or 0), added=int(ls.get("added") or 0),
+            excluded=int(ls.get("excluded") or 0), low=int(ls.get("low") or 0),
+            total=st["total"])
+        samples = (ls.get("exSamples") or []) + (ls.get("lowSamples") or [])
+        st["filteredSamples"] = samples[:4]
+        # V8.0.24：实体提取结果——每个指标各有多少条，前端筛选下拉直接用它（不再写死 10 个）
+        inds = []
+        try:
+            for name in _LAB_IND_DICT:
+                n = g("SELECT COUNT(*) FROM leads WHERE inds LIKE ?", '%"' + name + '"%')
+                if n:
+                    inds.append({"name": name, "n": n})
+            inds.sort(key=lambda z: -z["n"])
+        except Exception:
+            inds = []
+        st["inds"] = inds
+        return st
+    finally:
+        c.close()
+
+
+def lab_today():
+    """V8.0.23「今日」四宫格落地页：政策与制度 / 今日文献 / 线索新增分布 / 关注议题曲线"""
+    _lab_init()
+    today = time.strftime("%Y-%m-%d")
+    d3 = _lab_day_shift(today, -3)
+    names = {t["id"]: t["name"] for t in lab_topic_list(False)}
+    c = _lab_conn()
+    try:
+        rows = c.execute(
+            "SELECT * FROM leads WHERE last_day>=? ORDER BY created DESC LIMIT 500",
+            (d3,)).fetchall()
+        # 近 14 天每天每主题入库数（曲线；0 值必须画出「媒体沉默」点）
+        d14 = _lab_day_shift(today, -13)
+        curve_rows = c.execute(
+            "SELECT topic, day, COUNT(*) n FROM leads WHERE day>=? GROUP BY topic, day",
+            (d14,)).fetchall()
+    finally:
+        c.close()
+    pol, papers = [], []
+    for r in rows:
+        d = _lab_row_out(r, names)
+        title = str(d.get("title") or "")
+        url = str(d.get("url") or "")
+        src = str(d.get("src") or "")
+        # 政策与制度（冷门通道）：T1/T2 且带豁免原因（为什么热榜排行榜上本不该有它）
+        if d.get("tier") in ("T1", "T2") and len(pol) < 4:
+            why = ""
+            if d.get("kind") == "policy":
+                why = "政策类目直收"
+            elif re.search(r"通知|意见|方案|条例|公报|公告|规划|白皮书|办法", title):
+                why = "政策标题词"
+            elif "gov.cn" in url:
+                why = "政府域名原文"
+            elif any(o in title or o in src for o in _LAB_OFFICIAL):
+                why = "官方发布主体"
+            if why:
+                d["why"] = why
+                pol.append(d)
+        if d.get("kind") == "research" and len(papers) < 4:
+            papers.append(d)
+    st = lab_stats()
+    dist = []
+    for t in lab_topic_list(False):
+        bt = (st.get("byTopic") or {}).get(t["id"]) or {}
+        dist.append({"id": t["id"], "name": t["name"],
+                     "today": int(bt.get("today") or 0), "total": int(bt.get("total") or 0)})
+    days = [_lab_day_shift(today, -i) for i in range(13, -1, -1)]
+    curve = {}
+    for r in curve_rows:
+        curve.setdefault(r["topic"], {})[r["day"]] = r["n"]
+    curve_out = [{"id": t["id"], "name": t["name"],
+                  "days": days, "vals": [int(curve.get(t["id"], {}).get(dd, 0)) for dd in days]}
+                 for t in lab_topic_list(False)]
+    total, en, ok = _src_counts()
+    st["srcTotal"], st["srcEnabled"], st["srcOk"] = total, en, ok
+    return {"ok": True, "day": today, "policy": pol[:4], "papers": papers[:4],
+            "dist": dist, "curve": curve_out, "stats": st,
+            "pick": str(CFG.settings.get("briefPick") or "all")}
+
+
+def _src_counts():
+    """源总数 / 启用数 / 在线数（缓存里有货且无错误才算在线）"""
+    try:
+        srcs = CFG.sources or []
+    except Exception:
+        srcs = []
+    total = len(srcs) or len(DEFAULT_SOURCES)
+    en = ok = 0
+    for s in srcs:
+        if not s.get("enabled", True):
+            continue
+        en += 1
+        d = STORE.get(str(s.get("id") or ""))
+        if d and d.get("items") and not d.get("error"):
+            ok += 1
+    return total, en, ok
+
+
+def lab_lead_update(lead_id, body):
+    _lab_init()
+    sets, args = [], []
+    allowed = {"star": int, "fav": int, "invalid": int, "read": int}
+    for k, cast in allowed.items():
+        if k in body:
+            sets.append(k + "=?")
+            args.append(1 if body.get(k) else 0)
+    if "note" in body:
+        note = re.sub(r"\s+", " ", str(body.get("note") or "")).strip()[:80]
+        sets.append("note=?")
+        args.append(note)
+        if note:
+            sets.append("fav=1")
+    if "pool" in body:
+        sets.append("pool=?")
+        args.append(str(body.get("pool") or "")[:40])
+        sets.append("pool_auto=0")
+    if not sets:
+        return {"ok": False, "error": "没有要修改的字段"}
+    sets.append("updated=?")
+    args.append(time.strftime("%Y-%m-%d %H:%M:%S"))
+    with _LAB_WLOCK:
+        c = _lab_conn()
+        try:
+            cur = c.execute("UPDATE leads SET " + ",".join(sets) + " WHERE id=?",
+                            args + [lead_id])
+            c.commit()
+            if not cur.rowcount:
+                return {"ok": False, "error": "线索不存在"}
+        finally:
+            c.close()
+    c = _lab_conn()
+    try:
+        row = c.execute("SELECT * FROM leads WHERE id=?", (lead_id,)).fetchone()
+    finally:
+        c.close()
+    names = {t["id"]: t["name"] for t in lab_topic_list(False)}
+    return {"ok": True, "item": _lab_row_out(row, names) if row else None}
+
+
+# ---------------- 日报 / 周报（科研线索版） ----------------
+
+def _lab_days_with_leads(n=10):
+    c = _lab_conn()
+    try:
+        rows = c.execute("SELECT day, COUNT(*) n FROM leads GROUP BY day "
+                         "ORDER BY day DESC LIMIT ?", (n,)).fetchall()
+        return [{"day": r["day"], "n": r["n"]} for r in rows]
+    finally:
+        c.close()
+
+
+def _lab_brief_text(day, groups, total, star_n, topics_count):
+    L = []
+    L.append("=" * 44)
+    L.append("家庭金融·养老研究 每日科研简报")
+    L.append("日期：%s" % day)
+    shown = sum(len(g["items"]) for g in groups)
+    L.append("今日有效线索：%d 条（本简报精选 %d 条，⭐重点 %d 条）｜覆盖 %d 个研究方向"
+             % (total, shown, star_n, topics_count))
+    L.append("过滤说明：已剔除楼盘营销、土拍、房企风险等无关地产新闻")
+    L.append("=" * 44)
+    L.append("")
+    if not groups:
+        L.append("【今日概览】今天没有达到阈值的科研线索。可能原因：缓存还没更新，"
+                 "或阈值偏高。可在「匹配词库」调低阈值，或点「立即匹配」。")
+    else:
+        L.append("【今日概览】共 %d 条有效线索，重点信号：%s"
+                 % (total, ("有官方政策/权威数据 %d 条，优先看 ⭐ 条目" % star_n) if star_n
+                    else "以媒体报道与观点为主，暂未出现官方政策或数据"))
+        L.append("")
+        for i, g in enumerate(groups, 1):
+            L.append("--- %d. %s（%d 条）" % (i, g["topicName"], len(g["items"])))
+            for it in g["items"]:
+                if it["star"]:
+                    L.append("⭐【高价值】")
+                L.append("标题：%s" % it["title"])
+                if it.get("summary"):
+                    L.append("核心提示：%s" % it["summary"])
+                L.append("来源：%s｜标签：%s｜日期：%s"
+                         % (it.get("src") or "-",
+                            " / ".join([it.get("kindLabel", ""), it.get("regionLabel", "")]
+                                       + [t for t in (it.get("inds") or [])[:2] if t]),
+                            it.get("day") or ""))
+                L.append("链接：%s" % (it.get("url") or ""))
+                if len(it.get("links") or []) > 1:
+                    L.append("同题其他来源：%s" % "；".join(
+                        (l.get("src") or "") for l in it["links"][1:4] if isinstance(l, dict)))
+                L.append("")
+            L.append("")
+    L.append("=" * 44)
+    L.append("备注：匹配基于预设科研词簇（核心词 10 分 / 拓展词 4 分 / 阈值 6 分），")
+    L.append("      仅供线索追踪，引用前请核对原文口径与数据来源。")
+    L.append("=" * 44)
+    return "\n".join(L)
+
+
+def _lab_brief_notify_text(day, groups, total, star_n):
+    cnt = "｜".join("%s：%d条" % (g["short"], len(g["items"])) for g in groups[:5])
+    top = ""
+    for g in groups:
+        for it in g["items"]:
+            if it["star"]:
+                top = it["title"]
+                break
+        if top:
+            break
+    if not top and groups and groups[0]["items"]:
+        top = groups[0]["items"][0]["title"]
+    return ("【科研线索简报｜%s】\n%s\n⭐重点线索：%s\n点击打开 AI 研究台查看全部线索"
+            % (day, cnt or ("今日 %d 条" % total), top or "暂无重点"))
+
+
+def lab_brief_daily(day=None, save=True, limit_items=12, use_llm=False):
+    _lab_init()
+    day = str(day or "").strip() or time.strftime("%Y-%m-%d")
+    q = lab_query(day=day, limit=200, order="smart")
+    items = q["items"]
+    if not items:
+        # 当天还没抓到 → 回退到最近有线索的一天，避免早上打开是空白
+        ds = _lab_days_with_leads(5)
+        if ds:
+            day = ds[0]["day"]
+            items = lab_query(day=day, limit=200, order="smart")["items"]
+    if use_llm and items and llm_key_get():
+        try:
+            lab_summarize([x["id"] for x in items[:12]], limit=12)
+            items = lab_query(day=day, limit=200, order="smart")["items"]
+        except Exception:
+            pass
+    topics = lab_topic_list(False)
+    order = {t["id"]: i for i, t in enumerate(topics)}
+    items.sort(key=lambda x: (0 if x["star"] else 1, order.get(x["topic"], 99), -x["score"]))
+    # V8.0.25 [40]：晨报 ≤12 条，每条必须带「新事实句」（政策文号 / 数据值 / 机构表态）。
+    # 优先选带数字/文号/发布主体的条目；没有事实内核的条目靠后，凑不满 12 条也不拿占位句凑数。
+    def _has_fact(it):
+        txt = (it.get("title") or "") + " " + (it.get("summary") or "")
+        return bool(re.search(r"\d|%|文号|号文|发布|印发|公布|表态|提出|明确|亿元|万人|个百分点", txt))
+    _fact_first = [x for x in items if _has_fact(x)]
+    _fact_rest = [x for x in items if not _has_fact(x)]
+    picked = (_fact_first + _fact_rest)[:max(4, min(12, limit_items))]
+    groups = []
+    for t in topics:
+        gi = [x for x in picked if x["topic"] == t["id"]]
+        if not gi:
+            continue
+        short = t["name"]
+        for sep in ("、", "，", ","):
+            if sep in short:
+                short = short.split(sep)[0]
+                break
+        short = short.replace("行为经济学 & 行为金融学", "行为金融").replace("家庭跨期资产配置", "")
+        groups.append({"topic": t["id"], "topicName": t["name"], "short": short[:10],
+                       "items": gi})
+    total = len(items)
+    star_n = len([x for x in picked if x["star"]]) if picked else 0
+    text = _lab_brief_text(day, groups, total, star_n, len(groups))
+    notify = _lab_brief_notify_text(day, groups, total, star_n)
+    html_path = ""
+    if save:
+        rows = []
+        for g in groups:
+            rows.append("<h2>%s（%d 条）</h2>" % (esc_html(g["topicName"]), len(g["items"])))
+            for it in g["items"]:
+                meta = " · ".join([x for x in [it.get("src"), it.get("day"),
+                                               it.get("kindLabel"),
+                                               it.get("regionLabel")] if x])
+                rows.append(
+                    "<div class='item'>%s<a href='%s' target='_blank' rel='noopener'>%s</a>"
+                    "<div class='hits'>%s</div>%s</div>"
+                    % ("<span class='score'>⭐ 重点</span>" if it["star"] else "",
+                       esc_html(it.get("url") or "#"), esc_html(it.get("title") or ""),
+                       esc_html(meta),
+                       ("<div class='sum'>" + esc_html(it.get("summary") or "") + "</div>")
+                       if it.get("summary") else ""))
+        body = ("<div class='tip'>今日线索 %d 条，⭐重点 %d 条。已剔除楼盘营销、土拍、房企风险类新闻；"
+                "点击标题跳原文。</div>" % (total, star_n)) + "".join(rows)
+        sub = ("线索池：%d 条 · 今日新增：%d 条 · 星标重点：%d 条"
+               % (lab_stats()["total"], total, star_n))
+        html = _report_html("科研线索日报 · %s" % day, sub, body)
+        d = _rsub("日报")
+        os.makedirs(d, exist_ok=True)
+        fp = os.path.join(d, "lab-%s.html" % day)
+        with open(fp, "w", encoding="utf-8") as f:
+            f.write(html)
+        html_path = fp
+        with open(os.path.join(d, "lab-%s.json" % day), "w", encoding="utf-8") as f:
+            json.dump({"day": day, "total": total, "star": star_n,
+                       "groups": groups, "text": text}, f, ensure_ascii=False, indent=1)
+        _lab_meta_set("last_brief_day", day)
+    return {"ok": True, "day": day, "total": total, "star": star_n,
+            "groups": groups, "text": text, "notify": notify,
+            "html": html_path, "days": _lab_days_with_leads(10)}
+
+
+def lab_brief_weekly(days=7, use_llm=False, save=True):
+    _lab_init()
+    end = time.strftime("%Y-%m-%d")
+    start = _lab_day_shift(end, -(days - 1))
+    q = lab_query(days=days, limit=500, order="new")
+    items = q["items"]
+    topics = lab_topic_list(False)
+    groups = []
+    for t in topics:
+        gi = [x for x in items if x["topic"] == t["id"]]
+        if not gi:
+            continue
+        kw, kindc, dayset = {}, {}, set()
+        for it in gi:
+            dayset.add(it.get("day"))
+            kindc[it.get("kind")] = kindc.get(it.get("kind"), 0) + 1
+            for h in it.get("core_hits") or []:
+                kw[h] = kw.get(h, 0) + 1
+        top = sorted(kw.items(), key=lambda x: -x[1])[:5]
+        # V8.0.25 [41]：覆盖 ≤1 天且条数 ≤2 的方向不进「主线」，只进「本周零星」，
+        # 禁止把「1 条 1 天」当周主线；主线区必须带「覆盖 N 天 / 源 M 个」
+        if len(dayset) <= 1 and len(gi) <= 2:
+            main = "证据不足（本周 %d 条、覆盖 %d 天，不足以当主线）" % (len(gi), len(dayset))
+            sparse = True
+        else:
+            main = ("本周「%s」出现 %d 次，以%s类信息为主，覆盖 %d 天"
+                    % (top[0][0] if top else t["name"], top[0][1] if top else len(gi),
+                       _LAB_KIND_LABEL.get(max(kindc, key=kindc.get) if kindc else "news", "报道"),
+                       len(dayset)))
+            sparse = False
+        srcs = set((x.get("src") or "") for x in gi if x.get("src"))
+        groups.append({"topic": t["id"], "topicName": t["name"], "total": len(gi),
+                       "star": len([x for x in gi if x["star"]]), "kws": top,
+                       "kinds": kindc, "days": len(dayset), "main": main,
+                       "sparse": sparse, "srcN": len(srcs),
+                       "items": gi[:8]})
+    total = len(items)
+    star_n = len([x for x in items if x["star"]])
+    L = ["=" * 44, "【周度科研线索汇总】", "周期：%s ~ %s（%d 天）" % (start, end, days),
+         "追踪方向：家庭金融｜行为金融｜养老储蓄｜住房财富配置｜养老保障",
+         "=" * 44, "本周总线索：%d 条｜重点政策/数据：%d 条" % (total, star_n), ""]
+    for i, g in enumerate(groups, 1):
+        L.append("▌主题%d：%s（%d 条｜⭐%d｜覆盖 %d 天 · 源 %d 个）"
+                 % (i, g["topicName"], g["total"], g["star"], g["days"], g.get("srcN") or 0))
+        if g.get("sparse"):
+            L.append("本周零星：%s" % g["main"])
+        else:
+            L.append("本周主线议题：%s" % g["main"])
+        L.append("线索合集：")
+        for j, it in enumerate(g["items"], 1):
+            L.append("  %d. %s｜%s｜%s" % (j, it["title"], it.get("src") or "-",
+                                           it.get("url") or ""))
+        L.append("")
+    if not groups:
+        L.append("本周没有达到阈值的线索。可到「匹配词库」检查关键词，或点「立即匹配」。")
+    llm_tip = ""
+    if use_llm and items:
+        sample = "\n".join("- " + x["title"] for x in items[:20])
+        ok, txt, err = llm_chat([
+            {"role": "system", "content":
+                "你是家庭金融/养老金融方向的科研助理。根据一周线索标题，写出 150 字以内的"
+                "「本周观察」：指出集中讨论的变量、出现的政策/数据变化，以及 1~2 个值得做的"
+                "实证研究问题（含可能的识别思路）。简体中文，不要罗列标题。"},
+            {"role": "user", "content": "本周线索标题：\n" + sample}],
+            max_tokens=600, timeout=45)
+        if ok:
+            llm_tip = txt
+            L.append("【本周科研提示】")
+            L.append(txt)
+            L.append("")
+    text = "\n".join(L)
+    html_path = ""
+    if save:
+        rows = []
+        for g in groups:
+            rows.append("<h2>%s（%d 条 · ⭐%d）</h2><div class='tip'>本周主线：%s</div>"
+                        % (esc_html(g["topicName"]), g["total"], g["star"],
+                           esc_html(g["main"])))
+            for it in g["items"]:
+                rows.append("<div class='item'>%s<a href='%s' target='_blank' rel='noopener'>%s</a>"
+                            "<span class='meta'>%s · %s</span></div>"
+                            % ("<span class='score'>⭐</span>" if it["star"] else "",
+                               esc_html(it.get("url") or "#"), esc_html(it.get("title") or ""),
+                               esc_html(it.get("src") or ""), esc_html(it.get("day") or "")))
+        if llm_tip:
+            rows.append("<h2>🧠 本周科研提示</h2><div class='tip'>%s</div>" % esc_html(llm_tip))
+        body = "".join(rows) or "<div class='empty'>本周暂无线索。</div>"
+        wk = time.strftime("%Y-W%W")
+        sub = ("周期 %s ~ %s · 线索 %d 条 · 重点 %d 条 · 词库阈值 6 分（核心词 10 / 拓展词 4）"
+               % (start, end, total, star_n))
+        html = _report_html("科研线索周报 · %s" % wk, sub, body)
+        d = _rsub("周报")
+        os.makedirs(d, exist_ok=True)
+        fp = os.path.join(d, "lab-%s.html" % wk)
+        with open(fp, "w", encoding="utf-8") as f:
+            f.write(html)
+        html_path = fp
+        with open(os.path.join(d, "lab-%s.json" % wk), "w", encoding="utf-8") as f:
+            json.dump({"week": wk, "start": start, "end": end, "total": total,
+                       "star": star_n, "groups": groups, "text": text,
+                       "llmTip": llm_tip}, f, ensure_ascii=False, indent=1)
+        _lab_meta_set("last_weekly", wk)
+    return {"ok": True, "start": start, "end": end, "total": total, "star": star_n,
+            "groups": groups, "text": text, "llmTip": llm_tip, "html": html_path}
+
+
+def lab_summarize(ids=None, limit=8):
+    """用 LLM 给线索生成“一句话核心信息”（没有 Key 就返回提示，不报错）"""
+    _lab_init()
+    if not llm_key_get():
+        return {"ok": False, "error": "还没有配置 LLM API Key（设置 → AI 研究台）"}
+    if isinstance(ids, list) and ids:
+        marks = ",".join("?" * len(ids[:limit]))
+        c = _lab_conn()
+        try:
+            rows = c.execute("SELECT id,title FROM leads WHERE id IN (%s)" % marks,
+                             ids[:limit]).fetchall()
+        finally:
+            c.close()
+    else:
+        rows = lab_query(days=2, limit=limit, order="smart")["items"]
+    if not rows:
+        return {"ok": False, "error": "没有可提炼的线索"}
+    titles = [r["title"] if isinstance(r, dict) else r["title"] for r in rows]
+    prompt = ("请为下面每条新闻标题写一句不超过 45 字的「科研相关核心信息」，"
+              "重点是它涉及的家庭金融变量、政策或数据口径，不要复述标题。\n"
+              "输出格式：每行 `序号|摘要`，不要编号以外的解释。\n\n"
+              + "\n".join("%d. %s" % (i + 1, t) for i, t in enumerate(titles)))
+    ok, txt, err = llm_chat([{"role": "user", "content": prompt}],
+                            max_tokens=900, timeout=60)
+    if not ok:
+        return {"ok": False, "error": err}
+    out = {}
+    for line in txt.splitlines():
+        m = re.match(r"\s*(\d+)\s*[|｜:：.、]\s*(.+)", line)
+        if not m:
+            continue
+        i = int(m.group(1)) - 1
+        if 0 <= i < len(rows):
+            out[rows[i]["id"] if not isinstance(rows[i], dict) else rows[i]["id"]] = \
+                m.group(2).strip()[:120]
+    if out:
+        with _LAB_WLOCK:
+            c = _lab_conn()
+            try:
+                for lid, s in out.items():
+                    c.execute("UPDATE leads SET summary=?, updated=? WHERE id=?",
+                              (s, time.strftime("%Y-%m-%d %H:%M:%S"), lid))
+                c.commit()
+            finally:
+                c.close()
+    return {"ok": True, "n": len(out), "map": out}
+
+
+_LINK_DEAD_CODES = (404, 410)
+
+
+def _link_verdict(url):
+    """V8.0.24：三态判定 ok / dead / unknown。
+
+    旧版只有一个布尔：网络抖一下（断网、DNS、超时）就写 invalid=1，而且此后再也不复查
+    （查询条件写死 invalid=0），结果整库 41/68 条被误标「原文失效」，点进去其实好着。
+    现在只有 404/410 才算真失效；超时/5xx/反爬一律 unknown，状态保持原样，下次巡检再判。"""
+    u = str(url or "").strip()
+    if not u.startswith("http"):
+        return "dead", "url 不是 http 链接"
+    h = {"User-Agent": UA,
+         "Accept": "text/html,application/xhtml+xml,*/*;q=0.8",
+         "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.6"}
+
+    def once(method):
+        hh = dict(h)
+        if method == "GET":
+            hh["Range"] = "bytes=0-2048"
+        req = urllib.request.Request(u, method=method, headers=hh)
+        with urllib.request.urlopen(req, timeout=8) as r:
+            return getattr(r, "status", 200)
+
+    code = None
+    try:
+        code = once("HEAD")
+    except urllib.error.HTTPError as e:
+        code = e.code
+    except Exception:
+        code = None
+    # HEAD 被反爬挡（403/405/400）或没回话：再 GET 一次，带 Range 只读 2KB
+    if code is None or code >= 400:
+        try:
+            code = once("GET")
+        except urllib.error.HTTPError as e:
+            code = e.code
+        except Exception:
+            return "unknown", "网络不可达"
+    if code in _LINK_DEAD_CODES:
+        return "dead", "HTTP %d" % code
+    if code < 400:
+        return "ok", "HTTP %d" % code
+    if code in (401, 403, 405, 429, 451):
+        return "ok", "HTTP %d（有响应，属反爬）" % code
+    return "unknown", "HTTP %d" % code
+
+
+def _lab_linkcheck_bg(limit=40, ids=None):
+    """V8.0.24：巡检队列改为「今天没查过的都查」，包含已标失效的条目（误标能自愈）；
+    只有 404/410 才写 invalid=1，网络问题不写。"""
+    ids = [str(x) for x in (ids or []) if str(x).strip()][:80]
+
+    def work():
+        _lab_init()
+        today = time.strftime("%Y-%m-%d")
+        c = _lab_conn()
+        try:
+            if ids:
+                qs = ",".join("?" * len(ids))
+                rows = c.execute("SELECT id,url FROM leads WHERE id IN (%s)" % qs,
+                                 ids).fetchall()
+            else:
+                rows = c.execute(
+                    "SELECT id,url FROM leads WHERE chk='' OR chk<? "
+                    "ORDER BY invalid DESC, last_day DESC LIMIT ?",
+                    (_lab_day_shift(today, -1), limit)).fetchall()
+        finally:
+            c.close()
+        bad = fixed = unknown = 0
+        for r in rows:
+            st, why = _link_verdict(r["url"])
+            try:
+                c = _lab_conn()
+                if st == "ok":
+                    c.execute("UPDATE leads SET invalid=0, chk=? WHERE id=?", (today, r["id"]))
+                    fixed += 1
+                elif st == "dead":
+                    c.execute("UPDATE leads SET invalid=1, chk=? WHERE id=?", (today, r["id"]))
+                    bad += 1
+                else:
+                    unknown += 1
+                c.commit()
+                c.close()
+            except Exception:
+                pass
+            time.sleep(0.2)
+        _lab_meta_set("last_linkcheck", time.strftime("%Y-%m-%d %H:%M:%S"))
+        log("链接巡检：查 %d 条｜正常/恢复 %d｜真失效 %d｜暂时无法判断 %d"
+            % (len(rows), fixed, bad, unknown))
+    threading.Thread(target=work, daemon=True).start()
+    return {"ok": True, "started": True, "queued": len(ids) if ids else limit}
+
+
+def _lab_link_reset():
+    """把历史上所有「原文失效」标记清掉，交给下一次巡检重新判定。"""
+    _lab_init()
+    c = _lab_conn()
+    try:
+        n = c.execute("SELECT COUNT(*) FROM leads WHERE invalid=1").fetchone()[0]
+        c.execute("UPDATE leads SET invalid=0, chk='' WHERE invalid=1")
+        c.commit()
+    finally:
+        c.close()
+    log("链接巡检：清除 %d 条失效标记，下次巡检重新判定" % n)
+    return {"ok": True, "reset": n}
+
+
+# ================================================================ V8.0.18：选题雷达
+# 「新闻快流」回答现实发生了什么；「期刊慢流」回答学界在问什么、哪里还空着。
+# 两套词库/阈值/存储物理隔离：radar.json（规则，可编辑+版本化）+ lab.db 的 radar_items（文献条目）。
+# 规则保存前必须先过校验（正则能编译、不卡死、打分能跑通），校验不过一律不落盘。
+
+_RADAR_FILE = "radar.json"
+_RADAR_RLOCK = threading.RLock()
+
+# ---- 默认学术词库（规格书第二章，中文刊只跑 zh、英文刊只跑 en） ----
+_RADAR_WORDS = {
+    "family_finance": {
+        "name": "家庭金融", "nameEn": "Household Finance",
+        "core_zh": "家庭金融、家庭资产、家庭财富、家庭负债、家庭债务、家庭储蓄、家庭信贷、"
+                   "居民资产、居民储蓄、居民负债、居民杠杆、居民杠杆率、居民金融资产、"
+                   "家庭财务脆弱性、家庭资产负债表、家庭净资产、住户部门杠杆",
+        "core_en": "household finance、household debt、household saving、household assets、"
+                   "household wealth、household portfolio、household leverage、household credit、"
+                   "household balance sheet、financial fragility、leverage ratio",
+        "ext_zh": "居民收支、家庭收支、家庭流动性、家庭保险、居民金融参与、金融排斥、金融包容、"
+                  "家庭财务困境、家庭消费、家庭代际转移、家庭应急储蓄",
+        "ext_en": "household income、household expenditure、financial inclusion、financial exclusion、"
+                  "liquidity constraint、net worth、asset allocation、precautionary saving、"
+                  "emergency fund、consumption smoothing",
+    },
+    "behavioral": {
+        "name": "行为经济学与行为金融学", "nameEn": "Behavioral Economics & Finance",
+        "core_zh": "行为金融、行为经济学、金融素养、金融知识、风险偏好、风险态度、风险认知、"
+                   "心理账户、行为偏差、认知偏差、有限理性、损失厌恶、框架效应、过度自信、"
+                   "前景理论、助推、默认选项",
+        "core_en": "behavioral finance、behavioural finance、behavioral economics、financial literacy、"
+                   "financial knowledge、risk preference、risk attitude、risk perception、"
+                   "mental accounting、cognitive bias、behavioral bias、loss aversion、framing effect、"
+                   "overconfidence、bounded rationality、prospect theory、nudge、default option",
+        "ext_zh": "从众行为、羊群效应、锚定效应、现时偏差、双曲贴现、时间偏好、储蓄动机、"
+                  "投资决策、决策偏差、金融教育、启发式、处置效应、模糊厌恶、选择架构",
+        "ext_en": "herding、anchoring、present bias、hyperbolic discounting、time preference、"
+                  "savings motive、investment decision、disposition effect、ambiguity aversion、"
+                  "heuristic、financial education、choice architecture、reference point",
+    },
+    "pension_finance": {
+        "name": "养老金融与家庭养老储蓄", "nameEn": "Pension Finance & Retirement Saving",
+        "core_zh": "养老金融、养老储蓄、个人养老金、第三支柱、多层次养老、养老年金、企业年金、"
+                   "职业年金、养老理财、养老目标基金、养老资产、养老储备、退休储蓄、养老金缺口、"
+                   "养老资金缺口",
+        "core_en": "pension finance、retirement saving、retirement savings、personal pension、"
+                   "third pillar、multi-pillar pension、occupational pension、enterprise annuity、"
+                   "pension asset、pension gap、retirement wealth、retirement preparedness、"
+                   "retirement adequacy",
+        "ext_zh": "养老规划、养老缴费、养老投资、养老收入、居民养老储蓄、商业养老保险、税收递延、"
+                  "自动加入、养老金融产品、养老账户、养老储备率",
+        "ext_en": "pension contribution、pension plan、tax-deferred、auto-enrollment、annuity product、"
+                  "retirement income、defined contribution、defined benefit、pension account、"
+                  "retirement portfolio、saving for retirement",
+    },
+    "housing_wealth": {
+        "name": "住房财富与家庭跨期资产配置", "nameEn": "Housing Wealth & Intertemporal Allocation",
+        "core_zh": "住房财富、房产财富、房产财富效应、住房资产、住房财富效应、房屋净值、"
+                   "家庭资产配置、跨期配置、跨期消费、房产占比、房产挤出效应、住房抵押、"
+                   "房产增值、住房资产占比",
+        "core_en": "housing wealth、housing wealth effect、home equity、home equity withdrawal、"
+                   "housing asset、house price、portfolio allocation、intertemporal choice、"
+                   "intertemporal consumption、crowding-out effect、homeownership、mortgage、"
+                   "house price appreciation",
+        "ext_zh": "房价预期、住房负债、住房贷款、住房消费、财富效应、资产再平衡、家庭代际转移、"
+                  "住房可支付性、首付比例、贷款价值比、住房资产流动性",
+        "ext_en": "wealth effect、asset rebalancing、house price expectation、housing affordability、"
+                  "down payment、loan-to-value、LTV、intergenerational transfer、housing equity、"
+                  "consumption crowding out、reverse mortgage",
+    },
+    "pension_system": {
+        "name": "养老保障体系", "nameEn": "Pension & Old-Age Security",
+        "core_zh": "养老保障、养老保险、基本养老保险、养老体系、养老金制度、延迟退休、"
+                   "长期护理保险、社会保障、养老改革、养老金替代率、养老统筹、养老保险制度、"
+                   "多层次养老保障",
+        "core_en": "pension system、public pension、social security、old-age security、pension reform、"
+                   "retirement age、delayed retirement、long-term care insurance、replacement rate、"
+                   "pension adequacy、social insurance、pension sustainability",
+        "ext_zh": "养老参保、养老政策、养老服务、医疗保险、人口老龄化、居家养老、护理保障、"
+                  "养老基金可持续性、精算平衡、养老待遇、养老金并轨",
+        "ext_en": "pension coverage、population aging、ageing、long-term care、actuarial balance、"
+                  "elderly care、social assistance、pension eligibility、pension benefit、"
+                  "retirement pension、social welfare",
+    },
+}
+
+_RADAR_HARD_ZH = ("楼盘、开盘、购房团购、楼市营销、中介佣金、房企暴雷、土地拍卖、现房销售、"
+                  "售楼处、样板间、房产中介")
+_RADAR_HARD_EN = ("property listing、real estate marketing、housing project launch、brokerage fee、"
+                  "open house、showroom")
+# 软排除：相邻学科（公司金融/宏观/产业）用一个 -6 分扣分抵消，而不是一刀切拒收
+_RADAR_SOFT_ZH = ("公司金融、企业融资、首次公开发行、并购重组、盈余管理、股价波动、股票收益率、"
+                  "市值管理、汇率、出口贸易、货币政策操作、财政赤字、产业政策、企业创新、供应链")
+_RADAR_SOFT_EN = ("corporate finance、IPO、mergers and acquisitions、M&A、earnings management、"
+                  "stock return、market volatility、market capitalization、exchange rate、"
+                  "monetary policy operation、fiscal deficit、industrial policy、firm innovation、"
+                  "supply chain")
+
+_RADAR_TRIPLES = {
+    "var_zh": [
+        r"(.{2,14})对(.{2,14})的(?:影响|作用|效应|冲击)",
+        r"(.{2,14})(?:与|和)(.{2,14})(?:的)?(?:关系|效应|互动|协同)",
+        r"(.{2,14})(?:如何|何以|为何)(?:影响|作用于)?(.{2,14})",
+        r"^(.{2,14})[、，,]\s*(.{2,14})(?:[、，,]\s*(.{2,14}))?",
+        r"^(.{2,22}?)(?:的)?(?:影响)?(?:因素|机制|路径|效应)$",
+        r"^(.{2,16}?)(?<![参给授赋交])与(?!会|议)(.{2,16}?)$",
+    ],
+    "var_en": [
+        r"(?i)effects?\s+of\s+(.{3,45}?)\s+on\s+(.{3,45}?)(?:\?|:|$)",
+        r"(?i)(.{3,45}?)\s+(?:affect|influence|impact)s?\s+(.{3,45}?)(?:\?|:|$)",
+        r"(?i)relationship\s+between\s+(.{3,45}?)\s+and\s+(.{3,45}?)(?:\?|:|$)",
+        r"(?i)(?:impact|effects?)\s+on\s+(.{3,45}?)\s*(?:\?|:|$)",
+    ],
+    "data_zh": [
+        r"(?:基于|采用|利用|使用|运用|依托|借助)\s*([^，。；,;：:]{2,30}?)\s*(?:数据|数据库|调查数据|追踪数据|微观数据|面板数据)",
+        r"(?:来自|取自)\s*([^，。；,;：:]{2,30}?)\s*(?:数据|调查)",
+        r"([^，。；,;：:]{2,20}?)\s*(?:样本|子样本)",
+    ],
+    "data_en": [
+        r"(?i)(?:using|based on|drawing on|employing|with|from)\s+(?:the\s+)?([A-Za-z0-9\-&/ ]{2,60}?)\s+(?:data|dataset|survey|panel|sample|micro-?data)",
+    ],
+    "method_zh": [
+        r"(双重差分|三重差分|DID|DDD|倍差法|断点回归|RD|RDD|工具变量|IV|两阶段最小二乘|2SLS|"
+        r"倾向得分匹配|PSM|事件研究法?|合成控制法?|中介效应|调节效应|门槛回归|面板固定效应|"
+        r"随机对照试验?|RCT|田野实验|实验室实验|离散选择实验|联合分析|结构方程模型|"
+        r"生命周期模型|队列分析|生存分析|分位数回归|机器学习|文本分析|模糊集定性比较|QCA)",
+    ],
+    "method_en": [
+        r"(?i)(difference-in-differences|DiD|triple difference|regression discontinuity|RDD|"
+        r"instrumental variable|IV|2SLS|propensity score matching|PSM|event study|synthetic control|"
+        r"mediation effect|moderation effect|threshold regression|fixed effects|"
+        r"randomized controlled trial|RCT|field experiment|lab experiment|"
+        r"discrete choice experiment|conjoint analysis|structural equation model|life-cycle model|"
+        r"cohort analysis|survival analysis|quantile regression|machine learning|text analysis|QCA)",
+    ],
+    "ctx_zh": [
+        r"(?:来自|基于|针对|聚焦|以)\s*([^，。；,;：:]{2,20}?)\s*(?:的)?(?:证据|样本|家庭|群体|视角|情境)",
+        r"((?:中国|我国)?(?:城镇|农村|城市|乡村)?(?:中老年|老年|青年|女性|男性|农民工|灵活就业|新市民|"
+        r"低收入|中等收入|高收入|失能|独居|空巢|单亲)?(?:家庭|居民|群体|样本|老年人|消费者|投资者))",
+        r"(中国|我国)(?:城镇|农村|城市|乡村)?(?:家庭|居民|老年人)?",
+    ],
+    "ctx_en": [
+        r"(?i)(?:evidence from|from|among|for|focusing on)\s+(China|Chinese|urban China|"
+        r"rural China|OECD countries|Europe|the US|urban areas?|rural areas?|elderly|"
+        r"older adults?|low-income|middle-income|migrants|gig workers?|female|women|"
+        r"retirees?|single-person households?)",
+        r"(?i)\bin\s+(China|urban China|rural China|Europe|the US|Germany|Japan)\b",
+    ],
+    "ctx_dict": ("中国、我国、城镇、农村、乡村、城市、老年、退休、女性、男性、青年、农民工、"
+                 "外来务工、灵活就业、新市民、低收入、中等收入、高收入、失能、独居、空巢、单亲、"
+                 "代际、家庭、个人、老年人、残疾人"),
+    "data_whitelist": ("CHFS=中国家庭金融调查、CFPS=中国家庭追踪调查、CHARLS=中国健康与养老追踪调查、"
+                       "CGSS=中国综合社会调查、CHNS=中国健康与营养调查、UHS=中国城镇住户调查、"
+                       "CIRC=中国保险数据库、SHARE=欧洲健康老龄与退休调查、HRS=美国健康与退休研究、"
+                       "PSID=美国收入动态面板研究、ELSA=英国老龄化纵向研究、KLoSA=韩国退休与老龄化面板、"
+                       "CSMAR=国泰安数据库、CNKI=中国知网、Wind=万得"),
+}
+
+_RADAR_SAMPLES = [
+    ("zh", "住房财富与家庭预防性储蓄——基于CHFS数据的实证研究"),
+    ("zh", "个人养老金参与意愿的影响因素——来自CFPS的证据"),
+    ("zh", "延迟退休对城镇职工养老储备的影响：基于双重差分的研究"),
+    ("en", "Does housing wealth affect household saving? Evidence from urban China"),
+    ("en", "Financial literacy and retirement preparedness: Evidence from China"),
+]
+
+
+def _words(s):
+    return [w.strip() for w in re.split(r"[、,，;；\n]+", str(s or "")) if w.strip()]
+
+
+def _radar_default_cfg():
+    now = time.strftime("%Y-%m-%d %H:%M:%S")
+    themes = []
+    for tid, d in _RADAR_WORDS.items():
+        themes.append({"id": tid, "name": d["name"], "nameEn": d["nameEn"],
+                       "core_zh": _words(d["core_zh"]), "core_en": _words(d["core_en"]),
+                       "ext_zh": _words(d["ext_zh"]), "ext_en": _words(d["ext_en"])})
+    journals = []
+    for jid, name, tier, lang, issn, url, feed, why in _RADAR_JOURNALS_SEED:
+        journals.append({"id": jid, "name": name, "tier": tier,
+                         "tierW": _RADAR_TIER_W.get(tier, 0.6), "lang": lang,
+                         "issn": issn, "url": url, "feed": [feed[0], feed[1]],
+                         "note": why, "enabled": feed[0] != "none",
+                         "extra_core": [], "threshold": None, "cats": ["rc_fam"]})
+    for _j in _radar_extra_journals():
+        _j["cats"] = ["rc_fam"]
+        journals.append(_j)
+    cat = {
+        "id": "rc_fam", "name": "家庭金融·养老（默认）", "nameEn": "Household Finance & Pensions",
+        "enabled": True, "created": now, "threshold": 6, "threshold_en": 8,
+        "themes": themes,
+        "hard_zh": _words(_RADAR_HARD_ZH), "hard_en": _words(_RADAR_HARD_EN),
+        "soft_zh": _words(_RADAR_SOFT_ZH), "soft_en": _words(_RADAR_SOFT_EN),
+        "triples": {k: (list(v) if isinstance(v, list) else _words(v))
+                    for k, v in _RADAR_TRIPLES.items()},
+    }
+    return {"version": 1, "updated": now,
+            "scoring": {"core": 10, "ext": 4, "soft": -6, "thr": 6, "thrEn": 8},
+            "categories": [cat], "journals": journals, "versions": []}
+
+
+def _radar_path():
+    return os.path.join(research_dir(), "科研线索库", _RADAR_FILE)
+
+
+def _radar_load():
+    p = _radar_path()
+    cfg = None
+    try:
+        if os.path.exists(p):
+            with open(p, "r", encoding="utf-8") as f:
+                cfg = json.load(f)
+    except Exception as e:
+        log("雷达配置读取失败（用默认值）: %r" % (e,))
+    if not isinstance(cfg, dict) or not cfg.get("categories"):
+        cfg = _radar_default_cfg()
+        _radar_write(cfg)
+        return cfg
+    # 补齐后加的期刊（软件升级后旧配置也能看到新刊）
+    have = {j.get("id") for j in (cfg.get("journals") or [])}
+    cats = [c.get("id") for c in cfg.get("categories") or []]
+    first = cats[0] if cats else "rc_fam"
+    for jid, name, tier, lang, issn, url, feed, why in _RADAR_JOURNALS_SEED:
+        if jid in have:
+            continue
+        cfg.setdefault("journals", []).append({
+            "id": jid, "name": name, "tier": tier, "tierW": _RADAR_TIER_W.get(tier, 0.6),
+            "lang": lang, "issn": issn, "url": url, "feed": [feed[0], feed[1]],
+            "note": why, "enabled": feed[0] != "none", "extra_core": [],
+            "threshold": None, "cats": [first]})
+    # V8.0.22：把「经济期刊」分类下的国内 / 国外期刊源补进期刊库（升级后旧配置同样生效）
+    for _j in _radar_extra_journals():
+        if _j["id"] in have:
+            continue
+        _j["cats"] = [first]
+        cfg.setdefault("journals", []).append(_j)
+    # V8.0.25 [22]：把已核对的 40 本 ISSN 基线写进配置——只填空值，绝不覆盖已有值
+    _filln = 0
+    for j in (cfg.get("journals") or []):
+        if not str(j.get("issn") or "").strip():
+            b = _RADAR_ISSN_BASELINE.get(str(j.get("name") or ""))
+            if b:
+                j["issn"] = b
+                j["issn_source"] = "baseline"
+                if j.get("lang") != "zh":
+                    j["feed"] = ["crossref", b]
+                _filln += 1
+    if _filln:
+        try:
+            _radar_write(cfg)
+            log("ISSN 基线补齐 %d 本" % _filln)
+        except Exception:
+            pass
+    cfg.setdefault("scoring", {"core": 10, "ext": 4, "soft": -6, "thr": 6, "thrEn": 8})
+    cfg.setdefault("versions", [])
+    return cfg
+
+
+def _radar_write(cfg):
+    p = _radar_path()
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    tmp = p + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, p)
+
+
+def _radar_save(cfg, note=""):
+    """先校验后落盘：校验不过直接返回错误，绝不写坏配置。"""
+    v = radar_validate(cfg)
+    if not v["ok"]:
+        return {"ok": False, "error": "规则未通过校验，未保存", "checks": v["checks"],
+                "errors": v["errors"], "samples": v["samples"]}
+    old = None
+    try:
+        if os.path.exists(_radar_path()):
+            with open(_radar_path(), "r", encoding="utf-8") as f:
+                old = json.load(f)
+    except Exception:
+        old = None
+    now = time.strftime("%Y-%m-%d %H:%M:%S")
+    cfg["version"] = int(cfg.get("version") or 0) + 1
+    cfg["updated"] = now
+    hist = cfg.get("versions") or []
+    if isinstance(old, dict):
+        # 存「保存前」的整份快照，回滚时直接用（最多留 8 份）
+        hist.insert(0, {"ver": int(old.get("version") or 0), "ts": now,
+                        "note": note or "保存", "snapshot": old})
+    cfg["versions"] = hist[:8]
+    _radar_write(cfg)
+    return {"ok": True, "version": cfg["version"], "checks": v["checks"],
+            "warns": v["warns"], "samples": v["samples"], "stats": v["stats"]}
+
+
+# ---------------- 归一化 / 打分 ----------------
+
+_EN_SING = {"savings": "saving", "pensions": "pension", "assets": "asset", "costs": "cost"}
+
+
+def _radar_norm_en(s):
+    s = str(s or "").lower()
+    s = s.replace("’", "'").replace("“", '"').replace("”", '"')
+    s = re.sub(r"[^a-z0-9\u00c0-\u024f]+", " ", s)
+    toks = []
+    for w in s.split():
+        w = _EN_SING.get(w, w)
+        if len(w) > 4 and w.endswith("s") and not w.endswith("ss"):
+            w = w[:-1]
+        toks.append(w)
+    return " ".join(toks)
+
+
+def _radar_norm(s, lang):
+    if lang == "en":
+        return " " + _radar_norm_en(s) + " "
+    return _lab_fold(str(s or ""))
+
+
+def _radar_hit_words(text, covered, words, weight):
+    """最长匹配优先：长词命中后其子串不再重复计分（规格书 1.3）。返回命中词列表。"""
+    got = []
+    for w in sorted({str(x).strip() for x in (words or []) if str(x).strip()},
+                    key=len, reverse=True):
+        key = _radar_norm(w, "en" if re.match(r"^[A-Za-z0-9 \-&/]+$", w) else "zh")
+        if not key.strip():
+            continue
+        ln = len(key)
+        start = 0
+        while True:
+            i = text.find(key, start)
+            if i < 0:
+                break
+            j = i + ln
+            if not any(covered[i:j]):
+                for k in range(i, j):
+                    covered[k] = True
+                got.append(w)
+            start = i + 1
+    return got
+
+
+def _radar_score(title, theme, cat, scoring, lang, extra_core=None):
+    text = _radar_norm(title, lang)
+    covered = [False] * (len(text) + 2)
+    core = list(theme.get("core_" + lang) or []) + list(extra_core or [])
+    ext = list(theme.get("ext_" + lang) or [])
+    soft = list(cat.get("soft_" + lang) or [])
+    hits_core = _radar_hit_words(text, covered, core, scoring["core"])
+    hits_ext = _radar_hit_words(text, covered, ext, scoring["ext"])
+    hits_soft = _radar_hit_words(text, covered, soft, scoring["soft"])
+    score = scoring["core"] * len(hits_core) + scoring["ext"] * len(hits_ext) \
+        + scoring["soft"] * len(hits_soft)
+    return max(0, score), hits_core, hits_ext, hits_soft
+
+
+def _radar_split(title, lang):
+    t = str(title or "").strip()
+    if lang == "en":
+        m = re.search(r"[?:]", t)
+        if m and 10 < m.start() < len(t) - 6:
+            return t[:m.start()].strip(" ,"), t[m.start() + 1:].strip()
+        return t, ""
+    for sep in ("——", "—", "：", ":"):
+        i = t.find(sep)
+        if 6 < i < len(t) - 4:
+            return t[:i].strip(), t[i + len(sep):].strip()
+    return t, ""
+
+
+def _radar_re_first(rules, text):
+    if not text:
+        return ""
+    for p in rules or []:
+        try:
+            m = re.search(p, text)
+        except Exception:
+            continue
+        if not m:
+            continue
+        gs = [g for g in (m.groups() or ()) if g]
+        if gs:
+            return " ↔ ".join(x.strip() for x in gs[:2])
+    return ""
+
+
+# ---------------- V8.0.24：变量对抽取（第十二章）----------------
+# 旧版「模板命中就入库」，结果 9 组里有 6 组是坏的：英文被 ↔ 劈开、只剩半边、整句进变量名。
+# 现在五步管线：取标题 → 规范化 → 模板匹配 → 变量合法性校验 → 归一化去重。
+# 第 4 步是关键：校验不过就整条丢弃，宁可少 2 组，也不要 6 组垃圾。
+
+_CANON_DEFAULT = {
+    "老年": "养老", "老龄": "养老", "银发": "养老", "老年人": "养老", "老人": "养老",
+    "房产": "住房", "住宅": "住房", "房价": "住房价格",
+    "医保": "医疗保险", "健康保险": "医疗保险", "医疗险": "医疗保险",
+    "第三支柱": "个人养老金", "税优养老": "个人养老金",
+    "家庭债务": "家庭负债", "居民杠杆": "家庭负债",
+    "储蓄率": "储蓄", "预防性储蓄": "预防性储蓄",
+    "金融知识": "金融素养", "金融教育": "金融素养",
+    "生育": "生育意愿", "生育率": "生育意愿",
+    "延迟退休": "退休年龄",
+    "城镇家庭消费": "家庭消费", "居民消费": "家庭消费", "家庭消费支出": "家庭消费",
+    "城镇居民消费": "家庭消费", "农村家庭消费": "家庭消费",
+    "家庭资产配置": "资产配置", "居民资产配置": "资产配置",
+    "住房资产": "住房财富", "房产财富": "住房财富",
+}
+_CANON_CACHE = {"mtime": 0.0, "map": {}}
+
+_VP_STOP_ZH = {"的", "了", "与", "和", "及", "对", "在", "是", "有", "无", "研究", "分析",
+               "影响", "作用", "效应", "问题", "视角", "证据", "基于", "一个", "如何",
+               "为何", "为什么", "本文", "我们", "中国"}
+_VP_TAIL_ZH = ("研究", "视角", "证据", "综述", "评述", "进展", "思考", "为例", "分析",
+               "影响", "作用", "效应", "问题", "探讨", "初探")
+_VP_STOP_EN = {"the", "a", "an", "of", "in", "on", "and", "to", "for", "with", "from",
+               "by", "at", "as", "is", "are", "does", "do", "how", "why", "what"}
+_VP_BAD_EN = ("research", "evidence", "perspective", "review", "study", "analysis")
+_VP_GENERIC = {"政策思路", "现状评估", "政策建议", "理论思考", "目标导向", "研究框架",
+               "对策建议", "文献综述", "研究进展", "现状分析", "问题分析", "发展路径",
+               "实现路径", "政策启示", "经验借鉴", "国际比较", "案例分析", "实证研究",
+               "政策效果", "影响机制", "作用机制", "理论分析", "现状", "问题", "对策"}
+_VP_TREND = ("偏高", "偏低", "上升", "下降", "提高", "降低", "不足", "失衡", "扩大",
+             "缩小", "增加", "减少", "波动", "分化")
+_VP_METRICS = ("住房资产占比", "资产占比", "参与率", "储蓄率", "参保率", "替代率", "杠杆率",
+               "消费率", "覆盖率", "缴费率", "缴费", "参保", "储蓄", "风险认知", "风险偏好",
+               "金融素养", "养老缴费")
+
+_EN2ZH = [
+    ("economic policy uncertainty", "经济政策不确定性"),
+    ("public pension spending", "公共养老金支出"),
+    ("financial literacy", "金融素养"),
+    ("retirement saving", "退休储蓄"),
+    ("housing wealth", "住房财富"),
+    ("old-age support", "养老支持"),
+    ("household debt", "家庭负债"),
+    ("precautionary saving", "预防性储蓄"),
+    ("stock market participation", "股市参与"),
+    ("asset allocation", "资产配置"),
+    ("credit constraint", "信贷约束"),
+    ("labor supply", "劳动供给"),
+    ("digital finance", "数字金融"),
+    ("long-term care", "长期护理"),
+    ("social security", "社会保障"),
+    ("savings rate", "储蓄率"),
+    ("homeownership", "住房自有"),
+    ("consumption", "消费"), ("income", "收入"), ("health", "健康"),
+    ("pension", "养老金"), ("fertility", "生育意愿"), ("migration", "迁移"),
+    ("education", "教育"), ("insurance", "保险"), ("marriage", "婚姻匹配"),
+    ("inequality", "收入不平等"), ("aging", "人口老龄化"), ("ageing", "人口老龄化"),
+    ("risk preferences", "风险偏好"), ("risk preference", "风险偏好"),
+    ("low-income rental housing construction", "低收入租赁住房建设"),
+    ("local house prices", "地方住房价格"), ("house prices", "住房价格"),
+    ("low-income rental housing", "低收入租赁住房"),
+    ("rental housing construction", "租赁住房建设"),
+    ("public housing", "公共住房"), ("housing prices", "住房价格"),
+    ("trust", "信任"), ("happiness", "幸福感"), ("wellbeing", "福利"),
+]
+_EN2ZH.sort(key=lambda kv: -len(kv[0]))     # 长词优先，避免 income 先把 low-income 拆坏
+
+_ZH_PATTERNS = [
+    r"(?P<x>[^，。；：\s]{2,14}?)\s*(?:对|对于)\s*(?P<y>[^，。；：\s]{2,14}?)\s*的?\s*(?:影响|作用|效应)",
+    r"(?P<x>[^，。；：\s]{2,14}?)\s*(?:如何|怎样)\s*(?:影响|改变|作用于)\s*(?P<y>[^，。；：\s]{2,14})",
+    r"(?P<x>[^，。；：\s]{2,14}?)\s*(?:促进|抑制|推高|压低|挤出|替代)\s*(?P<y>[^，。；：\s]{2,14})",
+    r"(?P<x>[^，。；：\s]{2,14}?)\s*(?:与|和)\s*(?P<y>[^，。；：\s]{2,14}?)\s*的?\s*(?:关系|关联|互动)",
+    r"(?P<x>[^，。；：\s]{2,14}?)\s*(?:是否|能否)\s*(?:影响|提高|降低)\s*(?P<y>[^，。；：\s]{2,14})",
+    r"(?P<x>[^，。；：\s]{2,14}?)\s*(?:冲击|作用于)\s*(?P<y>[^，。；：\s]{2,14})",
+    r"(?P<y>[^，。；：\s]{2,14}?)\s*的\s*(?P<x>[^，。；：\s]{2,14}?)\s*(?:效应|弹性|敏感性)",
+    r"(?P<x>[^，。；：\s]{2,14}?)\s*(?:→|导致|带来)\s*(?P<y>[^，。；：\s]{2,14})",
+    r"(?P<x>[^，。；：\s]{2,20}?)\s*(?:为何|为什么|何以)\s*(?P<y>偏高|偏低|上升|下降|不足|失衡|扩大|缩小)",
+    r"^(?P<x>[^，。；：\s]{2,14}?)\s*(?:与|和)\s*(?P<y>[^，。；：\s]{2,14})$",
+]
+_EN_PATTERNS = [
+    r"^(?:the\s+)?effect\s+of\s+(?P<x>[A-Za-z][A-Za-z\- ]{2,40}?)\s+on\s+(?P<y>[A-Za-z][A-Za-z\- ]{2,40})$",
+    r"^(?:the\s+)?(?:impact|influence)\s+of\s+(?P<x>[A-Za-z][A-Za-z\- ]{2,40}?)\s+on\s+(?P<y>[A-Za-z][A-Za-z\- ]{2,40})$",
+    r"^(?P<x>[A-Za-z][A-Za-z\- ]{2,40}?)\s+and\s+(?P<y>[A-Za-z][A-Za-z\- ]{2,40})$",
+    r"^(?:the\s+)?role\s+of\s+(?P<x>[A-Za-z][A-Za-z\- ]{2,40}?)\s+in\s+(?P<y>[A-Za-z][A-Za-z\- ]{2,40})$",
+    r"^(?:does|do|is|are|can|should|will)\s+(?P<x>[A-Za-z][A-Za-z\- ]{2,40}?)\s+(?:affect|increase|reduce|drive|explain)\s+(?P<y>[A-Za-z][A-Za-z\- ]{2,40})\??$",
+    r"^(?P<x>[A-Za-z][A-Za-z\- ]{2,40}?)\s+(?:affect|affects|increase|increases|reduce|reduces|drive|drives|explain|explains)\s+(?P<y>[A-Za-z][A-Za-z\- ]{2,40})\??$",
+    r"^(?P<x>[A-Za-z][A-Za-z\- ]{2,40}?)\s+(?:versus|vs\.?)\s+(?P<y>[A-Za-z][A-Za-z\- ]{2,40})$",
+]
+_ASSOC_HINT = re.compile(r"(?:与|和)[^，。；：]{2,12}(?:的)?(?:关系|关联|互动)")
+
+
+def _canon_map():
+    p = os.path.join(os.path.dirname(_radar_path()), "canon.json")
+    try:
+        mt = os.path.getmtime(p)
+    except Exception:
+        try:                              # 首次自动落一份，用户可直接改词表不改代码
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump(_CANON_DEFAULT, f, ensure_ascii=False, indent=2)
+            mt = os.path.getmtime(p)
+        except Exception:
+            return _CANON_DEFAULT
+    if _CANON_CACHE["mtime"] == mt and _CANON_CACHE["map"]:
+        return _CANON_CACHE["map"]
+    try:
+        with open(p, encoding="utf-8") as f:
+            m = json.load(f)
+        m = {str(k).strip(): str(v).strip() for k, v in (m or {}).items() if k and v}
+    except Exception:
+        m = {}
+    merged = dict(_CANON_DEFAULT)
+    merged.update(m)                     # 用户改的词覆盖默认，默认新增的词也能生效
+    m = merged
+    _CANON_CACHE["mtime"] = mt
+    _CANON_CACHE["map"] = m
+    return m
+
+
+def _vp_canon(s):
+    s = str(s or "").strip()
+    m = _canon_map()
+    return m.get(s, s)
+
+
+def _vp_prep_zh(t):
+    t = _html.unescape(str(t or "")).strip()
+    t = re.split(r"[：:]", t)[0]
+    t = re.sub(r"[（(][^）)]*[）)]", "", t)
+    return t.strip(" .,，。;；!?！？")
+
+
+def _vp_prep_en(t):
+    t = _html.unescape(str(t or "")).strip()
+    t = re.split(r"[：:]", t)[0]
+    t = re.sub(r"\s*\([^)]*\)", "", t)
+    t = re.sub(r"^(does|do|is|are|can|should|will)\s+", "", t, flags=re.I)
+    return t.strip(" .?!")
+
+
+def _vp_en2zh(s):
+    out = str(s or "")
+    low = out.lower()
+    for en, zh in _EN2ZH:
+        if en in low:
+            out = re.sub(re.escape(en), zh, out, flags=re.I)
+            low = out.lower()
+    return out.strip()
+
+
+def _vp_metric_split(side):
+    """「个人养老金参与率」→（个人养老金, 参与率）：实体+指标的组合拆开才对得上缺口口径。"""
+    s = str(side or "").strip()
+    for m in _VP_METRICS:
+        if s.endswith(m) and len(s) - len(m) >= 2:
+            return s[:-len(m)].strip(), m
+    return None
+
+
+def _vp_check(x, y, lang, title="", src="title"):
+    """返回 (ok, why)。why 是规则代码，前端 debug 直接显示。
+    V8.1.3（专修文档 六）：
+    - R2 泛化/停用词从「命中即弃」改「降权 0.9 保留」，两侧全泛化才弃（R2_ALL_GENERIC）；
+    - R3 半句/截断只对标题通道生效（摘要通道自然带长短语，一刀切会误杀）；
+    - R4 两侧同义不再直接丢，改自动合并节点（写回 canon.json）。"""
+    x, y = str(x or "").strip(" .,，。;；:：、"), str(y or "").strip(" .,，。;；:：、")
+    if not x or not y:
+        return False, "R1_EMPTY"
+    if "↔" in x or "↔" in y:
+        return False, "R5_ALREADY_PAIRED"
+    tl = str(title or "")
+    r2 = []
+    if tl and src == "title":
+        if len(re.split(r"\s+", tl)) > 25:
+            return False, "R6_TITLE_TOO_LONG"
+        if re.search(r"[\u4e00-\u9fa5]", tl) and len(tl) > 60:
+            return False, "R6_TITLE_TOO_LONG"
+    if lang == "zh":
+        for s in (x, y):
+            if len(s) < 2:
+                return False, "R1_TOO_SHORT"
+            if len(s) > 12:
+                return False, "R1_TOO_LONG"
+            if s in _VP_STOP_ZH:
+                r2.append("STOPWORD")
+            elif s in _VP_GENERIC:
+                r2.append("GENERIC")
+            elif s.endswith(("综述", "述评", "现状")):
+                r2.append("GENERIC_TAIL")
+            elif len(s) <= 8 and s.endswith(("建议", "对策", "思路", "展望", "启示",
+                                             "路径", "框架")):
+                r2.append("GENERIC_TAIL")
+            elif src == "title":           # R3：只对标题通道生效
+                if any(s.endswith(w) for w in _VP_TAIL_ZH) and len(s) <= 6:
+                    return False, "R3_HALF_SENTENCE"
+                if len(s) >= 6 and any(w in s for w in ("研究", "证据", "综述", "评述", "视角", "进展")):
+                    return False, "R3_HALF_SENTENCE"
+                if len(s) >= 4 and s[-1] in "参促抑推压挤替影作导带对与和的了":
+                    return False, "R3_TRUNCATED"
+    else:
+        for s in (x, y):
+            ws = [w for w in re.split(r"\s+", s) if w]
+            if len(ws) < 2:
+                return False, "R1_TOO_SHORT"
+            if len(ws) > 6:
+                return False, "R1_TOO_LONG"
+            if ws[0].lower() in _VP_STOP_EN or ws[-1].lower() in _VP_STOP_EN:
+                r2.append("STOPWORD")
+            elif src == "title" and any(b in s.lower() for b in _VP_BAD_EN) and len(ws) > 6:
+                return False, "R3_HALF_SENTENCE"
+        if src == "title" and len(re.split(r"\s+", str(title or ""))) > 25:
+            return False, "R6_TITLE_TOO_LONG"
+    if len(r2) == 2:                       # 两侧全泛化 → 才弃
+        return False, "R2_ALL_GENERIC"
+    if r2:                                 # 单侧泛化 → 降权 0.9 保留（专修文档 六）
+        return True, "R2_SOFT_" + r2[0]
+    if _vp_canon(x) == _vp_canon(y):
+        return False, "R4_SAME"
+    return True, ""
+
+
+_VP_DROPS = {}          # V8.1.3：抽取丢弃归因计数 {R1_EMPTY: n, ...}，radar_fetch 每轮 reset
+
+
+def _vp_drop_count(why):
+    """按 R1–R6 分组计数；R2_SOFT_* 归入 R2 组（软保留不丢，仅供观察）。"""
+    if not why:
+        return
+    if why.startswith("R2_SOFT"):
+        key = "R2_SOFT(保留)"
+    else:
+        key = why.split("_")[0] if "_" in why else why
+    _VP_DROPS[key] = _VP_DROPS.get(key, 0) + 1
+
+
+def _canon_add(alias, canon):
+    """V8.1.3：R4 两侧同义 → 自动合并节点（同义词写回 canon.json，下次直接归一）。
+    合并是「同义对是同一变量，别丢」的实现；失败静默（词表是可选增强）。"""
+    alias, canon = str(alias or "").strip(), str(canon or "").strip()
+    if not alias or not canon or alias == canon or len(alias) < 2:
+        return
+    try:
+        p = os.path.join(os.path.dirname(_radar_path()), "canon.json")
+        m = _canon_map()
+        m[alias] = canon
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(m, f, ensure_ascii=False, indent=2)
+        _CANON_CACHE["mtime"] = 0.0        # 让下次读盘重载
+    except Exception:
+        pass
+
+
+def _vp_finalize(x, y, lang, title="", src="title"):
+    """拆指标 + 归一化 + 校验。返回 (pair, why)；pair 为空表示丢弃。
+    V8.1.3：why 可能是软码（R2_SOFT_*，保留但降权 0.9）或 R4_MERGED（同义节点已合并）。"""
+    x = re.sub(r"的$", "", _vp_canon(str(x or "").strip()))
+    y = re.sub(r"的$", "", _vp_canon(str(y or "").strip()))
+    if y in _VP_TREND:
+        ms = _vp_metric_split(x)
+        if ms:
+            x, y = ms
+    if x in _VP_TREND:
+        ms = _vp_metric_split(y)
+        if ms:
+            y, x = ms
+    ok, why = _vp_check(x, y, lang, title, src)
+    if not ok:
+        if why == "R4_SAME":
+            # V8.1.3：两侧归一后同串 = 同一变量无配对；词表能合并的已在 _vp_canon 完成，
+            # 这里如实归因（合并节点由 canon.json 承担，不再有「同义被当脏对」的误杀）
+            return "", why
+        return "", why
+    return "%s ↔ %s" % (x, y), why       # why 可为 R2_SOFT_*（保留，调用方降权）
+
+
+def _vp_from_builtin(title, lang):
+    """内置中英模板（第十二章 12.3/12.4）。返回 (pair, how)。"""
+    if lang == "en":
+        t = _vp_prep_en(title)
+        for p in _EN_PATTERNS:
+            m = re.match(p, t, flags=re.I)
+            if not m:
+                continue
+            x = _vp_en2zh(m.group("x"))
+            y = _vp_en2zh(m.group("y"))
+            pair, why = _vp_finalize(x, y, "zh" if re.search(r"[\u4e00-\u9fa5]", x + y) else "en",
+                                     title)
+            if pair:
+                return pair, "builtin_en"
+        return "", ""
+    t = _vp_prep_zh(title)
+    for p in _ZH_PATTERNS:
+        m = re.search(p, t)
+        if not m:
+            continue
+        pair, why = _vp_finalize(m.group("x"), m.group("y"), "zh", title)
+        if pair:
+            return pair, "builtin_zh"
+    return "", ""
+
+
+def _vp_is_assoc(title):
+    return bool(_ASSOC_HINT.search(_vp_prep_zh(title or "")))
+
+
+
+def _radar_extract(title, lang, tr, abstract=""):
+    """三元组抽取：变量对从主标题取，数据源/方法/情境先副标题后主标题（规格书 3.2）。
+    V8.0.24：变量对必须过合法性校验；配置正则不过就退回内置中英模板，都不过就留空。
+    V8.1.3（专修文档 六）：标题抽不到 → 再抽 abstract + keywords（R3/R6 只对标题生效）。"""
+    main, sub = _radar_split(title, lang)
+    out = {"var": "", "vtype": "", "why": "", "evidence": "", "method": "", "context": ""}
+    cand = _radar_re_first(tr.get("var_" + lang), main)
+    if cand and "↔" in cand:
+        parts = cand.split("↔")
+        if len(parts) >= 2:
+            pair, why = _vp_finalize(parts[0], parts[1], lang, main, "title")
+            if pair:
+                out["var"] = pair
+                out["why"] = why            # 可为 R2_SOFT_*（降权标记）
+            else:
+                out["why"] = why
+    if not out["var"]:
+        pair, how = _vp_from_builtin(main, lang)
+        if pair:
+            out["var"] = pair
+            out["why"] = ""
+    if not out["var"]:
+        pair, how = _vp_from_builtin(title, lang)
+        if pair:
+            out["var"] = pair
+            out["why"] = ""
+    # V8.1.3：摘要通道 —— 标题抽不到就从 abstract 里抽（同义对/泛化词杀太狠的两类
+    # 误杀都发生在标题通道；摘要句式完整，通过率高得多）
+    if not out["var"] and (abstract or "").strip():
+        ab = re.sub(r"\s+", " ", str(abstract)).strip()
+        ab_head = ab[:600]                  # 只取前 600 字符，避免摘要尾部参考文献污染
+        pair, why = "", ""
+        cand = _radar_re_first(tr.get("var_" + lang), ab_head)
+        if cand and "↔" in cand:
+            parts = cand.split("↔")
+            if len(parts) >= 2:
+                pair, why = _vp_finalize(parts[0], parts[1], lang, "", "abstract")
+        if not pair:
+            for p in (_ZH_PATTERNS if lang == "zh" else _EN_PATTERNS):
+                m = (re.search if lang == "zh" else re.match)(p, _vp_prep_zh(ab_head) if lang == "zh" else ab_head)
+                if not m:
+                    continue
+                pair, why = _vp_finalize(m.group("x"), m.group("y"), lang, "", "abstract")
+                if pair:
+                    break
+        if pair:
+            out["var"] = pair
+            out["why"] = why
+            out["vsrc"] = "abstract"
+    out["vtype"] = "assoc" if (out["var"] and _vp_is_assoc(title)) else "causal"
+    both = (sub + " " + main).strip()
+    data = _radar_re_first(tr.get("data_" + lang), both) or _radar_re_first(tr.get("data_" + lang), main)
+    wl = tr.get("data_whitelist") or []
+    codes = []
+    for item in wl:
+        code = str(item).split("=")[0].strip()
+        if code and re.search(r"(?i)(?<![A-Za-z])" + re.escape(code) + r"(?![A-Za-z])", title):
+            codes.append(code)
+    if codes:
+        data = ("、".join(codes[:2]) + (" · " if data else "") + data).strip(" ·")
+    out["evidence"] = data
+    out["method"] = _radar_re_first(tr.get("method_" + lang), both)
+    ctx = []
+    dict_words = tr.get("ctx_dict") or []
+    if isinstance(dict_words, str):
+        dict_words = _words(dict_words)
+    for w in (dict_words if lang == "zh" else []):
+        if w and str(w) in title:
+            ctx.append(str(w))
+    c2 = _radar_re_first(tr.get("ctx_" + lang), sub) or _radar_re_first(tr.get("ctx_" + lang), main)
+    if c2:
+        ctx.append(c2)
+    uniq = [x for x in dict.fromkeys([x for x in ctx if x]) if x]
+    # 去掉被更长情境包含的碎片（如已有「中国城镇家庭」就不再单列「家庭」）
+    uniq = [x for x in uniq if not any(x != y and x in y for y in uniq)]
+    uniq.sort(key=len, reverse=True)          # 具体情境优先（「中国城镇家庭」>「家庭」）
+    out["context"] = " · ".join(uniq[:3])
+    # V8.1.3：标题级归因 —— 每条标题只记一次（模板级重复尝试不重复计数）
+    if not out["var"] and out["why"]:
+        _vp_drop_count(out["why"])
+    return out
+
+
+def _radar_hard_hit(title, cat, lang):
+    text = _radar_norm(title, lang)
+    for w in cat.get("hard_" + lang) or []:
+        if _radar_norm(w, lang).strip() and _radar_norm(w, lang) in text:
+            return w
+    return ""
+
+
+def _radar_cat(cfg, cid=""):
+    cats = cfg.get("categories") or []
+    for c in cats:
+        if c.get("id") == cid:
+            return c
+    return cats[0] if cats else None
+
+
+def _radar_match(title, cfg, cid="", journal=None, lang=None, abstract=""):
+    cat = _radar_cat(cfg, cid)
+    if not cat:
+        return {"pass": False, "reason": "没有可用的雷达分类", "score": 0}
+    if not lang:
+        lang = "zh" if re.search(r"[\u4e00-\u9fa5]", str(title)) else "en"
+    if journal and journal.get("lang") in ("zh", "en"):
+        # 中文标题一律走中文词库（英文刊偶尔也有中文题录）；纯西文标题按刊的语言走
+        lang = "zh" if re.search(r"[\u4e00-\u9fa5]", str(title)) else journal["lang"]
+    scoring = dict(cfg.get("scoring") or {})
+    for k, d in (("core", 10), ("ext", 4), ("soft", -6)):
+        try:
+            scoring[k] = int(scoring.get(k, d))
+        except Exception:
+            scoring[k] = d
+    hard = _radar_hard_hit(title, cat, lang)
+    extra = [w for w in ((journal or {}).get("extra_core") or []) if w]
+    block = [w for w in ((journal or {}).get("block_words") or []) if w]
+    jmode = ((journal or {}).get("mode") or "add")
+    if jmode == "replace" and extra:
+        # 替换模式：只用本刊追加词打分，分类词库不参与（全刊同题材的刊物用这个）
+        nt = _radar_norm(title, lang)
+        hc = []
+        for w in sorted(extra, key=len, reverse=True):
+            nw = _radar_norm(w, lang)
+            if nw and nw in nt:
+                hc.append(w)
+        score, th, he, hs = len(hc) * scoring["core"], None, [], []
+    else:
+        best = None
+        for th in cat.get("themes") or []:
+            score, hc, he, hs = _radar_score(title, th, cat, scoring, lang, extra)
+            if best is None or score > best[0]:
+                best = (score, th, hc, he, hs)
+        score, th, hc, he, hs = best if best else (0, None, [], [], [])
+    jthr = (journal or {}).get("threshold")
+    thr = int(jthr or cat.get("threshold_en" if lang == "en" else "threshold")
+              or (cfg.get("scoring") or {}).get("thrEn" if lang == "en" else "thr") or 6)
+    res = {"score": score, "lang": lang, "threshold": thr, "pass": False,
+           "theme": (th or {}).get("name", ""), "themeId": (th or {}).get("id", ""),
+           "hits": hc, "extHits": he, "softHits": hs,
+           "tierW": (journal or {}).get("tierW", 0.6)}
+    # 单刊覆盖：追加正则只影响本刊的变量对抽取
+    tr = dict(cat.get("triples") or {})
+    xr = [x for x in ((journal or {}).get("extra_regex") or []) if str(x).strip()]
+    if xr:
+        tr["var_" + lang] = xr + list(tr.get("var_" + lang) or [])
+    res["triple"] = _radar_extract(title, lang, tr, abstract)
+    if hard:
+        res["reason"] = "命中硬排除词「%s」，直接丢弃" % hard
+        return res
+    if block:
+        nt = _radar_norm(title, lang)
+        bh = next((w for w in block if _radar_norm(w, lang) and _radar_norm(w, lang) in nt), "")
+        if bh:
+            res["reason"] = "命中本刊屏蔽词「%s」，按单刊覆盖丢弃" % bh
+            return res
+    if score < thr:
+        res["reason"] = "分数不足：%d 分 < 阈值 %d（核心 %d / 拓展 %d / 软排除 %d）" % (
+            score, thr, len(hc), len(he), len(hs))
+        return res
+    res["pass"] = True
+    res["reason"] = "命中核心 %d 个、拓展 %d 个、软排除 %d 个 → %d 分（≥%d）" % (
+        len(hc), len(he), len(hs), score, thr)
+    return res
+
+
+# ---------------- 校验（保存前必过） ----------------
+
+def _radar_check_regex(p, where, checks):
+    p = str(p or "")
+    if not p.strip():
+        checks.append({"level": "error", "where": where, "msg": "空正则"})
+        return
+    if len(p) > 800:
+        checks.append({"level": "error", "where": where, "msg": "正则过长（>800 字符）"})
+        return
+    if re.search(r"\)\s*[+*{]", p) and re.search(r"\([^()]{0,60}[+*][^()]{0,60}\)", p):
+        checks.append({"level": "error", "where": where,
+                       "msg": "疑似嵌套量词（如 (a+)+），可能卡死，已拒绝"})
+        return
+    if re.search(r"\(\.\*\)\s*[+*]", p) or re.search(r"\([^()]*\|[^()]*\)\s*[+*]{1}", p):
+        checks.append({"level": "error", "where": where,
+                       "msg": "含 (.*)+ 或空分支重复，可能卡死，已拒绝"})
+        return
+    try:
+        rx = re.compile(p)
+    except re.error as e:
+        checks.append({"level": "error", "where": where, "msg": "正则编译失败：%s" % e})
+        return
+    s = ("住房财富与家庭预防性储蓄——基于CHFS数据的实证研究" * 6)[:300]
+    t0 = time.time()
+    try:
+        rx.search(s)
+        rx.search("Does housing wealth affect household saving? Evidence from urban China " * 4)
+    except Exception as e:
+        checks.append({"level": "error", "where": where, "msg": "执行异常：%r" % (e,)})
+        return
+    ms = (time.time() - t0) * 1000
+    if ms > 120:
+        checks.append({"level": "error", "where": where,
+                       "msg": "执行过慢（%.0fms/300 字），可能拖住匹配，已拒绝" % ms})
+        return
+    checks.append({"level": "ok", "where": where, "msg": "编译通过 · %.1fms" % ms})
+
+
+def radar_validate(cfg):
+    checks, errors, warns = [], [], []
+    stats = {"words": 0, "regex": 0, "themes": 0, "cats": 0, "journals": 0}
+    scoring = cfg.get("scoring") or {}
+    for k, lo, hi in (("core", 0, 100), ("ext", 0, 100), ("soft", -100, 0),
+                      ("thr", 1, 200), ("thrEn", 1, 200)):
+        try:
+            v = int(scoring.get(k))
+            if not (lo <= v <= hi):
+                raise ValueError
+        except Exception:
+            e = {"level": "error", "where": "打分权重", "msg": "%s 必须是 %d~%d 的整数" % (k, lo, hi)}
+            checks.append(e); errors.append(e["msg"])
+    cats = cfg.get("categories") or []
+    stats["cats"] = len(cats)
+    if not cats:
+        checks.append({"level": "error", "where": "分类", "msg": "至少要有 1 个雷达分类"})
+        errors.append("没有雷达分类")
+    seen_ids = set()
+    for c in cats:
+        cid = str(c.get("id") or "")
+        nm = str(c.get("name") or "").strip()
+        if not nm:
+            checks.append({"level": "error", "where": "分类", "msg": "分类名称不能为空"})
+            errors.append("分类名称为空")
+        if cid in seen_ids:
+            checks.append({"level": "error", "where": nm, "msg": "分类 id 重复：%s" % cid})
+            errors.append("分类 id 重复")
+        seen_ids.add(cid)
+        ths = c.get("themes") or []
+        stats["themes"] += len(ths)
+        if not ths:
+            checks.append({"level": "error", "where": nm, "msg": "至少要有 1 个研究主题（词库）"})
+            errors.append("%s 没有主题" % nm)
+        if len(ths) > 12:
+            checks.append({"level": "error", "where": nm, "msg": "主题数上限 12 个"})
+            errors.append("%s 主题过多" % nm)
+        for th in ths:
+            tname = "%s / %s" % (nm, th.get("name") or th.get("id") or "未命名")
+            for key in ("core_zh", "core_en", "ext_zh", "ext_en"):
+                ws = th.get(key) or []
+                stats["words"] += len(ws)
+                if len(ws) > 400:
+                    checks.append({"level": "error", "where": tname,
+                                   "msg": "%s 词条 %d 个，超过 400 上限" % (key, len(ws))})
+                    errors.append("%s 词条过多" % tname)
+                bad = [w for w in ws if not str(w).strip() or len(str(w)) > 40]
+                if bad:
+                    checks.append({"level": "error", "where": tname,
+                                   "msg": "%s 有 %d 个空词或超长词（>40 字）" % (key, len(bad))})
+                    errors.append("%s 词条不合法" % tname)
+                dup = len(ws) - len({str(w).strip() for w in ws})
+                if dup > 0:
+                    checks.append({"level": "warn", "where": tname,
+                                   "msg": "%s 有 %d 个重复词（可忽略）" % (key, dup)})
+                    warns.append("%s 重复词" % tname)
+        for key in ("soft_zh", "soft_en", "hard_zh", "hard_en"):
+            stats["words"] += len(c.get(key) or [])
+        tr = c.get("triples") or {}
+        for key in ("var_zh", "var_en", "data_zh", "data_en", "method_zh", "method_en",
+                    "ctx_zh", "ctx_en"):
+            rules = tr.get(key) or []
+            stats["regex"] += len(rules)
+            if len(rules) > 40:
+                checks.append({"level": "error", "where": "%s · %s" % (nm, key),
+                               "msg": "单组正则上限 40 条"})
+                errors.append("%s 正则过多" % nm)
+            for i, p in enumerate(rules, 1):
+                before = len([x for x in checks if x["level"] == "error"])
+                _radar_check_regex(p, "%s · %s #%d" % (nm, key, i), checks)
+                if len([x for x in checks if x["level"] == "error"]) > before:
+                    errors.append("%s 第 %d 条正则不合规" % (key, i))
+    jids = set()
+    for j in cfg.get("journals") or []:
+        stats["journals"] += 1
+        jname = str(j.get("name") or j.get("id") or "未命名期刊")
+        if j.get("id") in jids:
+            checks.append({"level": "error", "where": jname, "msg": "期刊 id 重复"})
+            errors.append("期刊 id 重复")
+        jids.add(j.get("id"))
+        if j.get("lang") not in ("zh", "en", "both"):
+            checks.append({"level": "error", "where": jname, "msg": "语言只能是 zh / en / both"})
+            errors.append("%s 语言不合法" % jname)
+        if j.get("issn") and not re.fullmatch(r"\d{4}-\d{3}[\dXx]", str(j.get("issn"))):
+            checks.append({"level": "warn", "where": jname, "msg": "ISSN 格式看着不对（可忽略）"})
+        if not str(j.get("url") or "").startswith("http"):
+            checks.append({"level": "warn", "where": jname, "msg": "直达网址为空或不是 http"})
+        for w in j.get("extra_core") or []:
+            if not str(w).strip():
+                checks.append({"level": "error", "where": jname, "msg": "专属核心词里有空词"})
+                errors.append("%s 专属词不合法" % jname)
+        # V8.0.19 单刊覆盖：屏蔽词 / 模式 / 追加正则 也要过闸门，坏规则不允许落盘
+        for w in j.get("block_words") or []:
+            if not str(w).strip() or len(str(w)) > 40:
+                checks.append({"level": "error", "where": jname,
+                               "msg": "屏蔽词里有空词或超长词（>40 字）"})
+                errors.append("%s 屏蔽词不合法" % jname)
+        if (j.get("mode") or "add") not in ("add", "replace"):
+            checks.append({"level": "error", "where": jname, "msg": "覆盖模式只能是 叠加/替换"})
+            errors.append("%s 覆盖模式不合法" % jname)
+        if (j.get("mode") or "add") == "replace" and not (j.get("extra_core") or []):
+            checks.append({"level": "warn", "where": jname,
+                           "msg": "选了「替换」但没填追加词，本刊将全部不进池"})
+        xrs = [x for x in (j.get("extra_regex") or []) if str(x).strip()]
+        if len(xrs) > 12:
+            checks.append({"level": "error", "where": jname, "msg": "单刊追加正则上限 12 条"})
+            errors.append("%s 追加正则过多" % jname)
+        for i, p in enumerate(xrs, 1):
+            before = len([x for x in checks if x["level"] == "error"])
+            _radar_check_regex(p, "%s · 单刊追加正则 #%d" % (jname, i), checks)
+            if len([x for x in checks if x["level"] == "error"]) > before:
+                errors.append("%s 第 %d 条追加正则不合规" % (jname, i))
+        if j.get("threshold") not in (None, "", 0):
+            try:
+                tv = int(j.get("threshold"))
+                if not (1 <= tv <= 200):
+                    raise ValueError
+            except Exception:
+                checks.append({"level": "error", "where": jname,
+                               "msg": "单刊阈值必须是 1~200 的整数"})
+                errors.append("%s 单刊阈值不合法" % jname)
+    # 冒烟测试：拿内置样例真跑一遍打分 + 三元组，确认不会抛异常、不超时
+    samples = []
+    t0 = time.time()
+    for lang, title in _RADAR_SAMPLES:
+        try:
+            r = _radar_match(title, cfg, "", None, lang)
+            samples.append({"lang": lang, "title": title, "pass": r["pass"], "score": r["score"],
+                            "theme": r.get("theme"), "reason": r.get("reason"),
+                            "triple": r.get("triple")})
+        except Exception as e:
+            checks.append({"level": "error", "where": "冒烟测试",
+                           "msg": "样例「%s」跑不通：%r" % (title[:18], e)})
+            errors.append("打分引擎异常")
+    dt = time.time() - t0
+    if dt > 3:
+        checks.append({"level": "error", "where": "冒烟测试",
+                       "msg": "5 条样例耗时 %.1fs，规则可能过重" % dt})
+        errors.append("匹配过慢")
+    if not errors:
+        checks.append({"level": "ok", "where": "整体",
+                       "msg": "校验通过：%d 个分类 / %d 个主题 / %d 个词条 / %d 条正则 / %d 本刊 · 样例 %.2fs"
+                              % (stats["cats"], stats["themes"], stats["words"],
+                                 stats["regex"], stats["journals"], dt)})
+    return {"ok": not errors, "checks": checks, "errors": errors, "warns": warns,
+            "samples": samples, "stats": stats}
+
+
+# ---------------- 文献条目存储 ----------------
+
+def _radar_init():
+    _lab_init()
+    c = _lab_conn()
+    try:
+        c.execute("""CREATE TABLE IF NOT EXISTS radar_items(
+            id TEXT PRIMARY KEY, cat TEXT, jid TEXT, journal TEXT, tier TEXT, lang TEXT,
+            title TEXT, url TEXT, doi TEXT, pub TEXT, score INT, themes TEXT, hits TEXT,
+            vpair TEXT, evidence TEXT, method TEXT, context TEXT, created TEXT,
+            vtype TEXT DEFAULT '', abs_cached TEXT DEFAULT '')""")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_radar_cat ON radar_items(cat, created)")
+        # V8.1.1：vtype/abs_cached 列迁移必须在 _radar_init 里做，不能只放在 _works_init——
+        # 否则旧库只要没触发过文献卡功能，抓取 INSERT 带 vtype 就报
+        # 「table radar: items has no column named vtype」（另一台电脑已复现）。
+        for _sql in ("ALTER TABLE radar_items ADD COLUMN vtype TEXT DEFAULT ''",
+                     "ALTER TABLE radar_items ADD COLUMN abs_cached TEXT DEFAULT ''",
+                     "ALTER TABLE radar_items ADD COLUMN abstract TEXT DEFAULT ''",
+                     "CREATE TABLE IF NOT EXISTS radar_day("
+                     "day TEXT PRIMARY KEY, total INT, pairs INT, snap TEXT)"):
+            try:
+                c.execute(_sql)
+            except Exception:
+                pass
+        c.commit()
+    finally:
+        c.close()
+
+
+def _radar_src_feed(sid, limit=20):
+    """V8.0.22：复用主程序解析器抓「经济期刊」分类下的源（crossref / rss / 站点专用都能跑）。"""
+    s = _SRC_BY_ID.get(str(sid or ""))
+    if not s:
+        return []
+    items = run_parser(s)
+    out = []
+    for it in (items or [])[:limit]:
+        t = (it.get("title") or "").strip()
+        u = (it.get("url") or "").strip()
+        if not t or not u.startswith("http"):
+            continue
+        out.append({"title": t, "url": u, "extra": (it.get("extra") or "")[:40]})
+    return out
+
+
+def _radar_feed(j, limit=20, years=6):
+    """按期刊 feed 形态取最新文章 → [{title,url,pub,doi,abstract?}]
+    V8.1.3：crossref 走深抓（from-pub-date 近 years 年 + cursor 深分页），
+    其余清单型源维持最新一批（体检条会如实显示覆盖刊数）。"""
+    kind, arg = (j.get("feed") or ["none", ""])[0], (j.get("feed") or ["none", ""])[1]
+    if kind == "none":
+        return []
+    if kind == "src":
+        items = _radar_src_feed(arg, limit)
+    elif kind == "crossref":
+        items = _radar_crossref_deep(arg, years=years)   # V8.1.3：深抓，不看 limit
+        if not items:                                    # 深抓失败退回「最新 20 条」
+            u = CROSSREF_API % arg
+            items = p_crossref(u)
+    elif kind == "ajcass2":
+        ref = urllib.parse.quote(j.get("url") or "", safe="")
+        u = ("https://api.ajcass.com/api/SiteWebApi/GetCurrentPeriod?JournalID="
+             + str(arg) + "&ref=" + ref)
+        items = p_ajcass2(u)
+    elif kind == "ajcassmag":
+        items = p_ajcassmag(arg)
+    elif kind == "cnki":
+        items = p_cnki_portal(arg)
+    elif kind == "magtech":
+        items = p_magtech_toc(arg)
+    elif kind == "isc":
+        items = p_isc_qk(arg)
+    else:
+        return []
+    out = []
+    for it in (items or [])[:max(limit, 40) if kind == "crossref" else limit]:
+        t = (it.get("title") or "").strip()
+        if not t:
+            continue
+        u = (it.get("url") or "").strip()
+        doi = ""
+        m = re.search(r"doi\.org/(10\.[^\s&?#]+)", u)
+        if m:
+            doi = m.group(1)
+        out.append({"title": t, "url": u, "doi": doi,
+                    "pub": ((it.get("extra") or "") or (it.get("pub") or ""))[:40],
+                    "abstract": (it.get("abstract") or "")[:1500]})
+    return out
+
+
+def _fetch_err_code(err):
+    """V8.0.26 [抓取诊断]：把抓取异常归类成稳定 code，供报告卡按 code 分组。
+    用户原话：「抓取失败」和「服务没响应」是两件事，混为一谈等于没诊断。"""
+    s = str(err or "")
+    if re.search(r"timed?\s*out|timeout|超时|time.?out", s, re.I):
+        return "TIMEOUT"
+    if re.search(r"HTTP\s*5\d\d|bad gateway|service unavailable|网关|服务不可用", s, re.I):
+        return "HTTP_5XX"
+    if re.search(r"HTTP\s*4\d\d|forbidden|unauthorized|403|401", s, re.I):
+        return "HTTP_4XX"
+    if re.search(r"refused|getaddrinfo|name or service|unreachable|dns|连接|拒绝", s, re.I):
+        return "NETWORK"
+    if re.search(r"json|parse|解析|decode|格式", s, re.I):
+        return "PARSE"
+    if re.search(r"empty|无数据|空|没有", s, re.I):
+        return "EMPTY"
+    return "OTHER"
+
+
+def radar_fetch(cid="", limit=25, jids=None):
+    """V8.0.26 [26]：jids 不空时只抓指定期刊（「只重试失败」用），其余逻辑不变。"""
+    cfg = _radar_load()
+    cats = [c for c in (cfg.get("categories") or []) if c.get("enabled", True)]
+    if cid:
+        cats = [c for c in cats if c.get("id") == cid]
+    if not cats:
+        return {"ok": False, "error": "没有启用的雷达分类", "code": "NO_CAT"}
+    jobs = []
+    only = set(str(x) for x in (jids or []) if str(x).strip())
+    for j in cfg.get("journals") or []:
+        if not j.get("enabled", True):
+            continue
+        if only and str(j.get("id")) not in only:
+            continue
+        if not only and not set(j.get("cats") or []) & {c["id"] for c in cats}:
+            continue
+        jobs.append(j)
+    if not jobs:
+        return {"ok": False, "error": ("指定的期刊已不存在或已停用" if only else "这个分类下还没有启用的期刊源（去「期刊源」勾选）"),
+                "code": "NO_JOURNALS"}
+    _radar_init()
+    years = 6
+    try:
+        years = max(2, min(10, int(cfg.get("radarYears") or 6)))   # 专修文档：可配 5–10，默认 6
+    except Exception:
+        pass
+    results, added, scanned = [], 0, 0
+    _pair_tried, _pair_kept = [0], [0]     # V8.1.3：变量对抽取口径——尝试抽的 / 抽出且入库的
+    _VP_DROPS.clear()                      # 抽取归因按轮统计
+
+    def work(j):
+        try:
+            items = _radar_feed(j, limit, years)
+            if not items:
+                return j, [], "该源本次没有返回可用条目（适配器可能已失效）"
+            return j, items, ""
+        except Exception as e:
+            return j, [], str(e)[:90]
+
+    from concurrent.futures import ThreadPoolExecutor, wait
+    # V8.1.3：慢道/快道分离——crossref / ajcass2 这类共享 API 的刊并发一高就 429/SSL 掐断
+    # （实测 44/54 本刊 lastErr 全是这两类），单独 2 线程慢走；站点清单类保持 6 线程。
+    slow_kinds = {"crossref", "ajcass2"}
+    slow = [j for j in jobs if (j.get("feed") or ["none"])[0] in slow_kinds]
+    fast = [j for j in jobs if (j.get("feed") or ["none"])[0] not in slow_kinds]
+
+    def run_lane(lane, workers, timeout):
+        ex = ThreadPoolExecutor(max_workers=workers)
+        try:
+            futs = [(j, ex.submit(work, j)) for j in lane]
+            wait([f for _, f in futs], timeout=timeout)
+            ordered = []
+            for j, f in futs:
+                if f.done():
+                    try:
+                        ordered.append(f.result())
+                    except Exception as e:
+                        ordered.append((j, [], str(e)[:90]))
+                else:
+                    f.cancel()
+                    ordered.append((j, [], "TIMEOUT 抓取超时（该源响应慢，稍后可单独重试）"))
+            return ordered
+        finally:
+            ex.shutdown(wait=False)
+
+    ordered = []
+    if slow:
+        ordered += run_lane(slow, 2, 300)     # 慢道：深抓 6 年 × 串行节流，给足时间
+    if fast:
+        ordered += run_lane(fast, 6, 200)
+    if True:
+        for j, items, err in ordered:
+            if err:
+                results.append({"jid": j["id"], "name": j["name"], "n": 0, "kept": 0,
+                                "err": err, "code": _fetch_err_code(err)})
+                continue
+            cat = _radar_cat(cfg, (j.get("cats") or ["rc_fam"])[0])
+            keep = 0
+            now = time.strftime("%Y-%m-%d %H:%M:%S")
+            # V8.1.6：全量题录缓存标记——不管入没入池，每条抓到的题都记录 pooled/score/lang/theme
+            _rt_pooled, _rt_scores, _rt_langs, _rt_themes = [], [], [], []
+            with _LAB_WLOCK:
+                c = _lab_conn()
+                try:
+                    for it in items:
+                        scanned += 1
+                        r = _radar_match(it["title"], cfg, cat["id"], j,
+                                         abstract=it.get("abstract") or "")
+                        # V8.1.6：缓存标记先记（含未入池的），与是否写 radar_items 无关
+                        _rt_pooled.append(bool(r.get("pass")))
+                        _rt_scores.append(r.get("score"))
+                        _rt_langs.append(r.get("lang") or "")
+                        _rt_themes.append(r.get("theme") or "")
+                        if not r["pass"]:
+                            continue
+                        rid = hashlib.md5((cat["id"] + "|" + it["url"]).encode("utf-8")).hexdigest()[:16]
+                        t3 = r.get("triple") or {}
+                        if (t3.get("var") or "").strip() or (t3.get("why") or "").strip():
+                            _pair_tried[0] += 1          # 参与过变量对抽取（成功或被规则拦下）
+                        if (t3.get("var") or "").strip():
+                            _pair_kept[0] += 1
+                        # V8.0.25 P1-4：三元组未抽到的条目仍可入库，但分数上限 6 分，
+                        # 不允许"抽不到还 10 分"（卡片会显示 2/3（缺方法））
+                        ins_score = r["score"]
+                        if not (t3.get("var") or "").strip():
+                            ins_score = min(ins_score, 6)
+                        elif str(t3.get("why") or "").startswith("R2_SOFT"):
+                            ins_score = max(1, round(ins_score * 0.9))   # V8.1.3：泛化词单侧 → 降权 0.9 保留
+                        cur = c.execute(
+                            "INSERT OR IGNORE INTO radar_items(id,cat,jid,journal,tier,lang,title,url,"
+                            "doi,pub,score,themes,hits,vpair,evidence,method,context,created,vtype,abstract) "
+                            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                            (rid, cat["id"], j["id"], j["name"], j.get("tier", ""), r["lang"],
+                             it["title"], it["url"], it["doi"], it["pub"], ins_score,
+                             json.dumps([r.get("theme")], ensure_ascii=False),
+                             json.dumps(r.get("hits") or [], ensure_ascii=False),
+                             t3.get("var", ""), t3.get("evidence", ""), t3.get("method", ""),
+                             t3.get("context", ""), now, t3.get("vtype", ""),
+                             (it.get("abstract") or "")[:1500]))
+                        if cur.rowcount:
+                            keep += 1
+                    c.commit()
+                finally:
+                    c.close()
+            added += keep
+            # V8.1.6：把本刊**全部**题录（含未入池）排入期刊题目缓存写盘队列
+            radar_titles_log(j, cat["id"], items, _rt_pooled, _rt_scores, _rt_langs, _rt_themes)
+            results.append({"jid": j["id"], "name": j["name"], "n": len(items), "kept": keep})
+    cfg["lastFetch"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    # V8.1.3（专修文档 六）：抽取归因落盘 —— 每轮写「抽取N→通过M→丢弃K(R1–R6分布)」，
+    # 通过率看得见，不再只有一句"已弃 6 条"
+    try:
+        cfg["lastExtract"] = {
+            "at": cfg["lastFetch"], "cand": scanned,
+            "tried": _pair_tried[0], "pairKept": _pair_kept[0],
+            "kept": added,
+            "drops": dict(_VP_DROPS),
+            "dropN": sum(_VP_DROPS.values()),
+            "years": years,
+        }
+    except Exception:
+        pass
+    # V8.0.21：抓取健康度写回期刊配置（适配器坏了看得见）
+    jmap = {j["id"]: j for j in (cfg.get("journals") or [])}
+    for r in results:
+        j = jmap.get(r.get("jid"))
+        if not j:
+            continue
+        if r.get("err"):
+            j["lastErr"] = time.strftime("%Y-%m-%d %H:%M") + " " + str(r["err"])[:60]
+        else:
+            j["lastOk"] = time.strftime("%Y-%m-%d %H:%M")
+            j["lastScanN"] = r.get("n") or 0
+            j["lastKept"] = r.get("kept") or 0
+    try:
+        _radar_write(cfg)
+    except Exception:
+        pass
+    ok_j = [x for x in results if not x.get("err")]
+    err_j = [x for x in results if x.get("err")]
+    # V8.0.26 [26]：报告卡按 code 分组 + 失败期刊 id 列表（供「只重试失败」）
+    by_code = {}
+    for x in err_j:
+        by_code.setdefault(x.get("code") or "OTHER", []).append(x.get("name") or x.get("jid"))
+    return {"ok": True, "scanned": scanned, "added": added, "journals": results,
+            "okN": len(ok_j), "errN": len(err_j),
+            "byCode": {k: len(v) for k, v in by_code.items()},
+            "failedJids": [x.get("jid") for x in err_j],
+            "msg": "成功 %d 本 · 失败 %d 本 · %d 条入池" % (len(ok_j), len(err_j), added)}
+
+
+def _lit_score100(r):
+    """V8.0.25 P0-5：相关度＝未截断规则分（0–100）。
+    原始分（核心10/拓展4）太粗：一篇命中 1 个核心词的文献全是 10 分，排序毫无区分度。
+    现在换算成 0–100 并叠加 期刊等级 / 三元组完整度 / DOI 几个真实信号，同页
+    至少出现 3 个不同分值。"""
+    raw = r["score"] or 0
+    s = 25 + raw * 5
+    tier = str(r["tier"] or "")
+    if "权威" in tier:
+        s += 3
+    elif "核心" in tier or "顶刊" in tier:
+        s += 2
+    if r["vpair"]:
+        s += 3
+    if r["method"]:
+        s += 2
+    if r["context"]:
+        s += 1
+    if r["doi"]:
+        s += 1
+    return max(0, min(100, int(s)))
+
+
+def radar_items(cid="", days=0, theme="", limit=120, q=""):
+    _radar_init()
+    c = _lab_conn()
+    try:
+        where, args = [], []
+        if cid:
+            where.append("cat=?")
+            args.append(cid)
+        if days:
+            where.append("created>=?")
+            args.append(_lab_day_shift(time.strftime("%Y-%m-%d"), -int(days)) + " 00:00:00")
+        if q:
+            where.append("(title LIKE ? OR vpair LIKE ? OR context LIKE ?)")
+            args += ["%" + q + "%"] * 3
+        sql = ("SELECT * FROM radar_items" + (" WHERE " + " AND ".join(where) if where else "")
+               + " ORDER BY created DESC, score DESC LIMIT ?")
+        args.append(max(1, min(500, int(limit or 120))))
+        rows = c.execute(sql, args).fetchall()
+        out = []
+        for r in rows:
+            try:
+                themes = json.loads(r["themes"] or "[]")
+            except Exception:
+                themes = []
+            if theme and theme not in (themes or []):
+                continue
+            out.append({"id": r["id"], "cat": r["cat"], "jid": r["jid"],
+                        "journal": r["journal"], "tier": r["tier"], "lang": r["lang"],
+                        "title": r["title"], "url": r["url"], "doi": r["doi"], "pub": r["pub"],
+                        "score": _lit_score100(r), "scoreRaw": r["score"],
+                        "theme": (themes or [""])[0],
+                        "hits": json.loads(r["hits"] or "[]"), "vpair": r["vpair"],
+                        "vtype": (r["vtype"] if "vtype" in r.keys() else "") or "",
+                        "evidence": r["evidence"], "method": r["method"],
+                        "context": r["context"], "created": r["created"]})
+        return out
+    finally:
+        c.close()
+
+
+def radar_stats():
+    """V8.1.3（专修文档 五）：数据体检条——5 个数各对应一层故障：
+    新增 0 → 抓取坏；参与打分远小于库内 → 窗口错；覆盖刊 5/56 → 抓取范围截断；
+    薄样本多 → 门槛问题。外加本周 Δ（解决"数字不动"的感知）与连续无变化天数。"""
+    _radar_init()
+    cfg = _radar_load()
+    c = _lab_conn()
+    try:
+        today = time.strftime("%Y-%m-%d")
+        total = c.execute("SELECT COUNT(*) FROM radar_items").fetchone()[0]
+        week = c.execute("SELECT COUNT(*) FROM radar_items WHERE created>=?",
+                         (_lab_day_shift(today, -7) + " 00:00:00",)).fetchone()[0]
+        byj = c.execute("SELECT jid,COUNT(*) n FROM radar_items GROUP BY jid "
+                        "ORDER BY n DESC LIMIT 8").fetchall()
+        enabled_j = [j for j in (cfg.get("journals") or []) if j.get("enabled", True)]
+        cover_j = c.execute("SELECT COUNT(DISTINCT journal) FROM radar_items").fetchone()[0]
+        n12 = c.execute("SELECT COUNT(*) FROM radar_items WHERE created>=?",
+                        (_lab_day_shift(today, -365) + " 00:00:00",)).fetchone()[0]
+        last_add = c.execute("SELECT MAX(substr(created,1,10)) FROM radar_items").fetchone()[0] or ""
+        # 连续无变化天数：从今天往回数，库内总篇数没变的天数
+        no_change = 0
+        try:
+            for i in range(30):
+                d = _lab_day_shift(today, -i)
+                row = c.execute("SELECT total FROM radar_day WHERE day=?", (d,)).fetchone()
+                if row and row[0] is not None:
+                    if no_change == 0 or row[0] == total:
+                        no_change += 1
+                    else:
+                        break
+                elif no_change == 0:
+                    continue                 # 今天还没快照，不计入
+                else:
+                    break
+        except Exception:
+            no_change = 0
+        # 本周 Δ：与 7 天前快照对比
+        delta = None
+        try:
+            old = c.execute("SELECT total, snap FROM radar_day WHERE day=?",
+                            (_lab_day_shift(today, -7),)).fetchone()
+            snap_now = c.execute("SELECT snap FROM radar_day WHERE day=?", (today,)).fetchone()
+            if snap_now is None:
+                _snap_now = json.dumps({"pairs": []})   # radar_gap 今天跑过才有对数据
+            pairs_now = 0
+            if snap_now and snap_now[0]:
+                try:
+                    pairs_now = len((json.loads(snap_now[0]) or {}).get("pairs") or [])
+                except Exception:
+                    pairs_now = 0
+            if old:
+                old_total = old[0] or 0
+                old_pairs = 0
+                try:
+                    old_pairs = len((json.loads(old[1] or "{}") or {}).get("pairs") or [])
+                except Exception:
+                    old_pairs = 0
+                delta = {"added": total - old_total, "pairsDelta": pairs_now - old_pairs}
+        except Exception:
+            delta = None
+        # 写今天的快照（保留 radar_gap 已写的 pairs/snap 字段；total 供连续无变化统计）
+        try:
+            ex = c.execute("SELECT pairs,snap FROM radar_day WHERE day=?", (today,)).fetchone()
+            ex_pairs = ex[0] if ex else 0
+            ex_snap = ex[1] if ex else "{}"
+            c.execute("INSERT OR REPLACE INTO radar_day(day,total,pairs,snap) VALUES(?,?,?,?)",
+                      (today, total, ex_pairs or 0, ex_snap or "{}"))
+            c.commit()
+        except Exception:
+            pass
+        # V8.0.21：文献数的 0 值三态机
+        lf = cfg.get("lastFetch") or ""
+        if not enabled_j:
+            z = {"state": "NOT_READY", "text": "尚无文献：请先到「规则配置 · 期刊源」启用期刊源"}
+        elif week == 0:
+            if not lf:
+                z = {"state": "FETCH_FAIL", "text": "文献 0 条：还没抓取过，点「抓取最新期刊」开始"}
+            elif any(j.get("lastErr") for j in enabled_j):
+                nerr = sum(1 for j in enabled_j if j.get("lastErr"))
+                z = {"state": "FETCH_FAIL", "text": "近 7 天 0 篇：%d 个源上次抓取失败，请检查期刊源健康列" % nerr}
+            else:
+                z = {"state": "FILTERED_ALL",
+                     "text": "近 7 天 0 篇：抓到了标题，但都被词库规则过滤（可在「高级 · 调试台」抽样验证）"}
+        else:
+            z = {"state": "OK", "text": ""}
+        return {"total": total, "week": week, "zero": z,
+                "byJournal": [{"jid": r[0], "n": r[1]} for r in byj],
+                "health": {"n12": n12, "coverJ": cover_j, "enabledJ": len(enabled_j),
+                           "lastAdd": last_add, "noChange": no_change,
+                           "delta": delta, "lastFetch": lf,
+                           "lastExtract": cfg.get("lastExtract") or {},
+                           "years": max(2, min(10, int(cfg.get("radarYears") or 6)))
+                           if str(cfg.get("radarYears") or "").strip().isdigit()
+                           else (cfg.get("radarYears") or 6)}}
+    finally:
+        c.close()
+
+
+def radar_gap(cid="", days=None, fmt="", debug=False):
+    """选题缺口雷达：变量对频次 × 情境多样性 × 三分数（空白/可做/价值）。
+    V8.0.21：每行输出 blank/data/value/total + 结论徽章 + 一句话选题草案（带免责）。
+    V8.0.24：入库前的脏变量对在这里再拦一遍（老数据不必重抓也能立刻变干净），
+    并给出 dropped[] 说明每条为什么被丢。
+    V8.1.3（专修文档 二/三）：双窗——空白度只看近 12 月；证据厚度（n≥3/源≥2/
+    价值度·期刊在发）看近 6 年（radarYears 可配 5–10）。同一窗口既算「没人写」又算
+    「期刊在发」是对冲设计，必须拆开。薄样本不排除只降档（五档）。"""
+    _radar_init()
+    _works_init()
+    cfg = _radar_load()
+    try:
+        years = max(2, min(10, int(cfg.get("radarYears") or 6)))
+    except Exception:
+        years = 6
+    if not days:
+        days = years * 365
+    pools_all = lab_pool_list()
+    c = _lab_conn()
+    try:
+        args, where = [], ["vpair<>''"]
+        if cid:
+            where.append("cat=?")
+            args.append(cid)
+        where.append("created>=?")
+        args.append(_lab_day_shift(time.strftime("%Y-%m-%d"), -int(days)) + " 00:00:00")
+        rows = c.execute("SELECT vpair,context,journal,tier,created,title,url,cat,vtype "
+                         "FROM radar_items "
+                         "WHERE " + " AND ".join(where), args).fetchall()
+        # 价值度①：政策/新闻侧近 12 月命中（变量词出现在线索标题里）
+        lead_rows = c.execute("SELECT title,day FROM leads WHERE day>=? LIMIT 4000",
+                              (_lab_day_shift(time.strftime("%Y-%m-%d"), -365),)).fetchall()
+        lib_total = c.execute("SELECT COUNT(*) FROM radar_items").fetchone()[0]
+        n12_all = c.execute("SELECT COUNT(*) FROM radar_items WHERE created>=?",
+                            (_lab_day_shift(time.strftime("%Y-%m-%d"), -365) + " 00:00:00",)).fetchone()[0]
+    finally:
+        c.close()
+    m12_cut = _lab_day_shift(time.strftime("%Y-%m-%d"), -365) + " 00:00:00"
+    lead_titles = [r["title"] or "" for r in lead_rows]
+
+    _DATA_MAP = [
+        (("债务", "杠杆", "debt", "credit", "loan", "房贷"),
+         "CHFS 负债模块、CFPS 家庭经济", ["CHFS", "CFPS"]),
+        (("住房", "房产", "房价", "housing", "house"),
+         "CHFS 资产模块、UHS（城镇住户调查）", ["CHFS", "UHS"]),
+        (("养老", "养老金", " pension", "pension", "retirement", "储蓄", "saving", "缴费"),
+         "CHFS、CFPS、CHARLS（个人养老金模块）", ["CHFS", "CFPS", "CHARLS"]),
+        (("消费", "consumption", "支出", "expenditure"),
+         "CHFS 支出模块、CFPS", ["CHFS", "CFPS"]),
+        (("金融素养", "financial literacy", "认知", "literacy",
+          "风险偏好", "risk preference", "preferences", "偏好"),
+         "CHFS 金融知识模块、CFPS 主观态度", ["CHFS", "CFPS"]),
+        (("代际", "赡养", "transfer", "照料", "长期护理", "long-term care", "ltc"),
+         "CHARLS、CFPS", ["CHARLS", "CFPS"]),
+        (("劳动", "退休", "labor", "labour", "就业"),
+         "CHARLS、CFPS", ["CHARLS", "CFPS"]),
+    ]
+
+    def _data_of(x, y):
+        for keys, dsn, short in _DATA_MAP:
+            if any(k in x or k in y for k in keys):
+                return dsn, 0.85, short
+        return "", 0.2, []
+
+    def _pool_hit(words):
+        for p in pools_all:
+            for w in (p.get("auto") or []):
+                if w and any(w in x for x in words):
+                    return 1
+        return 0
+
+    agg = {}
+    dropped = []
+    for r in rows:
+        k = (r["vpair"] or "").strip()
+        if "↔" not in k:
+            dropped.append({"vpair": k, "why": "R0_NO_PAIR", "title": r["title"] or ""})
+            continue
+        x0, y0 = [s.strip() for s in k.split("↔", 1)]
+        if re.search(r"[A-Za-z]", x0):      # 老数据里的英文半边先尽量汉化再校验
+            x0 = _vp_en2zh(x0)
+        if re.search(r"[A-Za-z]", y0):
+            y0 = _vp_en2zh(y0)
+        lang = "zh" if re.search(r"[\u4e00-\u9fa5]", x0 + y0) else "en"
+        ok, why = _vp_check(_vp_canon(x0), _vp_canon(y0), lang, r["title"] or "")
+        if not ok:
+            dropped.append({"vpair": k, "why": why, "title": r["title"] or ""})
+            continue
+        x, y = _vp_canon(x0), _vp_canon(y0)
+        key = " ↔ ".join(sorted([x, y]))          # 同义/倒序合并成一组
+        a = agg.setdefault(key, {"pair": "%s ↔ %s" % (x, y), "n": 0, "ctx": {},
+                                 "journals": set(), "months": {}, "last": "",
+                                 "items": [], "cat": r["cat"], "assoc": False,
+                                 "n12": 0, "j12": set(), "months12": {}})
+        a["n"] += 1
+        is12 = (r["created"] or "") >= m12_cut
+        if is12:
+            a["n12"] += 1
+            if r["journal"]:
+                a["j12"].add(r["journal"])
+        if (r["vtype"] or "") == "assoc" or _vp_is_assoc(r["title"] or ""):
+            a["assoc"] = True
+        ctx = (r["context"] or "未标注").strip() or "未标注"
+        a["ctx"][ctx] = a["ctx"].get(ctx, 0) + 1
+        if r["journal"]:
+            a["journals"].add(r["journal"])
+        mon = (r["created"] or "")[:7]
+        if mon:
+            a["months"][mon] = a["months"].get(mon, 0) + 1
+            if is12:
+                a["months12"][mon] = a["months12"].get(mon, 0) + 1
+        if (r["created"] or "") > a["last"]:
+            a["last"] = r["created"]
+        if len(a["items"]) < 3:
+            a["items"].append({"title": r["title"], "url": r["url"], "journal": r["journal"]})
+    out = []
+    for k, a in agg.items():
+        nctx = len(a["ctx"])
+        # 撞车 = 同月发表 ≥2 篇的月份数（同月同变量对 = 大概率撞车）
+        # V8.1.3：空白度撞车看 12 月窗；6 年撞车只做展示信号
+        collide12 = sum(1 for _, v in a["months12"].items() if v >= 2)
+        collide = sum(1 for _, v in a["months"].items() if v >= 2)
+        signal = ""
+        if a["n"] >= 3 and nctx <= 1:
+            signal = "热门但情境单一（可能缺中国农村 / 失能老人 / 灵活就业等样本）"
+        elif a["n"] <= 1:
+            signal = "组合稀缺（近一年只有 1 篇，交叉方向近乎空白）"
+        elif nctx >= 4:
+            signal = "情境已铺开，适合做异质性比较"
+        # ---- 三分数 ----
+        parts = k.split("↔")
+        x = parts[0].strip() if parts else k
+        y = parts[1].strip() if len(parts) > 1 else ""
+        # 空白度：只看近 12 月（专修文档 二：与"期刊在发"拆双窗）
+        blank = 0.4 * (1 - min(a["n12"] / 3.0, 1)) + \
+            0.6 * ((1.0 if collide12 == 0 else 0.4) * (1.0 if len(a["j12"]) <= 1 else 0.6))
+        dsn, dsc, dshort = _data_of(x, y)
+        # 价值度：政策侧命中 / 期刊侧篇数（6 年窗 = "这本刊会发这个题"）/ 是否命中专题池
+        words = [w for w in (x, y) if len(w) >= 2]
+        pol_hits = sum(1 for t in lead_titles if any(w in t for w in words)) if words else 0
+        v1 = 1.0 if pol_hits > 3 else (0.6 if pol_hits >= 1 else 0.2)
+        v2 = 1.0 if a["n"] >= 3 else (0.6 if a["n"] >= 1 else 0.2)
+        v3 = _pool_hit(words + ([w for w in k.replace("↔", " ").split()] if k else []))
+        value = 0.4 * v1 + 0.4 * v2 + 0.2 * v3
+        total = 0.4 * blank + 0.35 * dsc + 0.25 * value
+        capped = ""
+        if not dsn:
+            capped = "需自建数据，短期不可做"
+        if re.search(r"[A-Za-z]{3}", x + y):
+            total = min(total, 0.69)
+            capped = "英文原题未归一（可读，但不计入🟢）"
+        if a.get("assoc"):
+            # 「A 与 B 的关系」是并列不是因果：只进价值度，绝不允许占 🟢 的位置
+            total = min(total, 0.69)
+            capped = "并列关系（非因果，不计入🟢）· 建议先做描述性"
+        out.append({"pair": k, "n": a["n"], "n12": a["n12"], "ctxN": nctx,
+                    "ctx": sorted(a["ctx"].items(), key=lambda z: -z[1])[:5],
+                    "journals": sorted(a["journals"])[:5], "last": a["last"],
+                    "srcN": len(a["journals"]), "src12": len(a["j12"]),
+                    "collide": collide, "collide12": collide12,
+                    "blank": round(blank, 2), "data": round(dsc, 2),
+                    "value": round(value, 2), "total": round(total, 2),
+                    "verdict": capped, "datasets": dsn,
+                    "polHits": pol_hits, "poolHit": bool(v3), "assoc": bool(a.get("assoc")),
+                    "draft": "", "signal": signal, "items": a["items"]})
+    # ---- 一句话选题草案（放在总分定档后拼，需要 datasets）----
+    for z in out:
+        dsn2, dsc2, dshort2 = _data_of(*[s.strip() for s in z["pair"].split("↔")])
+        ctxs = [c0 for c0, _ in z["ctx"] if c0 != "未标注"]
+        xs, ys = ([s.strip() for s in z["pair"].split("↔")] + ["", ""])[:2]
+        z["draft"] = ("%s对%s情境下%s的影响——基于%s的实证估计"
+                      % (ys, ctxs and sorted(ctxs, key=len)[0] or "城镇家庭",
+                         xs, dshort2[0] if dshort2 else "自建数据")) if xs and ys else ""
+    # ---- 五档（专修文档 三）：薄样本降档不排除；A 线用 P75 自校准，不用固定 0.70 卡死 ----
+    tots = sorted(z["total"] for z in out)
+    if len(tots) >= 8:
+        p75 = tots[min(len(tots) - 1, int(len(tots) * 0.75))]
+        a_line = max(0.55, min(0.70, p75))
+    else:
+        a_line = 0.70                     # 库小（<8 组）时用固定线，P75 不稳
+    for z in out:
+        thick = z["n"] >= 3 and z["srcN"] >= 2          # 6 年窗证据厚度
+        z["thick"] = thick
+        z["aLine"] = round(a_line, 2)
+        if thick:
+            if z["total"] >= a_line:
+                z["grade"], z["badge"] = "A", "🟢"
+                z["gradeLabel"] = "可写选题"
+            elif z["total"] >= 0.55:
+                z["grade"], z["badge"] = "B", "🔵"
+                z["gradeLabel"] = "值得看"
+            else:
+                z["grade"], z["gradeLabel"], z["badge"] = "C", "备选", "🟡"
+        else:
+            if z["total"] >= 0.60:
+                z["grade"], z["gradeLabel"], z["badge"] = "D", "潜在空白·待验证", "⚪"
+            elif z["total"] >= 0.40:
+                z["grade"], z["gradeLabel"], z["badge"] = "C", "备选", "🟡"
+            else:
+                z["grade"], z["gradeLabel"], z["badge"] = "E", "不建议投入", "⚫"
+        if z["grade"] == "A" and not z["verdict"]:
+            z["verdict"] = "可做实证选题（建议进专题池）"
+        elif z["grade"] == "D" and not z["verdict"]:
+            z["verdict"] = "证据薄（6 年 <3 篇或单刊）：方向对，先验证数据可得性"
+    out.sort(key=lambda z: -z["total"])
+    # V8.1.3：当日快照落盘（供 radar_stats 的本周 Δ / 连续无变化统计）
+    try:
+        _c = _lab_conn()
+        _today = time.strftime("%Y-%m-%d")
+        _ex = _c.execute("SELECT total FROM radar_day WHERE day=?", (_today,)).fetchone()
+        _c.execute("INSERT OR REPLACE INTO radar_day(day,total,pairs,snap) VALUES(?,?,?,?)",
+                   (_today, (_ex[0] if _ex else 0) or 0, len(out),
+                    json.dumps({"pairs": [z["pair"] for z in out[:60]],
+                                "totals": [z["total"] for z in out[:60]]},
+                               ensure_ascii=False)))
+        _c.commit()
+        _c.close()
+    except Exception:
+        pass
+    if debug:
+        drop_dist = {}
+        for d in dropped:
+            dk = (d.get("why") or "R?").split("_")[0]
+            drop_dist[dk] = drop_dist.get(dk, 0) + 1
+        return {"pairs": out, "weak": [z for z in out if not z.get("thick")],
+                "dropped": dropped[:80], "droppedN": len(dropped),
+                "dropDist": drop_dist, "aLine": round(a_line, 2),
+                "libTotal": lib_total, "n12": n12_all}
+    if fmt == "csv":
+        import io as _io
+        buf = _io.StringIO()
+        buf.write("\ufeff档位,变量对,6年篇数,近12月篇数,6年源数,撞车,覆盖源,情境数,空白度,可做度,价值度,总分,结论,可用数据,选题草案\n")
+        for z in out:
+            buf.write(",".join([
+                z["grade"], '"%s"' % z["pair"], str(z["n"]), str(z["n12"]),
+                str(z["srcN"]), str(z["collide12"]), str(z["srcN"]),
+                str(z["ctxN"]), str(z["blank"]), str(z["data"]), str(z["value"]),
+                str(z["total"]), '"%s %s"' % (z["badge"], z["verdict"]),
+                '"%s"' % (z["datasets"] or "需自建数据"), '"%s"' % (z["draft"] or ""),
+            ]) + "\n")
+        return buf.getvalue()
+    return out
+
+
+def radar_weekly(cid="", days=7, limit=10):
+    rows = radar_items(cid, days, limit=400)
+    if not rows:
+        return {"ok": True, "total": 0, "text": "本周没有达到阈值的期刊条目。", "groups": []}
+    groups = {}
+    for r in rows:
+        groups.setdefault(r["theme"] or "未分类", []).append(r)
+    lines = ["【期刊文献｜周度速览】%s ~ %s" % (
+        _lab_day_shift(time.strftime("%Y-%m-%d"), -int(days)), time.strftime("%Y-%m-%d")), ""]
+    out = []
+    for theme, arr in groups.items():
+        arr.sort(key=lambda x: (-(x.get("score") or 0), x.get("created") or ""))
+        sel = arr[:3]
+        out.append({"theme": theme, "total": len(arr),
+                    "items": [{k: x[k] for k in ("id", "title", "journal", "tier", "url",
+                                                 "doi", "vpair", "context", "created")}
+                              for x in sel]})
+        lines.append("◆ " + theme + "（本周 %d 条）" % len(arr))
+        for x in sel:
+            t3 = "｜".join([y for y in (x.get("vpair"), x.get("context")) if y])
+            lines.append("· %s ｜ %s·%s%s" % (
+                x["title"], x["journal"], x["tier"], ("｜" + t3) if t3 else ""))
+        lines.append("")
+    lines.append("说明：期刊流只用于「决定读哪几篇」，结论与样本细节仍需读原文。")
+    return {"ok": True, "total": len(rows), "text": "\n".join(lines), "groups": out}
+
+
+# ================================================================ V8.0.24：文献卡数据源（Crossref + OpenAlex）
+# 只有标题的文献卡天花板很低。这里补 8 个字段：DOI/刊名/卷期页/作者/摘要/被引/标签/OA。
+# 硬规矩：被引 NULL=未知（显示「—」），绝不写 0；摘要没拿到要显式说「该刊未提供」，不能留白。
+
+_WORKS_READY = [False]
+
+
+def _works_init():
+    if _WORKS_READY[0]:
+        return
+    _radar_init()
+    c = _lab_conn()
+    try:
+        c.execute("""CREATE TABLE IF NOT EXISTS works(
+          doi TEXT PRIMARY KEY, title TEXT, journal TEXT, volume TEXT, issue TEXT, page TEXT,
+          authors TEXT, abstract TEXT, abs_src TEXT, cited INTEGER, cited_src TEXT,
+          oa_status TEXT, oa_url TEXT, topics TEXT, keywords TEXT, ref_count INTEGER,
+          raw TEXT, fetched_at TEXT, err TEXT)""")
+        c.execute("CREATE INDEX IF NOT EXISTS ix_works_journal ON works(journal)")
+        c.execute("CREATE INDEX IF NOT EXISTS ix_works_fetched ON works(fetched_at)")
+        for sql in ("ALTER TABLE radar_items ADD COLUMN vtype TEXT DEFAULT ''",
+                    "ALTER TABLE radar_items ADD COLUMN abs_cached TEXT DEFAULT ''"):
+            try:
+                c.execute(sql)
+            except Exception:
+                pass
+        c.commit()
+        _WORKS_READY[0] = True
+    finally:
+        c.close()
+
+
+def _lit_mailto():
+    return str(CFG.settings.get("litMailto") or "").strip()
+
+
+def _lit_get(url, timeout=10):
+    """V8.0.25：外网统一 timeout（连接 3.05s、读 10s 语义），失败最多重试 2 次，
+    失败写日志不写 0。"""
+    mt = _lit_mailto()
+    last = None
+    for attempt in range(3):
+        req = urllib.request.Request(url, headers={
+            "User-Agent": "RebangLab/1.0 (mailto:%s)" % (mt or "noreply@example.com"),
+            "Accept": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return json.loads(r.read().decode("utf-8", "replace"))
+        except Exception as e:
+            last = e
+            if attempt < 2:
+                time.sleep(0.6 * (attempt + 1))
+    log("lit 外网失败(重试2次后): %s -> %r" % (url[:120], last))
+    raise last
+
+
+def _oa_abstract(inv):
+    """OpenAlex 摘要是倒排索引（词→位置数组），必须按位置回拼，直接 str() 是乱码。"""
+    if not inv or not isinstance(inv, dict):
+        return ""
+    pos = {}
+    for w, ps in inv.items():
+        for p in (ps or []):
+            pos[p] = w
+    return " ".join(pos[i] for i in sorted(pos))
+
+
+def _strip_jats(s):
+    if not s:
+        return ""
+    s = re.sub(r"</?jats:[^>]+>", " ", str(s))
+    s = re.sub(r"<[^>]+>", " ", s)
+    s = _html.unescape(s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _work_row_out(r):
+    def _j(s, d):
+        try:
+            return json.loads(s or "")
+        except Exception:
+            return d
+    return {"ok": True, "doi": r["doi"], "title": r["title"] or "",
+            "journal": r["journal"] or "", "volume": r["volume"] or "",
+            "issue": r["issue"] or "", "page": r["page"] or "",
+            "authors": _j(r["authors"], []), "abstract": r["abstract"] or "",
+            "abs_src": r["abs_src"] or "none", "cited": r["cited"],
+            "cited_src": r["cited_src"] or "", "oa_status": r["oa_status"] or "",
+            "oa_url": r["oa_url"] or "", "topics": _j(r["topics"], []),
+            "keywords": _j(r["keywords"], []), "ref_count": r["ref_count"] or 0,
+            "fetched_at": r["fetched_at"] or "", "err": _j(r["err"], []),
+            "cached": True}
+
+
+def _work_fresh(fetched_at, days):
+    try:
+        d0 = time.mktime(time.strptime(str(fetched_at)[:19], "%Y-%m-%d %H:%M:%S"))
+        return (time.time() - d0) < max(1, int(days)) * 86400
+    except Exception:
+        return False
+
+
+def fetch_work(doi, refresh=False):
+    """取单篇文献卡数据。缓存 works 表（默认 90 天），被引数允许陈旧。"""
+    doi = str(doi or "").strip().lower()
+    doi = re.sub(r"^https?://(dx\.)?doi\.org/", "", doi)
+    if not doi:
+        return {"ok": False, "state": "NOT_FOUND", "doi": ""}
+    _works_init()
+    days = int(CFG.settings.get("litCacheDays") or 90)
+    if not refresh:
+        c = _lab_conn()
+        try:
+            r = c.execute("SELECT * FROM works WHERE doi=?", (doi,)).fetchone()
+        finally:
+            c.close()
+        if r and _work_fresh(r["fetched_at"], days):
+            return _work_row_out(r)
+    mt = _lit_mailto()
+    # 没填邮箱也照样能取（走匿名池，会被限流）；只是提示一句，不让功能整体哑掉
+    _q = ("?mailto=" + urllib.parse.quote(mt)) if mt else ""
+    out = {"doi": doi, "ok": False, "err": [], "authors": [], "topics": [], "keywords": [],
+           "anonymous": (not mt)}
+    try:
+        m = _lit_get("https://api.crossref.org/works/%s%s"
+                     % (urllib.parse.quote(doi, safe="/:().;"), _q))["message"]
+        ct = m.get("container-title") or [""]
+        out.update({
+            "title": _html.unescape((m.get("title") or [""])[0] or ""),
+            "journal": _html.unescape(ct[0] or "") if ct else "",
+            "volume": m.get("volume") or "", "issue": m.get("issue") or "",
+            "page": m.get("page") or "",
+            "authors": [{"given": a.get("given", ""), "family": a.get("family", ""),
+                         "orcid": a.get("ORCID", "")} for a in (m.get("author") or [])],
+            "ref_count": m.get("reference-count") or 0,
+            "crossref_cited": m.get("is-referenced-by-count"),
+            "crossref_abstract": _strip_jats(m.get("abstract")),
+            "crossref_ok": True,
+        })
+    except Exception as e:
+        out["err"].append("crossref:%s" % str(e)[:80])
+    try:
+        w = _lit_get("https://api.openalex.org/works/doi:%s%s"
+                     % (urllib.parse.quote(doi, safe="/:().;"), _q))
+        bib = w.get("biblio") or {}
+        src = ((w.get("primary_location") or {}).get("source") or {})
+        oa = w.get("open_access") or {}
+        out.setdefault("title", w.get("title") or "")
+        if not out.get("journal"):
+            out["journal"] = src.get("display_name") or ""
+        if not out.get("volume"):
+            out["volume"] = bib.get("volume") or ""
+        if not out.get("issue"):
+            out["issue"] = bib.get("issue") or ""
+        if not out.get("page") and bib.get("first_page"):
+            out["page"] = "%s-%s" % (bib.get("first_page"), bib.get("last_page") or "")
+        out.update({
+            "oa_abstract": _oa_abstract(w.get("abstract_inverted_index")),
+            "cited": w.get("cited_by_count"),
+            "cited_src": "openalex",
+            "topics": [t.get("display_name") for t in (w.get("topics") or [])][:5],
+            "keywords": [k.get("display_name") for k in (w.get("keywords") or [])][:5],
+            "oa_status": oa.get("oa_status") or "",
+            "oa_url": oa.get("oa_url") or "",
+            "openalex_ok": True,
+        })
+    except Exception as e:
+        out["err"].append("openalex:%s" % str(e)[:80])
+    oa_abs = (out.get("oa_abstract") or "").strip()
+    cr_abs = (out.get("crossref_abstract") or "").strip()
+    if oa_abs:
+        out["abstract"], out["abs_src"] = oa_abs, "openalex"
+    elif cr_abs:
+        out["abstract"], out["abs_src"] = cr_abs, "crossref"
+    else:
+        out["abstract"], out["abs_src"] = "", ("fail" if len(out["err"]) >= 2 else "none")
+    if out.get("cited") is None and out.get("crossref_cited") is not None:
+        out["cited"] = out["crossref_cited"]
+        out["cited_src"] = "crossref"
+    out["ok"] = bool(out.get("crossref_ok") or out.get("openalex_ok"))
+    out["state"] = "OK" if out["ok"] else ("FETCH_FAIL" if out["err"] else "NOT_FOUND")
+    # ---- 落缓存 ----
+    try:
+        c = _lab_conn()
+        c.execute(
+            "INSERT OR REPLACE INTO works(doi,title,journal,volume,issue,page,authors,abstract,"
+            "abs_src,cited,cited_src,oa_status,oa_url,topics,keywords,ref_count,raw,fetched_at,err)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (doi, out.get("title") or "", out.get("journal") or "", out.get("volume") or "",
+             out.get("issue") or "", out.get("page") or "",
+             json.dumps(out.get("authors") or [], ensure_ascii=False),
+             out.get("abstract") or "", out.get("abs_src") or "none",
+             out.get("cited"), out.get("cited_src") or "",
+             out.get("oa_status") or "", out.get("oa_url") or "",
+             json.dumps(out.get("topics") or [], ensure_ascii=False),
+             json.dumps(out.get("keywords") or [], ensure_ascii=False),
+             int(out.get("ref_count") or 0),
+             json.dumps(out, ensure_ascii=False)[:200000],
+             time.strftime("%Y-%m-%d %H:%M:%S"),
+             json.dumps(out.get("err") or [], ensure_ascii=False)))
+        c.commit()
+    except Exception as e:
+        out.setdefault("err", []).append("cache:%s" % str(e)[:60])
+    finally:
+        try:
+            c.close()
+        except Exception:
+            pass
+    out.pop("raw", None)
+    out["cached"] = False
+    return out
+
+
+def lit_fill(dois, limit=12):
+    """批量补全（串行 + 0.3s 间隔，别跟 Crossref 抢）。"""
+    dois = [str(x).strip() for x in (dois or []) if str(x).strip()][:max(1, int(limit))]
+    filled, failed, missing = 0, [], []
+    for d in dois:
+        r = fetch_work(d)
+        if r.get("ok"):
+            filled += 1
+            if not (r.get("abstract") or "").strip():
+                missing.append(d)
+        else:
+            failed.append({"doi": d, "state": r.get("state")})
+        time.sleep(0.3)
+    return {"ok": True, "filled": filled, "failed": failed,
+            "abstract_missing": missing, "total": len(dois)}
+
+
+def lit_missing(days=90):
+    _works_init()
+    c = _lab_conn()
+    try:
+        rows = c.execute(
+            "SELECT ri.doi, ri.journal, ri.title FROM radar_items ri "
+            "LEFT JOIN works w ON w.doi=ri.doi "
+            "WHERE COALESCE(ri.doi,'')<>'' AND ri.created>=? "
+            "AND (w.doi IS NULL OR COALESCE(w.abstract,'')='') "
+            "ORDER BY ri.created DESC LIMIT 200",
+            (_lab_day_shift(time.strftime("%Y-%m-%d"), -int(days or 90)) + " 00:00:00",)
+        ).fetchall()
+    finally:
+        c.close()
+    return [{"doi": r["doi"], "journal": r["journal"] or "", "title": r["title"] or ""}
+            for r in rows]
+
+
+def journal_audit():
+    """刊库体检：缺 ISSN / 近 7 天 0 篇 / 适配器失败。"""
+    cfg = _radar_load()
+    js = cfg.get("journals") or []
+    no_issn = [{"id": j.get("id"), "name": j.get("name"), "lang": j.get("lang")}
+               for j in js if not str(j.get("issn") or "").strip()]
+    health = {}
+    try:
+        health = {h["id"]: h for h in (radar_overview().get("journalHealth") or [])}
+    except Exception:
+        pass
+    # 红灯口径＝「挂了自动抓取，但近 7 天一次都没成功抓过」。
+    # 不能用「近 7 天入库 0 篇」：条目要过词库阈值，命中少很正常，那会把好刊误判成坏刊。
+    _wk = _lab_day_shift(time.strftime("%Y-%m-%d"), -7)
+    zero = []
+    for j in js:
+        if ((j.get("feed") or ["none"])[0] == "none"):
+            continue
+        lo = str((health.get(j.get("id")) or {}).get("lastOk") or j.get("lastOk") or "")[:10]
+        if not lo or lo < _wk:
+            zero.append({"id": j.get("id"), "name": j.get("name"), "lastOk": lo})
+    fail = [{"id": j.get("id"), "name": j.get("name"),
+             "err": (health.get(j.get("id")) or {}).get("err", "")}
+            for j in js if (health.get(j.get("id")) or {}).get("health") == "失败"]
+    return {"ok": True, "total": len(js), "noIssn": no_issn, "zero7d": zero, "fail": fail,
+            "withIssn": len(js) - len(no_issn)}
+
+
+def _issn_norm_name(s):
+    return re.sub(r"[^a-z0-9\u4e00-\u9fa5]", "", str(s or "").lower())
+
+
+def _issn_resolve(j):
+    """OpenAlex + Crossref 双源查 ISSN。返回 (issn, source, confidence, state, candidates)。
+    门槛：自身相似度 >=0.90 且领先第二名 >=0.08；不够就留空标 ambiguous（宁可空着不写错）。"""
+    name = j.get("name") or ""
+    cands = []
+    try:
+        d = _lit_get("https://api.openalex.org/sources?search=%s&per-page=3&mailto=%s"
+                     % (urllib.parse.quote(name), urllib.parse.quote(_lit_mailto() or "noreply@example.com")))
+        for i in (d.get("results") or [])[:3]:
+            cands.append({"t": i.get("display_name") or "",
+                          "issn": (i.get("issn") or i.get("issn_l") or []),
+                          "pub": i.get("host_organization_name") or "", "src": "OpenAlex"})
+    except Exception as e:
+        log("ISSN OpenAlex 查询失败 %s: %r" % (name, e))
+    try:
+        d = _lit_get("https://api.crossref.org/journals?query=%s&rows=3&mailto=%s"
+                     % (urllib.parse.quote(name.replace("&", "and")),
+                        urllib.parse.quote(_lit_mailto() or "noreply@example.com")))
+        for i in (d.get("message") or {}).get("items", [])[:3]:
+            cands.append({"t": " ".join(i.get("title") or []),
+                          "issn": i.get("ISSN") or [],
+                          "pub": i.get("publisher") or "", "src": "Crossref"})
+    except Exception as e:
+        log("ISSN Crossref 查询失败 %s: %r" % (name, e))
+    import difflib as _dif
+    scored = []
+    for c in cands:
+        if not c["issn"]:
+            continue
+        s = _dif.SequenceMatcher(None, _issn_norm_name(name),
+                                 _issn_norm_name(c["t"])).ratio()
+        scored.append((min(s, 1.0), c))
+    if not scored:
+        return None, "", 0.0, "missing", []
+    scored.sort(key=lambda x: -x[0])
+    best = scored[0]
+    second = scored[1] if len(scored) > 1 else None
+    if best[0] >= 0.90 and (second is None or best[0] - second[0] >= 0.08):
+        return best[1]["issn"][0], best[1]["src"], round(best[0], 3), "ok", \
+            [c for _, c in scored[:3]]
+    return None, "", round(best[0], 3), "ambiguous", [c for _, c in scored[:3]]
+
+
+def _issn_readback_check(issn, name):
+    """写后回读：用新 ISSN 去 Crossref 拉 1 条，container-title 相似度 >=0.85 才算成功。"""
+    try:
+        d = _lit_get("https://api.crossref.org/journals/%s" % urllib.parse.quote(issn))
+        m = (d.get("message") or {})
+        titles = m.get("title") or []
+        import difflib as _dif
+        for t in titles:
+            if _dif.SequenceMatcher(None, _issn_norm_name(name),
+                                    _issn_norm_name(t)).ratio() >= 0.85:
+                return True
+        return False
+    except Exception as e:
+        log("ISSN 回读校验失败 %s: %r" % (issn, e))
+        return False
+
+
+def journal_issn_autofill():
+    """V8.0.25 [20][21]：一键补齐缺 ISSN（job 子进程里跑）。
+    只填空值绝不覆盖；写前备份 radar.json；写后逐条回读校验（不过就回滚该条）；
+    全部动作追加 journal_issn_log.csv。"""
+    cfg = _radar_load()
+    js = cfg.get("journals") or []
+    targets = [j for j in js if not str(j.get("issn") or "").strip()]
+    path = _radar_path()
+    try:
+        os.makedirs(os.path.join(os.getcwd(), "backup"), exist_ok=True)
+        shutil.copy(path, os.path.join(os.getcwd(), "backup",
+                                       "radar.json.bak-" + time.strftime("%Y%m%d-%H%M")))
+    except Exception:
+        pass
+    filled, ambiguous, missing = [], [], []
+    for j in targets:
+        issn, src, conf, st, cands = _issn_resolve(j)
+        if st == "ok" and _issn_readback_check(issn, j.get("name") or ""):
+            j["issn"] = issn
+            j["issn_source"] = src
+            j["issn_conf"] = conf
+            if j.get("lang") != "zh":
+                j["feed"] = ["crossref", issn]
+            filled.append({"id": j.get("id"), "name": j.get("name"),
+                           "issn": issn, "src": src, "conf": conf})
+        elif st == "ok":
+            st = "ambiguous"          # 回读不过 → 不写，给人工候选
+        if st == "ambiguous":
+            ambiguous.append({"id": j.get("id"), "name": j.get("name"),
+                              "cands": [{"t": c["t"], "issn": (c["issn"] or [""])[0],
+                                         "src": c["src"]} for c in cands]})
+        else:
+            missing.append({"id": j.get("id"), "name": j.get("name")})
+        _issn_log_csv(j.get("name"), "", issn or "", src, conf, st)
+    if filled:
+        _radar_write(cfg)
+    try:
+        _lab_meta_set("last_issn_audit", json.dumps(
+            {"ts": time.strftime("%Y-%m-%d %H:%M"),
+             "filled": len(filled), "ambiguous": len(ambiguous),
+             "missing": len(missing)}, ensure_ascii=False))
+    except Exception:
+        pass
+    return {"ok": True, "filled": filled, "ambiguous": ambiguous, "missing": missing,
+            "filledN": len(filled), "ambiguousN": len(ambiguous), "missingN": len(missing)}
+
+
+def _issn_log_csv(name, old, new, src, conf, state):
+    fp = os.path.join(research_dir(), "科研线索库", "journal_issn_log.csv")
+    try:
+        newf = not os.path.exists(fp)
+        with open(fp, "a", encoding="utf-8") as f:
+            if newf:
+                f.write("刊名,旧值,新值,来源,置信度,状态,时间\n")
+            f.write("%s,%s,%s,%s,%s,%s,%s\n" % (
+                str(name or "").replace(",", "，"), old, new, src, conf, state,
+                time.strftime("%Y-%m-%d %H:%M:%S")))
+    except Exception:
+        pass
+
+
+def journal_issn_save(jid, issn, note=""):
+    """写回某刊 ISSN（只改 issn / feed / note 三处，写前备份）。"""
+    jid = str(jid or "").strip()
+    issn = str(issn or "").strip()
+    if not jid or not re.match(r"^\d{4}-?\d{3}[\dXx]$", issn):
+        return {"ok": False, "error": "ISSN 格式应为 1234-5678"}
+    issn = issn[:4] + "-" + issn[4:].upper().replace("-", "")
+    cfg = _radar_load()
+    hit = None
+    for j in (cfg.get("journals") or []):
+        if str(j.get("id")) == jid:
+            hit = j
+            break
+    if not hit:
+        return {"ok": False, "error": "没有这本刊"}
+    path = _radar_path()
+    try:
+        shutil.copy(path, path + ".bak-" + time.strftime("%Y%m%d-%H%M%S"))
+    except Exception:
+        pass
+    hit["issn"] = issn
+    if (hit.get("lang") != "zh"):
+        hit["feed"] = ["crossref", issn]
+    if note:
+        hit["note"] = str(note)[:120]
+    _radar_save(cfg)
+    return {"ok": True, "id": jid, "issn": issn}
+
+
+# ---------------- 周期速览：周 / 月 / 季 / 投稿地图 ----------------
+def _rd_abs_cached(doi):
+    if not doi:
+        return ""
+    try:
+        _works_init()
+        c = _lab_conn()
+        try:
+            r = c.execute("SELECT abstract FROM works WHERE doi=?",
+                          (str(doi).lower(),)).fetchone()
+        finally:
+            c.close()
+        return (r["abstract"] if r else "") or ""
+    except Exception:
+        return ""
+
+
+def _rd_oneline(it):
+    """每条文献只给一句话「在研究什么」：优先用摘要首句，其次用变量对/情境拼。"""
+    ab = _rd_abs_cached(it.get("doi"))
+    if ab:
+        first = re.split(r"(?<=[。.!?])\s*", ab.strip())[0]
+        first = re.sub(r"^(abstract|摘要)[:：]?\s*", "", first, flags=re.I)
+        if 12 <= len(first) <= 120:
+            return first
+        return first[:110] + "…"
+    vp = (it.get("vpair") or "").strip()
+    ctx = (it.get("context") or "").strip()
+    if "↔" in vp:                       # 老数据里的脏变量对不许进速览
+        _x, _y = [q.strip() for q in vp.split("↔", 1)]
+        _ok, _ = _vp_check(_vp_canon(_x), _vp_canon(_y),
+                           "zh" if re.search(r"[\u4e00-\u9fa5]", vp) else "en",
+                           it.get("title") or "")
+        if not _ok:
+            vp = ""
+    if "↔" in vp:
+        x, y = [s.strip() for s in vp.split("↔", 1)]
+        s = "研究「%s」对「%s」的影响" % (x, y)
+        if ctx:
+            s += "（%s）" % ctx
+        return s
+    th = it.get("theme") or ""
+    if ctx:
+        return "围绕「%s」，样本聚焦%s" % (th or "该主题", ctx)
+    return "主题：%s" % (th or "未分类")
+
+
+def _rd_theme_names(cid=""):
+    cfg = _radar_load()
+    cat = _radar_cat(cfg, cid)
+    return [t.get("name") for t in ((cat or {}).get("themes") or [])]
+
+
+# ---------------- V8.0.25 阶段5：零配置（向导 / 词表生成与回放 / 一键修复） ----------------
+# 设计：她只回答 3 个问题（研究方向一句话 / 每天几条 / 要不要接大模型），
+# ISSN、适配器、词表、阈值、定时全部由系统推断，自动动作都留一行"做过什么"的记录。
+
+_PROMPT_GEN_LEXICON = """你是家庭金融与养老金融领域的学术编辑。研究方向：{direction}
+请输出 JSON（不要多余文字）：
+{{"core_zh": ["核心词，命中即高度相关，10 个左右"],
+ "expand_zh": ["拓展词，弱相关，15 个左右"],
+ "exclude_zh": ["排除词，命中即剔除（楼盘、促销、招聘、券商研报等）30 个左右"],
+ "core_en": ["..."], "expand_en": ["..."], "exclude_en": ["..."],
+ "aliases": {{"老年":"养老","房产":"住房","医保":"医疗保险"}}}}
+要求：词条 2–6 字、不含标点；core 与 expand 不许重复；exclude 优先列出会让研究员反感的噪声。"""
+
+
+def _lab_recent_titles(limit=500, days=14):
+    """回放语料：最近 N 天的真实标题（线索库去重 + 雷达文献），只读。"""
+    out, seen = [], set()
+    try:
+        _lab_init()
+        c = _lab_conn()
+        try:
+            since = _lab_day_shift(time.strftime("%Y-%m-%d"), -int(days))
+            for r in c.execute("SELECT title,day FROM leads WHERE day>=? "
+                               "ORDER BY day DESC LIMIT ?", (since, limit)):
+                t = (r["title"] or "").strip()
+                if t and t not in seen:
+                    seen.add(t)
+                    out.append(t)
+        finally:
+            c.close()
+    except Exception:
+        pass
+    return out[:limit]
+
+
+def lab_lexicon_replay(core=None, ext=None, excl=None):
+    """回放验证：用当前词表（或候选词表）对最近 14 天标题逐条打分。
+    返回 预计每天 N 条 + 抽检 10 条（前 5 条 highest）。写盘前必须先看这个。"""
+    topics = lab_topic_list(False)
+    if core is not None and topics:
+        t0 = dict(topics[0])
+        t0["core"] = [w for w in (core or []) if w]
+        t0["ext"] = [w for w in (ext or []) if w]
+        topics = [t0] + topics[1:]
+    excl_words = [w for w in (excl if excl is not None else lab_excl_list()) if w]
+    titles = _lab_recent_titles(500, 14)
+    days = max(1, min(14, len({x[:10] for x in _lab_recent_titles(500, 14)})) ) if titles else 14
+    n_pass, samples = 0, []
+    for t in titles:
+        _best_s, _best = 0, None
+        for tp in topics:
+            s, hits, core_hits, _e = lab_score_title(t, tp)
+            if s > _best_s:
+                _best_s, _best = s, (tp, hits, core_hits)
+        blocked = [w for w in excl_words if w and w in t] if t else []
+        if _best_s <= 0:
+            ok, why = False, "未命中词库"
+        elif blocked:
+            ok, why = False, "被排除词拦下（命中 %s）" % "、".join(blocked[:2])
+        elif _best_s < int((_best[0] or {}).get("thr") or 6):
+            ok, why = False, "分数 %d 低于阈值" % _best_s
+        else:
+            ok, why = True, "会进（%d 分，命中 %s）" % (_best_s, "、".join((_best[2] or [])[:2]))
+        if ok:
+            n_pass += 1
+        if len(samples) < 10:
+            samples.append({"title": t[:60], "pass": ok, "why": why})
+    est = round(n_pass / max(1, days), 1)
+    return {"ok": True, "titles": len(titles), "days": days,
+            "pass": n_pass, "estPerDay": est, "samples": samples}
+
+
+def lab_lexicon_gen(direction=""):
+    """词表自动生成：配了大模型 Key 就走 PROMPT_GEN_LEXICON；没配就用内置方向词库。
+    生成结果只是草稿，必须回放 + 用户点「采用」才写盘。"""
+    direction = str(direction or "").strip() or "家庭金融与养老金融"
+    draft = None
+    if llm_key_get():
+        try:
+            ok, txt, err = llm_chat(
+                [{"role": "system", "content": _PROMPT_GEN_LEXICON.format(direction=direction)},
+                 {"role": "user", "content": "研究方向：%s" % direction}],
+                max_tokens=1500, timeout=45)
+            if ok:
+                m = re.search(r"\{[\s\S]*\}", txt)
+                if m:
+                    d = json.loads(m.group(0))
+                    draft = {"core": d.get("core_zh") or [], "ext": d.get("expand_zh") or [],
+                             "excl": d.get("exclude_zh") or [], "src": "llm"}
+        except Exception as e:
+            log("词表生成 LLM 失败，回退内置词库: %r" % (e,))
+    if not draft:
+        ts = lab_topic_list(False)
+        base = ts[0] if ts else {}
+        draft = {"core": list((base.get("core") or [])[:12]),
+                 "ext": list((base.get("ext") or [])[:16]),
+                 "excl": list(lab_excl_list())[:30], "src": "builtin"}
+    draft["direction"] = direction
+    return {"ok": True, **draft}
+
+
+def lab_wizard(direction, per_day=5, use_llm=False):
+    """首启三步向导落盘：研究方向一句话 → 每天几条 → 是否接大模型。
+    其余全自动：阈值换算、ISSN 补齐 job、期刊抓取 job。自动动作全部留痕。"""
+    direction = str(direction or "").strip() or "家庭金融与养老金融"
+    try:
+        per_day = int(per_day or 5)
+    except Exception:
+        per_day = 5
+    per_day = max(2, min(20, per_day))
+    thr_map = {2: 8, 5: 6, 6: 6, 10: 5, 20: 4}
+    thr = thr_map.get(per_day, 6 if per_day <= 6 else 5)
+    CFG.settings["labDailyTarget"] = per_day
+    CFG.settings["labWizardDone"] = True
+    CFG.save()
+    acts = []
+    # 方向写进第一个词库分类名（不打扰她的现成词库，只改名）
+    try:
+        topics0 = lab_topic_list(False)
+        if topics0:
+            t0 = topics0[0]
+            r = lab_topic_save({"id": t0["id"], "name": direction[:30],
+                                "core": t0.get("core") or [], "ext": t0.get("ext") or [],
+                                "thr": t0.get("thr") or 6, "enabled": t0.get("enabled", True)})
+            if r.get("ok"):
+                acts.append("研究方向已写入词库分类名")
+    except Exception as e:
+        log("向导写方向失败（不影响使用）: %r" % (e,))
+    # 阈值随"每天几条"换算
+    try:
+        topics = lab_topic_list(False)
+        for t in topics:
+            if int(t.get("thr") or 6) != thr:
+                lab_topic_save({"id": t["id"], "name": t["name"],
+                                "core": t.get("core") or [], "ext": t.get("ext") or [],
+                                "thr": thr, "enabled": t.get("enabled", True)})
+        acts.append("阈值已按「每天 %d 条」校准（内部值 %d，界面不显示）" % (per_day, thr))
+    except Exception:
+        pass
+    # 自动动作：补 ISSN + 抓一轮期刊（后台 job，不阻塞向导）
+    j_issn = _job_new("issn", {})
+    j_fetch = _job_new("fetch", {})
+    acts.append("已在后台补齐期刊 ISSN（完成后刊库体检里看报告）")
+    acts.append("已在后台抓一轮期刊（预计 30~60 秒）")
+    return {"ok": True, "direction": direction, "perDay": per_day, "thr": thr,
+            "useLlm": bool(use_llm), "acts": acts,
+            "jobs": {"issn": j_issn, "fetch": j_fetch},
+            "summary": "已就绪：阈值按每天 %d 条校准 · 后台正在补 ISSN 与抓期刊" % per_day}
+
+
+def lab_repair():
+    """[26] 一键修复：补 ISSN → 换适配器（英文刊有 ISSN 自动改走 crossref）→
+    试抓一轮 → 补摘要。在 job 子进程里跑，逐条报告影响面。"""
+    steps = []
+    try:
+        r1 = journal_issn_autofill()
+        steps.append({"step": "补 ISSN", "ok": True,
+                      "detail": "已补 %d 本 · 需你选 %d · 没找到 %d"
+                                % (r1.get("filledN", 0), r1.get("ambiguousN", 0),
+                                   r1.get("missingN", 0))})
+    except Exception as e:
+        steps.append({"step": "补 ISSN", "ok": False, "detail": str(e)[:120]})
+    try:
+        r2 = radar_fetch()
+        steps.append({"step": "试抓一轮", "ok": bool(r2.get("ok")),
+                      "detail": "抓 %d 本刊，入池 %d 条" % (r2.get("okN") or 0, r2.get("added") or 0)})
+    except Exception as e:
+        steps.append({"step": "试抓一轮", "ok": False, "detail": str(e)[:120]})
+    try:
+        miss = lit_missing(90)
+        dois = [x["doi"] for x in miss if x.get("doi")][:12]
+        r3 = lit_fill(dois, limit=12) if dois else {"filled": 0}
+        steps.append({"step": "补摘要", "ok": True, "detail": "补全 %d 篇" % (r3.get("filled") or 0)})
+    except Exception as e:
+        steps.append({"step": "补摘要", "ok": False, "detail": str(e)[:120]})
+    return {"ok": True, "steps": steps}
+
+
+def radar_digest(kind="weekly", cid="", days=None):
+    """周度文献速览 / 月度前沿小结 / 季度选题地图 / 投稿地图。"""
+    kind = (kind or "weekly").lower()
+    themes = _rd_theme_names(cid)
+    if kind == "weekly":
+        rows = radar_items(cid, int(days or 7), limit=400)
+        groups, total = {}, 0
+        for t in themes:
+            groups[t] = []
+        for r in rows:
+            groups.setdefault(r.get("theme") or "未分类", []).append(r)
+        out, lines = [], []
+        cap = 8
+        for t in themes + [x for x in groups if x not in themes]:
+            arr = sorted(groups.get(t) or [], key=lambda x: (-(x.get("score") or 0),
+                                                             x.get("created") or ""))
+            if not arr:
+                continue
+            take = arr[:2] if total < cap - 1 else arr[:max(0, cap - total)]
+            if not take:
+                break
+            items = [{"id": x["id"], "title": x["title"], "journal": x.get("journal"),
+                      "tier": x.get("tier"), "url": x.get("url"), "doi": x.get("doi"),
+                      "oneline": _rd_oneline(x)} for x in take]
+            total += len(take)
+            out.append({"theme": t, "total": len(arr), "items": items})
+            lines.append("◆ %s（本周 %d 条）" % (t, len(arr)))
+            for x in items:
+                lines.append("· %s ｜ %s·%s ｜ %s" % (
+                    x["title"], x["journal"] or "刊名待核", x["tier"] or "", x["oneline"]))
+            lines.append("")
+            if total >= cap:
+                break
+        text = "\n".join(["【周度文献速览】%s ~ %s" % (
+            _lab_day_shift(time.strftime("%Y-%m-%d"), -int(days or 7)),
+            time.strftime("%Y-%m-%d")), ""] + lines +
+            ["说明：每条只给「题目 / 刊名等级 / 一句话在研究什么」，5–10 条上限；决定读哪几篇即可，细节仍需原文。"])
+        return {"ok": True, "kind": kind, "groups": out, "text": text,
+                "total": len(rows), "shown": total}
+    if kind == "monthly":
+        now_rows = radar_items(cid, 30, limit=600)
+        prev_rows = radar_items(cid, 60, limit=600)
+        prev_ids = {x["id"] for x in prev_rows} - {x["id"] for x in now_rows}
+        prev = [x for x in prev_rows if x["id"] in prev_ids]
+        cur_cnt, prev_cnt = {}, {}
+        for x in now_rows:
+            vp = (x.get("vpair") or "").strip()
+            if vp:
+                cur_cnt[vp] = cur_cnt.get(vp, 0) + 1
+        for x in prev:
+            vp = (x.get("vpair") or "").strip()
+            if vp:
+                prev_cnt[vp] = prev_cnt.get(vp, 0) + 1
+        rising = []
+        for vp, n in cur_cnt.items():
+            d = n - prev_cnt.get(vp, 0)
+            if d >= 1 and n >= 2:
+                rising.append({"pair": vp, "now": n, "prev": prev_cnt.get(vp, 0), "delta": d})
+        rising.sort(key=lambda z: (-z["delta"], -z["now"]))
+        cur_ctx, prev_ctx = {}, {}
+        for x in now_rows:
+            c0 = (x.get("context") or "").strip()
+            if c0:
+                cur_ctx[c0] = cur_ctx.get(c0, 0) + 1
+        for x in prev:
+            c0 = (x.get("context") or "").strip()
+            if c0:
+                prev_ctx[c0] = prev_ctx.get(c0, 0) + 1
+        new_ctx = [{"context": k, "n": v} for k, v in cur_ctx.items()
+                   if k not in prev_ctx and v >= 1]
+        new_ctx.sort(key=lambda z: -z["n"])
+        lines = ["【月度前沿小结】近 30 天", ""]
+        if rising:
+            lines.append("◆ 在升温的变量组合")
+            for x in rising[:8]:
+                lines.append("· %s：本月 %d 篇（上月 %d 篇，+%d）" % (
+                    x["pair"], x["now"], x["prev"], x["delta"]))
+        else:
+            lines.append("◆ 在升温的变量组合：本月没有明显升温的组合（篇数都在 1–2 篇，属正常波动）")
+        lines.append("")
+        if new_ctx:
+            lines.append("◆ 新出现的情境样本")
+            for x in new_ctx[:8]:
+                lines.append("· %s（%d 篇）" % (x["context"], x["n"]))
+        else:
+            lines.append("◆ 新出现的情境样本：本月没有首次出现的情境（说明这批刊在复用既有样本）")
+        lines.append("")
+        lines.append("口径：升温＝本月篇数＞上月且本月≥2 篇；新情境＝上月没出现过、本月出现的样本描述。")
+        return {"ok": True, "kind": kind, "rising": rising[:12], "newContexts": new_ctx[:12],
+                "text": "\n".join(lines), "cur": len(now_rows), "prev": len(prev)}
+    if kind == "quarterly":
+        gap = radar_gap(cid, int(days or 365))
+        empties = [g for g in gap if g["n"] <= 1]
+        solid = [g for g in gap if g["n"] >= 2][:8]
+        # 组合频次表：主题 × 变量对 篇数
+        rows = radar_items(cid, int(days or 365), limit=800)
+        freq = {}
+        for x in rows:
+            th = x.get("theme") or "未分类"
+            vp = (x.get("vpair") or "").strip()
+            if not vp:
+                continue
+            freq.setdefault(th, {})
+            freq[th][vp] = freq[th].get(vp, 0) + 1
+        lines = ["【季度选题地图】近 %d 天" % int(days or 365), ""]
+        if empties:
+            lines.append("◆ 以下角落近一年近乎空白（只有 0–1 篇）")
+            for g in empties[:10]:
+                lines.append("· %s（%d 篇，覆盖源 %d，%s）" % (
+                    g["pair"], g["n"], g["srcN"],
+                    "可用数据：" + (g["datasets"] or "需自建")))
+        else:
+            lines.append("◆ 近一年没有「近乎空白」的变量组合——说明样本里每个组合都至少有 2 篇")
+        lines.append("")
+        if solid:
+            lines.append("◆ 已经有人做、但还没做满的组合")
+            for g in solid[:8]:
+                lines.append("· %s：%d 篇 / 情境 %d 种 / 结论 %s %s" % (
+                    g["pair"], g["n"], g["ctxN"], g["badge"], g["verdict"]))
+        lines.append("")
+        lines.append("口径：空白度按 0.40 权重、可做度 0.35、价值度 0.25 合成；分数由规则计算，不含模型判断。")
+        return {"ok": True, "kind": kind, "empty": empties[:12], "solid": solid,
+                "freq": [{"theme": k, "pairs": sorted(v.items(), key=lambda z: -z[1])[:10]}
+                         for k, v in freq.items()],
+                "text": "\n".join(lines)}
+    # 投稿地图
+    rows = radar_items(cid, int(days or 365), limit=1000)
+    per = {}
+    for x in rows:
+        th = x.get("theme") or "未分类"
+        j = x.get("journal") or "刊名待核"
+        per.setdefault(th, {})
+        per[th][j] = per[th].get(j, 0) + 1
+    out = []
+    lines = ["【投稿地图】近 %d 天：每个主题主要落在哪些刊" % int(days or 365), ""]
+    for t in themes + [k for k in per if k not in themes]:
+        js = per.get(t) or {}
+        if not js:
+            continue
+        tot = sum(js.values())
+        arr = sorted(js.items(), key=lambda z: -z[1])[:6]
+        out.append({"theme": t, "total": tot,
+                    "journals": [{"name": k, "n": v, "share": round(v * 100.0 / tot)}
+                                 for k, v in arr]})
+        lines.append("◆ %s（%d 篇）" % (t, tot))
+        for k, v in arr:
+            lines.append("· %s：%d 篇（%d%%）" % (k, v, round(v * 100.0 / tot)))
+        lines.append("")
+    lines.append("口径：只统计近一年入库条目，未区分中英文刊；投稿前仍需核对刊物的选题范围与影响因子。")
+    return {"ok": True, "kind": "submit", "rows": out, "text": "\n".join(lines)}
+
+
+def radar_contrast(cid="", days=60):
+    """文献—现实对照表：同一议题，学界用什么概念表述、现实里政策推进到哪一步。
+    期刊侧按主题取最近的高分条目；现实侧从线索库（新闻快流）里按主题核心词捞最近报道。"""
+    cfg = _radar_load()
+    cat = _radar_cat(cfg, cid)
+    if not cat:
+        return {"ok": False, "error": "没有可用的雷达分类", "rows": []}
+    jitems = radar_items(cat["id"], max(90, int(days or 60)), limit=500)
+    _radar_init()
+    c = _lab_conn()
+    try:
+        rows = c.execute("SELECT id,title,url,day,src,topic,score FROM leads WHERE day>=? "
+                         "ORDER BY score DESC, day DESC LIMIT 600",
+                         (_lab_day_shift(time.strftime("%Y-%m-%d"), -int(days or 60)),)
+                         ).fetchall()
+    finally:
+        c.close()
+    out = []
+    for th in cat.get("themes") or []:
+        words = [w for w in (th.get("core_zh") or []) + (th.get("ext_zh") or [])
+                 if 3 <= len(w) <= 14]
+        news = []
+        for r in rows:
+            t = r["title"] or ""
+            if any(w in t for w in words):
+                news.append({"id": r["id"], "title": t, "url": r["url"],
+                             "day": r["day"], "src": r["src"]})
+                if len(news) >= 3:
+                    break
+        js = [x for x in jitems if x.get("theme") == th.get("name")][:3]
+        out.append({"theme": th.get("name"),
+                    "concept": "、".join((th.get("core_zh") or [])[:4]),
+                    "journals": js, "news": news})
+    return {"ok": True, "rows": out, "days": int(days or 60)}
+
+
+def radar_export(ids, fmt="ris"):
+    _radar_init()
+    c = _lab_conn()
+    try:
+        qs = ",".join("?" * len(ids)) if ids else ""
+        rows = (c.execute("SELECT * FROM radar_items WHERE id IN (%s)" % qs, ids).fetchall()
+                if ids else [])
+    finally:
+        c.close()
+    out = []
+    for r in rows:
+        if fmt == "bib":
+            key = re.sub(r"\W+", "", (r["journal"] or "ref"))[:12].lower() + r["id"][:6]
+            out.append("@article{%s,\n  title = {%s},\n  journal = {%s},\n  year = {%s},\n"
+                       "  doi = {%s},\n  url = {%s}\n}" % (
+                           key, r["title"], r["journal"], (r["pub"] or r["created"] or "")[:4],
+                           r["doi"] or "", r["url"] or ""))
+        else:
+            out.append("TY  - JOUR\nTI  - %s\nJO  - %s\nPY  - %s\nDO  - %s\nUR  - %s\nER  - " % (
+                r["title"], r["journal"], (r["pub"] or r["created"] or "")[:4],
+                r["doi"] or "", r["url"] or ""))
+    return "\n\n".join(out)
+
+
+# ---------------- 素材包导出（F1–F8） ----------------
+# 一份素材包 = 概览 / 时间轴 / 关键新闻 / 文献 / 理论—现实对照 / 引用 / 口径与边界
+# 版权边界：新闻只出标题 + 首句 + 链接；期刊只出元数据（题录 + DOI）。不出正文全文。
+
+_PACK_SECTIONS = [("overview", "概览"), ("timeline", "时间轴"), ("news", "关键新闻"),
+                  ("docs", "文献"), ("contrast", "理论—现实对照"),
+                  ("cite", "引用"), ("metric", "口径与边界")]
+
+
+def _pk_md(s):
+    """Markdown 表格里不能出现裸竖线 / 换行，否则整张表会破格。"""
+    return re.sub(r"\s+", " ", str(s or "")).replace("|", "\\|").strip()
+
+
+def _pk_first_sentence(s, n=90):
+    s = re.sub(r"\s+", " ", str(s or "")).strip()
+    if not s:
+        return ""
+    m = re.split(r"(?<=[。！？；.!?])", s)
+    out = s
+    for seg in m:
+        if seg.strip():
+            out = seg.strip()
+            break
+    return out[:n]
+
+
+def _pk_bib(r):
+    key = re.sub(r"\W+", "", (r.get("journal") or "ref"))[:12].lower() + str(r.get("id") or "")[:6]
+    yr = (r.get("pub") or r.get("created") or "")[:4]
+    return "@article{%s,\n  title = {%s},\n  journal = {%s},\n  year = {%s},\n  doi = {%s}\n}" % (
+        key or "ref", _pk_md(r.get("title")), _pk_md(r.get("journal")), yr, r.get("doi") or "")
+
+
+def radar_pack(cid="", theme="", days=90, parts=None, pair=""):
+    """V8.0.23：多一个 pair（变量对）限定——从缺口雷达某一行直接出素材包。"""
+    _radar_init()
+    cfg = _radar_load()
+    cat = _radar_cat(cfg, cid) or {}
+    try:
+        days = int(days or 90)
+    except Exception:
+        days = 90
+    days = max(7, min(1095, days))
+    want = list(parts or [k for k, _ in _PACK_SECTIONS])
+    since_day = _lab_day_shift(time.strftime("%Y-%m-%d"), -days)
+    since = since_day + " 00:00:00"
+    today = time.strftime("%Y-%m-%d")
+    kws = []
+    for th in (cat.get("themes") or []):
+        if theme and str(th.get("name") or "") != str(theme):
+            continue
+        kws += [str(w) for w in (th.get("core_zh") or []) if 2 <= len(str(w)) <= 14]
+    kws = list(dict.fromkeys(kws))[:12]
+    pair = str(pair or "").strip()
+    pair_sides = [s.strip() for s in pair.split("↔") if s.strip()] if pair else []
+    if pair_sides:
+        # 变量对的两个词直接进新闻检索词，保证素材包里的新闻侧也贴着这一对变量
+        kws = list(dict.fromkeys([w for w in pair_sides if 2 <= len(w) <= 14] + kws))[:12]
+    docs, news, total_leads = [], [], 0
+    c = _lab_conn()
+    try:
+        q = "SELECT * FROM radar_items WHERE created>=?"
+        args = [since]
+        if cid:
+            q += " AND cat=?"
+            args.append(cid)
+        if pair:
+            q += " AND vpair=?"
+            args.append(pair)
+        q += " ORDER BY created DESC LIMIT 200"
+        for r in c.execute(q, args).fetchall():
+            d = dict(r)
+            if theme and not pair:
+                try:
+                    ths = json.loads(d.get("themes") or "[]")
+                except Exception:
+                    ths = []
+                if theme not in (ths or []) and (d.get("theme") or "") != theme:
+                    continue
+            docs.append(d)
+        if kws:
+            cond = " OR ".join(["title LIKE ?"] * len(kws))
+            rows = c.execute("SELECT title,url,src,day,summary,star FROM leads WHERE ("
+                             + cond + ") AND last_day>=? ORDER BY last_day DESC LIMIT 240",
+                             ["%" + w + "%" for w in kws] + [since_day]).fetchall()
+            seen = set()
+            for r in rows:
+                d = dict(r)
+                k = re.sub(r"\W+", "", str(d.get("title") or ""))[:40]
+                if k in seen:
+                    continue
+                seen.add(k)
+                news.append(d)
+        total_leads = c.execute("SELECT COUNT(*) FROM leads WHERE last_day>=?",
+                                (since_day,)).fetchone()[0]
+    finally:
+        c.close()
+    docs.sort(key=lambda x: (-int(x.get("score") or 0), str(x.get("created") or "")))
+    news.sort(key=lambda x: (-int(x.get("star") or 0), str(x.get("day") or "")), reverse=False)
+    news = list(reversed(news))
+    TL, LN, LD = 30, 12, 10
+    title = pair or theme or (cat.get("name") or "全部主题")
+    blocks = []
+    S = dict(_PACK_SECTIONS)
+
+    if "overview" in want:
+        b = ["## 概览", "",
+             "**议题**：%s　**统计期**：%s ~ %s　**生成时间**：%s" % (
+                 _pk_md(title), since_day, today, time.strftime("%Y-%m-%d %H:%M")),
+             "",
+             "- 文献 **%d** 条（本库入库、已按阈值筛过）· 相关新闻 **%d** 条（去重后）" % (
+                 len(docs), len(news)),
+             "- 样本基数：本库近 %d 天共 **%d** 条线索；期刊侧 %d 本刊在读" % (
+                 days, total_leads, len(cfg.get("journals") or [])),
+             "- 来源：本地连续缓存（每日抓取）+ 期刊当期目录；**T4 聚合源只作线索、不作事实源**",
+             "",
+             "> 用法：整段粘进笔记后按小节删改。新闻引用已按「媒体．标题．日期．URL」生成，期刊给 APA 简式与 BibTeX。",
+             ""]
+        blocks.append(("overview", "\n".join(b)))
+
+    if "timeline" in want:
+        rows = []
+        for d in news[:120]:
+            rows.append((str(d.get("day") or "")[:10], "新闻", d.get("title") or "",
+                         d.get("src") or ""))
+        for d in docs[:80]:
+            # 期刊侧优先用刊期（pub），拿不到月份才退回入库日，避免"全部堆在今天"
+            pub = str(d.get("pub") or "")
+            m = re.search(r"(20\d{2})[-/年.](\d{1,2})", pub)
+            if m:
+                dt = "%s-%02d" % (m.group(1), int(m.group(2)))
+            else:
+                m2 = re.search(r"(20\d{2})", pub)
+                dt = m2.group(1) if m2 else str(d.get("created") or "")[:10]
+            rows.append((dt, "文献", d.get("title") or "", d.get("journal") or ""))
+        rows = [r for r in rows if r[0]]
+        rows.sort(key=lambda x: x[0])
+        rows = rows[:TL]
+        b = ["## 时间轴（最近 %d 条，按发布时间升序）" % len(rows), "",
+             "| 日期 | 类型 | 事件 | 来源 |", "|---|---|---|---|"]
+        for dt, kind, t, src in rows:
+            b.append("| %s | %s | %s | %s |" % (dt, kind, _pk_md(t)[:60], _pk_md(src)))
+        if not rows:
+            b.append("| — | — | 本期没有可用条目 | — |")
+        blocks.append(("timeline", "\n".join(b)))
+
+    if "news" in want:
+        b = ["## 关键新闻（上限 %d 条）" % LN, ""]
+        for i, d in enumerate(news[:LN], 1):
+            b.append("%d. **%s** — %s（%s）" % (i, _pk_md(d.get("title")), _pk_md(d.get("src")),
+                                               _pk_md(str(d.get("day") or "")[:10])))
+            fs = _pk_first_sentence(d.get("summary"))
+            if fs:
+                b.append("   > %s" % fs)
+            if d.get("url"):
+                b.append("   [原文](%s)" % d["url"])
+        if len(news) > LN:
+            b.append("")
+            b.append("*另有 %d 条未列出（超过上限，去线索库按主题筛）。*" % (len(news) - LN))
+        if not news:
+            b.append("本期该议题**本库未见报道**——注意写成「本库未见」，不能写成「无报道」。")
+        blocks.append(("news", "\n".join(b)))
+
+    if "docs" in want:
+        b = ["## 文献（上限 %d 篇）" % LD, ""]
+        for d in docs[:LD]:
+            tr = []
+            if d.get("vpair"):
+                tr.append("变量 " + str(d["vpair"]))
+            if d.get("method"):
+                tr.append("方法 " + str(d["method"]))
+            if d.get("context"):
+                tr.append("情境 " + str(d["context"]))
+            b.append("- **%s**" % _pk_md(d.get("title")))
+            b.append("  %s · %s · %s%s" % (_pk_md(d.get("journal")), _pk_md(d.get("tier")),
+                                           _pk_md(str(d.get("created") or "")[:10]),
+                                           ("　" + _pk_md(" ｜ ".join(tr))) if tr else ""))
+            if d.get("doi"):
+                b.append("  DOI: https://doi.org/%s" % d["doi"])
+        if len(docs) > LD:
+            b.append("")
+            b.append("*另有 %d 篇未列出。*" % (len(docs) - LD))
+        if not docs:
+            b.append("本期还没有入库文献，先在「选题雷达 · 文献流」抓一轮。")
+        blocks.append(("docs", "\n".join(b)))
+
+    if "contrast" in want:
+        pairs = {}
+        for d in docs:
+            if d.get("vpair"):
+                pairs[d["vpair"]] = pairs.get(d["vpair"], 0) + 1
+        top_pair = sorted(pairs.items(), key=lambda x: -x[1])[:1]
+        mainline = ("%s 与 %s 的关系（本刊库出现 %d 次）" % (top_pair[0][0], "家庭行为/结果变量", top_pair[0][1])
+                    if top_pair else "尚未抽出稳定的变量对，先补一轮抓取")
+        where = []
+        if any(re.search(r"DID|双重差分|IV|工具变量|RDD|断点|PSM|匹配", str(d.get("method") or ""))
+               for d in docs):
+            where.append("实证部分 · 识别策略（可用文献里的做法做对照）")
+        if any(d.get("context") for d in docs):
+            where.append("异质性分析 · 情境分组（文献里出现的情境可直接借来做分组）")
+        if news:
+            where.append("引言 · 现实背景（新闻时间轴给出现实推进节奏）")
+        if len(docs) > max(2, len(news)):
+            tension = "学界讨论多于现实案例，适合做理论/综述"
+        elif len(news) > max(2, len(docs)):
+            tension = "现实已发生、学界尚未跟上，适合做实证/首发"
+        else:
+            tension = "两侧大致同步，可做机制检验"
+        first_day = ""
+        for _n in news:
+            if _n.get("day"):
+                first_day = str(_n.get("day"))[:10]
+        b = ["## 理论—现实对照", "",
+             "- **主线**：%s" % mainline,
+             "- **学界议题**：" + ("；".join(_pk_md(d.get("title"))[:40] for d in docs[:3]) or "—"),
+             "- **现实侧**：本库近 %d 天相关新闻 %d 条，最早 %s" % (
+                 days, len(news), first_day or "—"),
+             "- **可用位置**：" + ("；".join(where) if where else "—"),
+             "- **张力点**：期刊 %d 篇 vs 新闻 %d 条 —— %s" % (len(docs), len(news), tension)]
+        blocks.append(("contrast", "\n".join(b)))
+
+    if "cite" in want:
+        b = ["## 引用", "", "### 新闻（中文式）", ""]
+        for d in news[:LN]:
+            b.append("- %s．%s．%s．%s（访问日期：%s）" % (
+                _pk_md(d.get("src") or "来源"), _pk_md(d.get("title")),
+                _pk_md(str(d.get("day") or "")[:10]), d.get("url") or "", today))
+        if not news:
+            b.append("- （本期无）")
+        b += ["", "### 期刊（BibTeX）", "", "```bibtex"]
+        for d in docs[:LD]:
+            b.append(_pk_bib(d))
+        b.append("```")
+        blocks.append(("cite", "\n".join(b)))
+
+    if "metric" in want:
+        b = ["## 口径与边界（引用时必须一起带上）", "",
+             "- 统计期：%s ~ %s；最小粒度：周（日粒度噪音大，仅调试用）" % (since_day, today),
+             "- 计数单位：**事件**优先于文章；同一事件多源转载应合并（当前为标题去重 + 库内合并）",
+             "- 归一化：本包给的是**原始条数**；跨月比较请用「全库占比 ‰」口径（见热度曲线统计口径）",
+             "- 库覆盖：本库源集合固定，**未覆盖全部中文财经媒体**；「本库未见报道」≠「无报道」",
+             "- 时间：以发布时间归期，不用抓取日；时间未知条目（fallback）不进曲线",
+             "- 边界：媒体关注度 ≠ 现实重要性，只能作「讨论热度」证据，不可当因果",
+             ]
+        blocks.append(("metric", "\n".join(b)))
+
+    md = "# 素材包｜%s\n\n" % _pk_md(title) + "\n\n".join(x[1] for x in blocks) + "\n"
+    return {"ok": True, "md": md, "title": title,
+            "stats": {"docs": len(docs), "news": len(news), "leads": total_leads,
+                      "days": days, "since": since_day, "today": today,
+                      "trunc": {"timeline": TL, "news": LN, "docs": LD}},
+            "sections": [{"key": k, "name": S[k], "chars": len(v)} for k, v in blocks]}
+
+
+def radar_debug(titles, cid="", lang="", jid="", cfg=None):
+    cfg = cfg if isinstance(cfg, dict) else _radar_load()
+    cat = _radar_cat(cfg, cid)
+    j = None
+    if jid:
+        j = next((x for x in cfg.get("journals") or [] if x.get("id") == jid), None)
+    rows = []
+    for t in [x for x in str(titles or "").split("\n") if x.strip()][:40]:
+        r = _radar_match(t.strip(), cfg, (cat or {}).get("id", ""), j, lang or None)
+        rows.append({"title": t.strip(), "pass": r["pass"], "score": r["score"],
+                     "threshold": r.get("threshold"), "theme": r.get("theme"),
+                     "hits": r.get("hits"), "extHits": r.get("extHits"),
+                     "softHits": r.get("softHits"), "reason": r.get("reason"),
+                     "triple": r.get("triple"), "lang": r.get("lang")})
+    return {"ok": True, "rows": rows, "cat": (cat or {}).get("name", "")}
+
+
+def radar_overview():
+    cfg = _radar_load()
+    st = radar_stats()
+    # V8.0.21：每本刊的抓取健康度（上次成功抓取 / 近 7 天入库 / 适配器状态）
+    _radar_init()
+    week = _lab_day_shift(time.strftime("%Y-%m-%d"), -7) + " 00:00:00"
+    c = _lab_conn()
+    try:
+        per = {}
+        for r in c.execute("SELECT jid, MAX(created) last_in, SUM(created>=?) w7 "
+                           "FROM radar_items GROUP BY jid", (week,)).fetchall():
+            per[r["jid"]] = {"lastIn": r["last_in"], "w7": r["w7"] or 0}
+    finally:
+        c.close()
+    health = []
+    for j in cfg.get("journals") or []:
+        if not j.get("enabled", True):
+            continue
+        p = per.get(j["id"], {})
+        # V8.0.25 P0-3：「上次成功抓取 = —」却有「近 7 天入库」的组合不允许出现。
+        # 入库本身来自一次成功抓取（同一次抓取事务里写入 radar_items），所以
+        # lastOk 缺失时以最新入库时间兜底显示，二者永远一致。
+        lo = str(j.get("lastOk") or "")
+        if not lo and p.get("lastIn"):
+            lo = str(p["lastIn"])[:16]
+        if j.get("lastErr") and not p.get("lastIn"):
+            h = "失败"
+        elif p.get("lastIn") and p["lastIn"] < (week[:10] + " 00:00:00") and \
+                (not lo or lo < week[:10]):
+            h = "降级"
+        else:
+            h = "正常"
+        health.append({"id": j["id"], "name": j.get("name"), "lastOk": lo,
+                       "lastErr": j.get("lastErr", ""), "lastIn": p.get("lastIn", ""),
+                       "w7": p.get("w7", 0), "health": h})
+    return {"ok": True, "config": cfg, "stats": st,
+            "tiers": _RADAR_TIER_W,
+            "journalHealth": health,
+            "lastFetch": cfg.get("lastFetch", ""),
+            "sampleTitles": [{"lang": l, "title": t} for l, t in _RADAR_SAMPLES]}
+
+
+
+def _lab_sched_loop():
+    """科研线索库后台线程：定时挖矿（30 分钟）+ 晚间简报 + 周日周报。不阻塞抓取。"""
+    time.sleep(45)
+    while True:
+        try:
+            if CFG.settings.get("labEnabled", True):
+                st = _lab_meta_get("last_mine", "")
+                last = 0
+                if st:
+                    try:
+                        last = time.mktime(time.strptime(st, "%Y-%m-%d %H:%M:%S"))
+                    except Exception:
+                        last = 0
+                if time.time() - last > 1800:
+                    lab_mine(days=0)
+                now = time.localtime()
+                hhmm = time.strftime("%H:%M", now)
+                today = time.strftime("%Y-%m-%d")
+                bt = str(CFG.settings.get("labBriefTime") or "20:00")
+                _pick = str(CFG.settings.get("briefPick") or "all")
+                if _pick in ("all", "daily") and hhmm >= bt and _lab_meta_get("last_brief_day", "") != today:
+                    lab_brief_daily(today, save=True)
+                    try:
+                        freq = max(1, min(7, int(CFG.settings.get("labPushEvery") or 1)))
+                    except Exception:
+                        freq = 1
+                    last_push = _lab_meta_get("last_push", "")
+                    ok_push = True
+                    if last_push:
+                        try:
+                            gap = (time.mktime(time.strptime(today, "%Y-%m-%d"))
+                                   - time.mktime(time.strptime(last_push, "%Y-%m-%d"))) // 86400
+                            ok_push = gap >= freq
+                        except Exception:
+                            ok_push = True
+                    if ok_push:
+                        _lab_meta_set("notify_pending", today)
+                        _lab_meta_set("last_push", today)
+                wk = time.strftime("%Y-W%W")
+                if _pick in ("all", "weekly") and now.tm_wday == 6 and hhmm >= "20:30" and _lab_meta_get("last_weekly", "") != wk:
+                    lab_brief_weekly(days=7, save=True)
+        except Exception as e:
+            log("科研线索库定时任务异常: %r" % (e,))
+        time.sleep(300)
+
+
+if os.environ.get("REBANG_JOB_WORKER") != "1":   # V8.0.25：job 子进程不跑定时任务
+    threading.Thread(target=_lab_sched_loop, daemon=True).start()
+
+
+def _report_sched_loop():
+    """定时任务线程：每 60 秒检查一次晨报/周综述时间点（错峰：启动后先等 90 秒）"""
+    time.sleep(90)
+    while True:
+        try:
+            if CFG.settings.get("reportEnabled", True):
+                now = time.localtime()
+                hhmm = time.strftime("%H:%M", now)
+                today = time.strftime("%Y-%m-%d")
+                st = _sched_state()
+                _pick = str(CFG.settings.get("briefPick") or "all")
+                mt = str(CFG.settings.get("reportMorning") or "07:30")
+                if _pick in ("all", "morning") and hhmm >= mt and st.get("morning") != today:
+                    gen_morning_report()
+                wd = int(CFG.settings.get("reportWeeklyDay") if
+                         CFG.settings.get("reportWeeklyDay") is not None else 6)
+                wt = str(CFG.settings.get("reportWeeklyTime") or "08:00")
+                wk = _week_label()
+                if _pick in ("all", "weekly") and now.tm_wday == wd and hhmm >= wt and st.get("weekly") != wk:
+                    gen_weekly_report()
+        except Exception as e:
+            log("定时报告任务异常: %r" % (e,))
+        time.sleep(60)
+
+
+if os.environ.get("REBANG_JOB_WORKER") != "1":   # V8.0.25：job 子进程不跑定时任务
+    threading.Thread(target=_report_sched_loop, daemon=True).start()
+
 
 # 同一源同时只允许一个线程在抓：定时预取与用户请求不再重复抓同一个源，
 # 省下线程池资源，整批速度更快
@@ -5207,7 +14134,7 @@ def refresh_many(sources, force=False, deadline=None):
         return []
     if deadline:
         from concurrent.futures import wait as _cf_wait
-        ex = ThreadPoolExecutor(max_workers=min(24, len(sources)))
+        ex = ThreadPoolExecutor(max_workers=_news_workers(len(sources)))
         futs = [ex.submit(refresh_source, s, force) for s in sources]
         _cf_wait(futs, timeout=deadline)
         pending = [s for s, f in zip(sources, futs) if not f.done()]
@@ -5215,16 +14142,33 @@ def refresh_many(sources, force=False, deadline=None):
             f.cancel()
         ex.shutdown(wait=False)
         return pending
-    with ThreadPoolExecutor(max_workers=min(24, len(sources))) as ex:
+    with ThreadPoolExecutor(max_workers=_news_workers(len(sources))) as ex:
         list(ex.map(lambda s: refresh_source(s, force), sources))
     STORE.save()
     return []
 
 
+def _news_workers(n):
+    """V8.0.25：抓取并发跟着 newsWorkers 设置走（默认 4）。
+    24 线程并发解析会把 GIL 抢爆——accept/接口延迟实测飙到 500ms+，
+    这正是 Stage 1「服务层止血」要掐的点：抓得再快也不能拖慢 UI。"""
+    try:
+        w = int(CFG.settings.get("newsWorkers") or 4)
+    except Exception:
+        w = 4
+    return max(1, min(w, max(1, n)))
+
+
 # V7.9.2：后台刷新统一走一个共享线程池 + 按源去重。
 # 页面会并发发 4~5 个 /api/hot，每个请求都开 24 线程池 → 上百线程抢 GIL，
-# 接口响应被拖到 1 秒以上。现在最多 16 个抓取线程，且同一个源不会重复抓。
-_REFRESH_EX = ThreadPoolExecutor(max_workers=16)
+# 接口响应被拖到 1 秒以上。现在抓取线程数跟着 newsWorkers 设置走（默认 4），
+# 且同一个源不会重复抓。
+def _refresh_workers():
+    try:
+        return max(1, int(CFG.settings.get("newsWorkers") or 4))
+    except Exception:
+        return 4
+_REFRESH_EX = ThreadPoolExecutor(max_workers=_refresh_workers())
 _REFRESH_SET = set()
 _REFRESH_LK = threading.Lock()
 
@@ -5254,12 +14198,18 @@ def refresh_bg(sources, force=False):
 
 
 def _periodic_refresh():
-    """桌面版定时预取：后台强制刷新全部启用源，打开即显示最新缓存，不必等抓取"""
+    """桌面版定时预取：后台强制刷新全部启用源，打开即显示最新缓存，不必等抓取。
+    间隔可由环境变量 REBANG_REFRESH_SEC 覆盖：桌面默认 240s，
+    服务端（1核1G 低配）在 .env 里设 600s，两端共用同一份代码，避免同步时互相覆盖。"""
+    try:
+        _sec = max(60, int(os.environ.get("REBANG_REFRESH_SEC") or "240"))
+    except Exception:
+        _sec = 240
     while True:
-        time.sleep(240)
+        time.sleep(_sec)
         try:
             srcs = [s for s in CFG.sources if s["enabled"]]
-            log("定时预取 %d 个源" % len(srcs))
+            log("定时预取 %d 个源（间隔 %ds）" % (len(srcs), _sec))
             refresh_many(srcs, force=True)
         except Exception as e:
             log("定时预取异常: %r" % (e,))
@@ -5334,6 +14284,15 @@ def translate_text(text, engine="google", keys=None):
     if not re.search(r"[A-Za-z]{3}", text):
         return text
     keys = keys if isinstance(keys, dict) else {}
+    if engine == "argos":
+        # V8.0.9：仅离线——只走本机模型，失败就留原文，不偷偷联网
+        try:
+            r = ARGOS.translate(text, beam_size=2)
+        except Exception:
+            r = ""
+        if r:
+            TRANS_CACHE[ck] = r
+        return r
     if engine == "baidu":
         chain = [(_t_baidu_api, "baidu"), (_t_google, None), (_t_mymemory, None)]
     elif engine == "youdao":
@@ -5360,8 +14319,46 @@ def translate_many(texts, engine="google", keys=None):
     out = {}
     if not texts:
         return out
+    # V8.0.13：已经是中文的标题不必再翻（送进英译中模型只会吐出垃圾）；
+    # 被反爬混淆的标题也原样返回，避免一堆条目撞 key 共用同一句译文。
+    _skip = []
+    for t in texts:
+        _cjk = len(re.findall(r"[\u3400-\u9fff]", t))
+        if _looks_garbled(t) or (_cjk >= 4 and _cjk / max(len(t.replace(" ", "")), 1) > 0.35):
+            out[t] = t
+            _skip.append(t)
+    if _skip:
+        texts = [t for t in texts if t not in out]
+        if not texts:
+            return out
+    # 先用本机持久缓存（翻过一次的标题立刻返回，整页翻译第二次基本 0 秒）
+    with _TR_LOCK:
+        for t in texts:
+            v = _TR_DISK.get(t)
+            if v:
+                out[t] = v
+    texts = [t for t in texts if t not in out]
+    if not texts:
+        return out
+    # V8.0.9：离线/自动优先整批推理（40 条 1~2 秒），别按单条循环——那样每条都要
+    # 重新跑一次完整推理，320 条标题要十几分钟，看起来就像「永远翻不完」。
+    if engine in ("auto", "argos") and ARGOS.available():
+        try:
+            got = ARGOS.translate_batch(texts, beam_size=1)
+        except Exception:
+            got = {}
+        if got:
+            out.update(got)
+            with _TR_LOCK:
+                _TR_DISK.update(got)
+            _tr_save_cache()
+        if engine == "argos":
+            return out
+    rest = [t for t in texts if t not in out]
+    if not rest:
+        return out
     with ThreadPoolExecutor(max_workers=4) as ex:   # M5.5/V7.2 实测 8 并发会触发上游限流反而变慢，保持 4
-        for src, dst in zip(texts, ex.map(lambda t: translate_text(t, engine, keys), texts)):
+        for src, dst in zip(rest, ex.map(lambda t: translate_text(t, engine, keys), rest)):
             if dst:
                 out[src] = dst
     return out
@@ -5499,8 +14496,12 @@ class _CT2Engine:
                 cpus = os.cpu_count() or 2
                 self._tr = ctranslate2.Translator(
                     os.path.dirname(m), device="cpu", compute_type="int8",
-                    inter_threads=1, intra_threads=max(2, min(4, cpus)))
-                self._sp = spm.SentencePieceProcessor(model_file=s)
+                    inter_threads=1, intra_threads=max(2, min(8, cpus)))
+                # V8.0.9：数据目录常带中文（C:\Users\xx\AppData\Roaming\热榜助手V2），
+                # sentencepiece 用文件名加载会报 NOT_FOUND（它的路径处理不吃非 ASCII），
+                # 改成直接把模型字节喂进去，彻底绕开路径编码问题。
+                with open(s, "rb") as _f:
+                    self._sp = spm.SentencePieceProcessor(model_proto=_f.read())
                 pf = self._sp.encode(">>cmn_Hans<<", out_type=str)
                 self._prefix = pf if len(pf) == 1 else []   # 目标语言标记（中文简体）
                 self._bad = ""
@@ -5521,7 +14522,7 @@ class _CT2Engine:
             return {}
         try:
             toks = [list(self._prefix) + self._sp.encode(t, out_type=str) for t in texts]
-            res = self._tr.translate_batch(toks, beam_size=beam_size, max_batch_size=32,
+            res = self._tr.translate_batch(toks, beam_size=beam_size, max_batch_size=64,
                                            batch_type="examples", max_decoding_length=256)
         except Exception as e:
             self._bad = str(e) or e.__class__.__name__
@@ -5539,8 +14540,8 @@ class _CT2Engine:
                 continue
         return out
 
-    def translate(self, text):
-        return self.translate_batch([text], beam_size=1).get(text, "")
+    def translate(self, text, beam_size=1):
+        return self.translate_batch([text], beam_size=beam_size).get(text, "")
 
 
 ARGOS = _CT2Engine()      # 名字沿用：前端与历史接口不变
@@ -5681,12 +14682,12 @@ def translate_titles(texts, keys=None, engine="auto"):
     # 1) 离线模型（已下载时整批推理，几百毫秒出结果，不联网）
     if rest and engine in ("auto", "argos") and ARGOS.installed():
         try:
-            out.update(ARGOS.translate_batch(rest, beam_size=2))
+            out.update(ARGOS.translate_batch(rest, beam_size=1))
         except Exception:
             pass
         rest = [t for t in rest if t not in out]
-    # 2) 在线降级链（没装离线模型 / 离线失败时）：失败再来一轮，避免「只翻前几条」
-    if rest and engine in ("auto", "google", "baidu", "youdao", "mymemory"):
+    # 2) 在线降级链（仅显式指定在线引擎时；auto=只用离线，装不上就保持原文）
+    if rest and engine in ("google", "baidu", "youdao", "mymemory"):
         eng = "google" if engine == "auto" else engine
         kk = trans_keys_get()
         if isinstance(keys, dict):
@@ -5774,14 +14775,411 @@ def img_fetch(url, referer=""):
     return raw, ctype
 
 
+# ---------------------------------------------------------------- V8.0.25 自愈与任务队列
+import faulthandler
+import socket as _socket
+
+_PROC_T0 = time.time()
+_LOGS_DIR = os.path.join(data_dir(), "logs")
+os.makedirs(_LOGS_DIR, exist_ok=True)
+_APP_LOG = os.path.join(_LOGS_DIR, "app.log")
+try:
+    faulthandler.enable(open(_APP_LOG, "a", encoding="utf-8"))
+except Exception:
+    faulthandler.enable()
+
+
+def _wedge_dump(headline):
+    """把当前所有线程的栈写进 logs/app.log（WEDGE/自杀重启前必留证据）"""
+    try:
+        with open(_APP_LOG, "a", encoding="utf-8") as f:
+            f.write("\n[%s] %s (pid=%s)\n" % (time.strftime("%Y-%m-%d %H:%M:%S"),
+                                              headline, os.getpid()))
+            f.flush()
+            faulthandler.dump_traceback(file=f, all_threads=True)
+    except Exception:
+        pass
+    log(headline)
+
+
+# V8.0.25 Stage 1：只读端点微缓存（2s TTL + single-flight）。
+# 验收判据 20 并发 × p99<300ms：lab/overview 单次 CPU ~40ms，20 并发在 GIL 上
+# 串行就是 800ms+。同一瞬间只让一个线程计算，其余等它写缓存（等 ~40ms 远比自己
+# 重算便宜）。写接口进来先清缓存，读到的最多旧 2 秒。
+_RO_CACHE = {}
+_RO_BUSY = {}
+_RO_LK = threading.Lock()
+
+
+def ro_cached(key, ttl, fn, *args, **kw):
+    compute = False
+    with _RO_LK:
+        e = _RO_CACHE.get(key)
+        if e and time.time() - e[0] < ttl:
+            return e[1]
+        if not _RO_BUSY.get(key):
+            _RO_BUSY[key] = True
+            compute = True
+    if compute:
+        try:
+            val = fn(*args, **kw)
+        finally:
+            with _RO_LK:
+                _RO_BUSY[key] = False
+                _RO_CACHE[key] = (time.time(), val)
+        return val
+    # 别人在算：等它落缓存（最多 4s），等不到就自己算兜底
+    for _ in range(400):
+        time.sleep(0.01)
+        with _RO_LK:
+            e = _RO_CACHE.get(key)
+            if e and time.time() - e[0] < ttl and not _RO_BUSY.get(key):
+                return e[1]
+            if not _RO_BUSY.get(key):
+                _RO_BUSY[key] = True
+                compute = True
+                break
+    if compute:
+        try:
+            val = fn(*args, **kw)
+        finally:
+            with _RO_LK:
+                _RO_BUSY[key] = False
+                _RO_CACHE[key] = (time.time(), val)
+        return val
+    return fn(*args, **kw)
+
+
+def _ro_invalidate():
+    with _RO_LK:
+        _RO_CACHE.clear()
+
+
+# 在途请求表：rid -> [t0, endpoint, conn]。超 30 秒由看门狗强制断开。
+_REQ_INFLIGHT = {}
+_REQ_INFLIGHT_LK = threading.Lock()
+_LAST_OK = [time.time()]          # 每个请求正常返回时刷新
+
+
+def _req_watchdog_loop():
+    """看门狗线程：每 2 秒扫在途请求，>30 秒 dump 栈 + 强制断开该连接"""
+    while True:
+        time.sleep(2)
+        try:
+            now = time.time()
+            with _REQ_INFLIGHT_LK:
+                stuck = [(rid, list(v)) for rid, v in _REQ_INFLIGHT.items()
+                         if now - v[0] > 30]
+            for rid, v in stuck:
+                _wedge_dump("WEDGE %s %s %ds 在途=%d"
+                            % (rid, v[1], int(now - v[0]), len(_REQ_INFLIGHT)))
+                conn = v[2]
+                try:
+                    conn.shutdown(_socket.SHUT_RDWR)
+                except Exception:
+                    pass
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                with _REQ_INFLIGHT_LK:
+                    _REQ_INFLIGHT.pop(rid, None)
+        except Exception:
+            pass
+
+
+def _suicide_watch_loop():
+    """全局无响应自重启：在途>=3 且 60 秒无任何请求完成 → dump → flush → os._exit(3)
+    由 start.py supervisor 对退出码 3 用最短退避拉起。"""
+    while True:
+        time.sleep(5)
+        try:
+            with _REQ_INFLIGHT_LK:
+                n = len(_REQ_INFLIGHT)
+            if n >= 3 and time.time() - _LAST_OK[0] > 60:
+                _wedge_dump("SELF-RESTART: 60s 无请求完成，在途 %d" % n)
+                sys.stdout.flush()
+                sys.stderr.flush()
+                os._exit(3)
+        except Exception:
+            pass
+
+
+def _pid_alive(pid):
+    """Windows 安全探活（不能用 os.kill(pid,0)，在 Windows 上那会直接杀进程）"""
+    try:
+        import ctypes
+        k = ctypes.windll.kernel32.OpenProcess(0x1000, False, int(pid))
+        if k:
+            ctypes.windll.kernel32.CloseHandle(k)
+            return True
+        return False
+    except Exception:
+        return False
+
+
+def _cleanup_stale_pid():
+    """启动读 pid 文件：进程在但 ping 不通 → taskkill /F /PID 后再起，避免僵尸占端口"""
+    pf = os.path.join(data_dir(), "rebang.pid")
+    try:
+        if not os.path.exists(pf):
+            return
+        old = int((open(pf, "r", encoding="utf-8").read() or "0").strip() or 0)
+        if not old or old == os.getpid() or not _pid_alive(old):
+            return
+        try:
+            with urllib.request.urlopen(
+                    "http://127.0.0.1:%d/api/ping" % _guess_port(), timeout=2):
+                return  # ping 得通 = 正常实例，别动它
+        except Exception:
+            pass
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/PID", str(old)],
+                           capture_output=True, timeout=10, **_sub_hidden())
+            log("清理僵尸进程 pid=%s 后重新启动" % old)
+    except Exception:
+        pass
+
+
+def _guess_port():
+    try:
+        return int(os.environ.get("REBANG_PORT") or os.environ.get("PORT") or 8920)
+    except Exception:
+        return 8920
+
+
+def _health_logger_loop():
+    """句柄与内存护栏：每 5 分钟记 RSS 与句柄数到 logs/health.log；
+    RSS>600MB 且无在途任务（受 supervisor 托管时）→ 优雅重启。"""
+    while True:
+        time.sleep(300)
+        try:
+            rss, hd = 0, 0
+            try:
+                import psutil
+                pr = psutil.Process()
+                rss = int(pr.memory_info().rss / 1048576)
+                hd = pr.num_handles() if os.name == "nt" else pr.num_fds()
+            except Exception:
+                pass
+            with _REQ_INFLIGHT_LK:
+                n = len(_REQ_INFLIGHT)
+            with open(os.path.join(_LOGS_DIR, "health.log"), "a", encoding="utf-8") as f:
+                f.write("%s pid=%s rss=%dMB handles=%d inflight=%d\n"
+                        % (time.strftime("%Y-%m-%d %H:%M:%S"), os.getpid(), rss, hd, n))
+            if rss > 600 and n == 0 and os.environ.get("REBANG_SUPERVISED") == "1":
+                _wedge_dump("MEM-GUARD: RSS %dMB 且空闲，优雅重启" % rss)
+                try:
+                    STORE.save()
+                    CFG.save()
+                except Exception:
+                    pass
+                sys.stdout.flush()
+                os._exit(0)
+        except Exception:
+            pass
+
+
+# ---------------- 任务队列（POST /api/job/* → 子进程 worker → GET /api/job/<id>） ----------------
+
+_JOBS = {}
+_JOBS_LK = threading.Lock()
+_JOB_SEQ = [0]
+
+
+def _job_new(kind, params):
+    """创建 job 并立即用子进程执行（抓取/解析/摘要/ISSN 等重活不进 web 线程）"""
+    with _JOBS_LK:
+        _JOB_SEQ[0] += 1
+        jid = "%d-%d" % (int(time.time()), _JOB_SEQ[0])
+        _JOBS[jid] = {"id": jid, "kind": kind, "params": dict(params or {}),
+                      "state": "queued", "progress": "", "msg": "", "ts": time.time()}
+        for k in [k for k, v in _JOBS.items() if time.time() - v["ts"] > 3600]:
+            _JOBS.pop(k, None)
+    threading.Thread(target=_job_spawn, args=(kind, params, jid), daemon=True).start()
+    return jid
+
+
+def _job_spawn(kind, params, jid):
+    hb = os.path.join(_LOGS_DIR, "job_%s.hb" % jid)
+    pfile = os.path.join(_LOGS_DIR, "job_%s.json" % jid)
+    payload = json.dumps({"kind": kind, "params": params, "job": jid,
+                          "hb": hb, "pfile": pfile}, ensure_ascii=False)
+    if getattr(sys, "frozen", False):
+        cmd = [sys.executable, "--jobexec", payload]
+    else:
+        cmd = [sys.executable, os.path.abspath(__file__), "--jobexec", payload]
+    env = dict(os.environ)
+    env["REBANG_JOB_WORKER"] = "1"
+    env["REBANG_NO_BROWSER"] = "1"
+    try:
+        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, env=env,
+                                **_sub_hidden())
+    except Exception as e:
+        with _JOBS_LK:
+            j = _JOBS.get(jid)
+            if j:
+                j["state"] = "error"
+                j["msg"] = "无法启动抓取服务: %s" % str(e)[:120]
+        return
+    _job_supervise(jid, proc, hb, pfile, time.time())
+
+
+def _job_supervise(jid, proc, hb, pfile, t0):
+    """90 秒无心跳 terminate；worker 崩溃/被杀 → job 置 error，下次重试即重新 spawn"""
+    while True:
+        time.sleep(5)
+        with _JOBS_LK:
+            j = _JOBS.get(jid)
+        if j is None:
+            return
+        rc = proc.poll()
+        if rc is not None:
+            with _JOBS_LK:
+                j = _JOBS.get(jid)
+                if j:
+                    j["state"] = "done" if rc == 0 else "error"
+                    if rc != 0 and not j.get("msg"):
+                        j["msg"] = "任务进程退出码 %s，可重试" % rc
+                    try:
+                        res = json.load(open(pfile, "r", encoding="utf-8"))
+                        if isinstance(res, dict):
+                            j.update({k: v for k, v in res.items() if k != "ok"})
+                    except Exception:
+                        pass
+            return
+        try:
+            lasthb = float(open(hb, "r", encoding="utf-8").read() or 0)
+        except Exception:
+            lasthb = t0
+        if time.time() - lasthb > 90:
+            try:
+                proc.terminate()
+                proc.wait(5)
+            except Exception:
+                pass
+            with _JOBS_LK:
+                j = _JOBS.get(jid)
+                if j and j["state"] in ("queued", "running"):
+                    j["state"] = "error"
+                    j["msg"] = "抓取服务无心跳已终止（90s），可重试"
+            return
+
+
+def _hb_writer_loop(hb_path, stop_ev):
+    while not stop_ev.is_set():
+        try:
+            open(hb_path, "w").write(str(time.time()))
+        except Exception:
+            pass
+        stop_ev.wait(10)
+
+
+def _job_run(kind, params):
+    """job 子进程里真正执行的活（子进程退出前把结果写 pfile）"""
+    if kind == "fetch":                      # 强制重抓期刊库（V8.0.26：写 radar_items + 单刊隔离报告卡）
+        jids = params.get("jids") or None     # 「只重试失败」传来的期刊 id 列表
+        r = radar_fetch(str(params.get("cat") or ""), int(params.get("limit") or 25), jids=jids)
+        if not r.get("ok"):
+            return {"ok": False, "progress": "100%",
+                    "msg": (r.get("error") or "抓取失败") + " · code=" + (r.get("code") or "UNKNOWN"),
+                    "code": r.get("code") or "UNKNOWN"}
+        return {"progress": "100%", "msg": r["msg"],
+                "report": {k: r.get(k) for k in ("okN", "errN", "added", "scanned",
+                                                  "byCode", "failedJids", "journals")},
+                "okN": r.get("okN"), "errN": r.get("errN")}
+    if kind == "match":                      # 新闻→线索匹配重算（走一次完整管线）
+        r = lab_mine(days=int(params.get("days") or 0), max_rows=20000,
+                     harvest=params.get("harvest"))
+        r = r or {}
+        msg = ("匹配完成：新增 %d 条，合并 %d 条，扫描 %d 条"
+               % (r.get("added") or 0, r.get("merged") or 0, r.get("scanned") or 0))
+        if r.get("harvestN"):
+            msg += "，定向检索 %d 条" % r["harvestN"]
+        if r.get("msg"):
+            msg += "（%s）" % r["msg"]
+        return {"progress": "100%", "msg": msg,
+                "added": r.get("added") or 0, "merged": r.get("merged") or 0,
+                "scanned": r.get("scanned") or 0}
+    if kind == "gap":                        # 预热缺口雷达计算
+        p = radar_gap(str(params.get("cid") or ""))
+        return {"progress": "100%", "msg": "缺口重算完成，%d 组" % len(p), "pairs": len(p)}
+    if kind == "abstract":                   # 补摘要/被引
+        dois = params.get("dois") or []
+        if not dois:
+            dois = [r["doi"] for r in lit_missing(int(params.get("days") or 90))
+                    if r.get("doi")]
+        r = lit_fill(dois, limit=int(params.get("limit") or 12))
+        return {"progress": "100%", "msg": "补全完成：%s" % json.dumps(r, ensure_ascii=False)[:160],
+                "fill": r}
+    if kind == "issn":                       # 一键补齐 ISSN
+        r = journal_issn_autofill()
+        return {"progress": "100%", "msg": "补齐完成：%s" % json.dumps(r, ensure_ascii=False)[:200],
+                "report": r}
+    if kind == "repair":                     # 一键修复（补ISSN→换适配器→试抓→补摘要）
+        r = lab_repair()
+        return {"progress": "100%",
+                "msg": "修复完成：%s" % "；".join("%s%s" % (s["step"], "✓" if s["ok"] else "✗")
+                                                  for s in r.get("steps") or []),
+                "report": r}
+    raise ValueError("未知任务类型 %s" % kind)
+
+
+def _jobexec_main(payload_json):
+    """子进程入口：--jobexec <payload>。写心跳、跑活、写结果文件，退出码 0/1。"""
+    d = json.loads(payload_json)
+    stop_ev = threading.Event()
+    hb = d.get("hb")
+    if hb:
+        threading.Thread(target=_hb_writer_loop, args=(hb, stop_ev), daemon=True).start()
+    rc = 0
+    try:
+        res = _job_run(d.get("kind"), d.get("params") or {})
+        res.setdefault("ok", True)
+    except Exception as e:
+        res = {"ok": False, "msg": str(e)[:200]}
+        rc = 1
+    try:
+        with open(d.get("pfile") or os.devnull, "w", encoding="utf-8") as f:
+            json.dump(res, f, ensure_ascii=False)
+    except Exception:
+        pass
+    stop_ev.set()
+    sys.exit(rc)
+
+
 # ---------------------------------------------------------------- HTTP
+
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "RebangHelper/" + APP_VER
     protocol_version = "HTTP/1.1"
+    disable_nagle_algorithm = True   # V8.0.25：TCP_NODELAY，头/体两次小包写不再吃 delayed-ACK（并发 p99 关键）
 
     def log_message(self, fmt, *args):
         pass
+
+    def handle_one_request(self):
+        """V8.0.25 自愈：记录在途请求（30 秒 deadline 由看门狗强制断开），
+        请求正常返回时刷新 LAST_OK（60 秒无完成 + 在途>=3 → 进程自杀重启）。"""
+        rid = "%s-%s" % (id(self), time.time())
+        t0 = time.time()
+        try:
+            ep = (self.path or "?").split("?")[0][:60]
+        except Exception:
+            ep = "?"
+        with _REQ_INFLIGHT_LK:
+            _REQ_INFLIGHT[rid] = [t0, ep, self.connection]
+        ok_req = False
+        try:
+            BaseHTTPRequestHandler.handle_one_request(self)
+            ok_req = True
+        finally:
+            with _REQ_INFLIGHT_LK:
+                _REQ_INFLIGHT.pop(rid, None)
+            if ok_req:
+                _LAST_OK[0] = time.time()
 
     def _send(self, code, body, ctype="application/json; charset=utf-8", extra=None):
         if isinstance(body, str):
@@ -5883,6 +15281,12 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/trans/keys":
                 # V7.8.5：读取本机保存的百度/有道密钥（启动时前端自动回填 localStorage）
                 self._json({"ok": True, "keys": trans_keys_get()})
+            elif path == "/api/exam":
+                # V8.1.12：职业考试导航数据（内置烘焙，公开只读，三端共用）
+                if EXAM_NAV_DATA:
+                    self._json({"ok": True, "data": EXAM_NAV_DATA})
+                else:
+                    self._json({"ok": False, "error": "exam nav data unavailable"})
             elif path == "/api/config":
                 self._json({"app": APP_VER, "author": AUTHOR, "name": APP_NAME,
                             "settings": CFG.settings, "sources": CFG.sources,
@@ -5943,6 +15347,347 @@ class Handler(BaseHTTPRequestHandler):
                                 "count": len(items), "items": items})
                 except Exception as e:
                     self._json({"ok": False, "error": str(e)[:120], "items": []})
+            elif path == "/api/radar-titles/info":
+                # V8.1.6：期刊题目缓存目录信息（含统计：累计题数 / 入池数 / 未入池数）
+                try:
+                    d = radar_titles_dir()
+                    try:
+                        os.makedirs(d, exist_ok=True)
+                    except Exception:
+                        pass
+                    files = sorted([x for x in os.listdir(d)
+                                    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", x)])[-7:] \
+                            if os.path.isdir(d) else []
+                    total = pooled = 0
+                    for day in files:
+                        f = os.path.join(d, day, "_all.jsonl")
+                        if not os.path.isfile(f):
+                            continue
+                        try:
+                            with open(f, "r", encoding="utf-8", errors="replace") as fh:
+                                for ln in fh:
+                                    if not ln.strip():
+                                        continue
+                                    total += 1
+                                    try:
+                                        if json.loads(ln).get("pooled"):
+                                            pooled += 1
+                                    except Exception:
+                                        pass
+                        except Exception:
+                            pass
+                    self._json({"ok": True, "dir": d,
+                                "keep": int(CFG.settings.get("radarTitlesKeep") if CFG.settings.get("radarTitlesKeep") is not None else 30),
+                                "days": files, "desktop": True, "dataDir": data_dir(),
+                                "exists": os.path.isdir(d), "total": total,
+                                "pooled": pooled, "unpooled": total - pooled})
+                except Exception as e:
+                    log("radar-titles/info 失败: %r" % (e,))
+                    self._json({"ok": False, "error": str(e)[:120],
+                                "dir": os.path.join(research_dir(), "期刊题目缓存"),
+                                "keep": 30, "desktop": True, "dataDir": data_dir()})
+            elif path == "/api/radar-titles/preview":
+                # V8.1.6：期刊题目缓存预览（最近 40 条）
+                try:
+                    items = radar_titles_preview(40)
+                    self._json({"ok": True, "dir": radar_titles_dir(),
+                                "count": len(items), "items": items})
+                except Exception as e:
+                    self._json({"ok": False, "error": str(e)[:120], "items": []})
+            elif path == "/api/llm/presets":
+                # V8.1：LLM 预设清单 + 当前配置（Key 只回掩码，不回原文）
+                self._json({"ok": True, "presets": LLM_PRESETS,
+                            "provider": CFG.settings.get("llmProvider") or "zhipu",
+                            "base": CFG.settings.get("llmBase") or "",
+                            "model": CFG.settings.get("llmModel") or "",
+                            "hasKey": bool(llm_key_get()),
+                            "keyMasked": llm_key_masked()})
+            elif path == "/api/llm/usage":
+                # V8.0.23：D 质量与成本 —— 本月用量 / 任务表 / 四道闸 / 发送范围 / 每日上限
+                self._json({"ok": True, "usage": _llm_usage_snapshot(),
+                            "tasks": _llm_tasks_norm(CFG.settings.get("llmTasks")),
+                            "taskDefs": [{"id": t["id"], "name": t["name"], "desc": t["desc"],
+                                          "temp": t["temp"], "maxN": t["maxN"]}
+                                         for t in LLM_TASKS_DEF],
+                            "gates": _llm_gates_norm(CFG.settings.get("llmGates")),
+                            "gatesOff": _llm_gates_off(_llm_gates_norm(CFG.settings.get("llmGates"))),
+                            "send": _llm_send_norm(CFG.settings.get("llmSend")),
+                            "dailyCap": int(CFG.settings.get("llmDailyCap") or 300),
+                            "briefPick": str(CFG.settings.get("briefPick") or "all")})
+            elif path == "/api/llm/prompts":
+                # V8.0.23：C 提示词 —— 当前版本 + 历史（默认模板一并回，便于恢复）
+                self._json({"ok": True, "prompts": _llm_prompts_norm(CFG.settings.get("llmPrompts"))})
+            elif path == "/api/research/dir":
+                # V8.1：研究工作台目录信息（设置页显示 + 一键打开）
+                _research_ensure_readme()
+                self._json({"ok": True, "dir": research_dir(),
+                            "exists": os.path.isdir(research_dir()),
+                            "desktop": sys.platform == "win32",
+                            "dataDir": data_dir()})
+            elif path == "/api/lab/today":
+                # V8.0.23：「今日」四宫格落地页
+                self._json(lab_today())
+            elif path == "/api/lab/overview":
+                # V8.1.0 科研线索库：总览（词库、专题、统计、待读简报）；V8.0.25 微缓存
+                try:
+                    def _lab_ov():
+                        st = lab_stats()
+                        return {"ok": True, "stats": st, "topics": lab_topic_list(),
+                                "pools": lab_pool_list(),
+                                "excl": lab_excl_list(),
+                                "settings": {"enabled": bool(CFG.settings.get("labEnabled", True)),
+                                             "briefTime": CFG.settings.get("labBriefTime") or "20:00",
+                                             "push": bool(CFG.settings.get("labPush", True)),
+                                             "harvest": bool(CFG.settings.get("labHarvest", True)),
+                                             "journals": bool(CFG.settings.get("labJournals", True)),
+                                             "journalEvery": int(CFG.settings.get("labJournalEvery") or 7),
+                                             "journalLast": _lab_meta_get("last_journal_day", ""),
+                                             "journalStat": _lab_meta_get("last_journal_stat", ""),
+                                             "litMailto": CFG.settings.get("litMailto") or "",
+                                             "harvestN": int(CFG.settings.get("labHarvestN") or 3),
+                                             "labWizardDone": bool(CFG.settings.get("labWizardDone")),
+                                             "dailyTarget": int(CFG.settings.get("labDailyTarget") or 5)},
+                                "notifyPending": _lab_meta_get("notify_pending", ""),
+                                "today": time.strftime("%Y-%m-%d"),
+                                "llmKey": bool(llm_key_get())}
+                    self._json(ro_cached("/api/lab/overview", 3.0, _lab_ov))
+                except Exception as e:
+                    self._json({"ok": False, "error": str(e)[:160]})
+            elif path == "/api/lab/snapshot":
+                # V8.0.21 可信层：读原文快照（缺失时尝试现抓一次）
+                try:
+                    self._json(lab_snapshot_get(qs.get("id", [""])[0]))
+                except Exception as e:
+                    self._json({"ok": False, "error": str(e)[:160]})
+            elif path == "/api/lab/cite":
+                # V8.0.21 可引层：引文卡（GB/T 7714 + APA）+ 规则拼装综述句
+                try:
+                    self._json(lab_cite(qs.get("kind", ["lead"])[0], qs.get("id", [""])[0]))
+                except Exception as e:
+                    self._json({"ok": False, "error": str(e)[:160]})
+            elif path == "/api/lab/leads":
+                try:
+                    g = lambda k, d="": qs.get(k, [d])[0]
+                    # 注意：parse_qs 默认丢弃空值，`pool=`（待归档）必须看原始 query 才认得出来
+                    pool = g("pool", "__all__")
+                    if "pool=" in (p.query or ""):
+                        # 注意：parse_qs 默认丢弃空值，`pool=`（待归档）必须看原始 query 才认得出来
+                        pool = qs.get("pool", [""])[0]
+                    else:
+                        pool = "__all__"
+                    _qkey = "/api/lab/leads?" + (p.query or "")   # V8.0.25 微缓存（按 query 区分）
+                    def _lab_q():
+                        return {"ok": True, **lab_query(
+                            topic=g("topic"), pool=None if pool == "__all__" else pool,
+                            star=g("star") in ("1", "true"),
+                            fav=g("fav") in ("1", "true"),
+                            unread=g("unread") in ("1", "true"),
+                            q=g("q"), day=g("day"), days=int(g("days", "0") or 0),
+                            kind=g("kind"), ind=g("ind"),
+                            limit=int(g("limit", "80") or 80),
+                            offset=int(g("offset", "0") or 0),
+                            order=g("order", "smart"))}
+                    self._json(ro_cached(_qkey, 3.0, _lab_q))
+                except Exception as e:
+                    self._json({"ok": False, "error": str(e)[:160], "items": [], "total": 0})
+            elif path == "/api/lab/brief":
+                try:
+                    kind = qs.get("kind", ["daily"])[0]
+                    day = qs.get("day", [""])[0]
+                    llm = qs.get("llm", ["0"])[0] in ("1", "true")
+                    if kind == "weekly":
+                        r = lab_brief_weekly(use_llm=llm)
+                    else:
+                        r = lab_brief_daily(day=day, use_llm=llm)
+                    r["notify"] = r.get("notify") or ""
+                    self._json(r)
+                except Exception as e:
+                    self._json({"ok": False, "error": str(e)[:160]})
+            elif path == "/api/lab/lead":
+                lid = qs.get("id", [""])[0]
+                names = {t["id"]: t["name"] for t in lab_topic_list(False)}
+                c = _lab_conn()
+                try:
+                    row = c.execute("SELECT * FROM leads WHERE id=?", (lid,)).fetchone()
+                finally:
+                    c.close()
+                self._json({"ok": bool(row),
+                            "item": _lab_row_out(row, names) if row else None})
+            elif path == "/api/radar/overview":
+                # V8.0.18 选题雷达：规则 + 期刊库 + 统计（前端所有编辑页的数据源）；V8.0.25 微缓存
+                try:
+                    self._json(ro_cached("/api/radar/overview?" + (p.query or ""), 3.0, radar_overview))
+                except Exception as e:
+                    self._json({"ok": False, "error": str(e)[:160]})
+            elif path == "/api/radar/items":
+                try:
+                    g = lambda k, d="": qs.get(k, [d])[0]
+                    _ik = "/api/radar/items?" + (p.query or "")   # V8.0.25 微缓存
+                    def _radar_items():
+                        return {"ok": True, "items": radar_items(
+                            cid=g("cat"), days=int(g("days", "0") or 0), theme=g("theme"),
+                            limit=int(g("limit", "120") or 120), q=g("q"))}
+                    self._json(ro_cached(_ik, 3.0, _radar_items))
+                except Exception as e:
+                    self._json({"ok": False, "error": str(e)[:160], "items": []})
+            elif path == "/api/radar/gap":
+                try:
+                    g = lambda k, d="": qs.get(k, [d])[0]
+                    if g("fmt") == "csv":
+                        csv = radar_gap(g("cat"),
+                                        int(g("days", "0") or 0) or None, fmt="csv")
+                        self._send(200, csv.encode("utf-8"),
+                                   "text/csv; charset=utf-8")
+                    elif g("debug") == "1":
+                        d = radar_gap(g("cat"),
+                                      int(g("days", "0") or 0) or None, debug=True)
+                        d["ok"] = True
+                        self._json(d)
+                    else:
+                        self._json({"ok": True, "pairs": radar_gap(g("cat"),
+                                    int(g("days", "0") or 0) or None)})
+                except Exception as e:
+                    self._json({"ok": False, "error": str(e)[:160], "pairs": []})
+            elif path == "/api/radar/contrast":
+                try:
+                    g = lambda k, d="": qs.get(k, [d])[0]
+                    self._json(radar_contrast(g("cat"), int(g("days", "60") or 60)))
+                except Exception as e:
+                    self._json({"ok": False, "error": str(e)[:160], "rows": []})
+            elif path == "/api/radar/digest":
+                # V8.0.24：周度文献速览 / 月度前沿 / 季度选题地图 / 投稿地图
+                try:
+                    g = lambda k, d="": qs.get(k, [d])[0]
+                    d = g("days")
+                    self._json(radar_digest(g("kind", "weekly") or "weekly", g("cat"),
+                                            int(d) if d else None))
+                except Exception as e:
+                    self._json({"ok": False, "error": str(e)[:160]})
+            elif path == "/api/lit/work":
+                # V8.0.25：GET 只读 works 缓存；缓存缺失返回 not_ready 并投递 job，
+                # 绝不在请求线程里等 Crossref/OpenAlex
+                try:
+                    g = lambda k, d="": qs.get(k, [d])[0]
+                    doi = str(g("doi") or "").strip().lower()
+                    doi = re.sub(r"^https?://(dx\.)?doi\.org/", "", doi)
+                    _works_init()
+                    c = _lab_conn()
+                    try:
+                        r = c.execute("SELECT * FROM works WHERE doi=?", (doi,)).fetchone()
+                    finally:
+                        c.close()
+                    if r and not g("refresh") == "1":
+                        self._json(_work_row_out(r))
+                        return
+                    jid = _job_new("abstract", {"dois": [doi], "limit": 1})
+                    self._json({"ok": True, "state": "QUEUED", "doi": doi,
+                                "job": jid, "error": "not_ready"})
+                except Exception as e:
+                    self._json({"ok": False, "state": "FETCH_FAIL", "error": str(e)[:160]})
+            elif path == "/api/lit/abstract":
+                try:
+                    g = lambda k, d="": qs.get(k, [d])[0]
+                    doi = str(g("doi") or "").strip().lower()
+                    doi = re.sub(r"^https?://(dx\.)?doi\.org/", "", doi)
+                    cached = _rd_abs_cached(doi)
+                    if (cached or "").strip():
+                        self._json({"ok": True, "state": "HAS", "text": cached,
+                                    "src": ""})
+                        return
+                    jid = _job_new("abstract", {"dois": [doi], "limit": 1})
+                    self._json({"ok": True, "state": "QUEUED", "job": jid,
+                                "error": "not_ready", "text": "", "src": ""})
+                except Exception as e:
+                    self._json({"ok": False, "state": "FETCH_FAIL",
+                                "text": str(e)[:120], "src": ""})
+            elif path == "/api/lit/missing":
+                try:
+                    g = lambda k, d="": qs.get(k, [d])[0]
+                    self._json({"ok": True, "items": lit_missing(int(g("days", "90") or 90))})
+                except Exception as e:
+                    self._json({"ok": False, "error": str(e)[:160], "items": []})
+            elif path == "/api/journal/audit":
+                try:
+                    self._json(journal_audit())
+                except Exception as e:
+                    self._json({"ok": False, "error": str(e)[:160]})
+            elif path == "/api/radar/weekly":
+                try:
+                    g = lambda k, d="": qs.get(k, [d])[0]
+                    self._json(radar_weekly(g("cat"), int(g("days", "7") or 7)))
+                except Exception as e:
+                    self._json({"ok": False, "error": str(e)[:160]})
+            elif path == "/api/radar/pack":
+                # V8.0.19 素材包：概览 / 时间轴 / 新闻 / 文献 / 对照 / 引用 / 口径
+                try:
+                    g = lambda k, d="": qs.get(k, [d])[0]
+                    parts = [x for x in g("parts").split(",") if x] or None
+                    self._json(radar_pack(cid=g("cat"), theme=g("theme"),
+                                          days=int(g("days", "90") or 90), parts=parts,
+                                          pair=g("pair")))
+                except Exception as e:
+                    self._json({"ok": False, "error": str(e)[:200]})
+            elif path == "/api/radar/export":
+                try:
+                    ids = [x for x in qs.get("ids", [""])[0].split(",") if x]
+                    fmt = qs.get("fmt", ["ris"])[0]
+                    self._json({"ok": True, "text": radar_export(ids, fmt)})
+                except Exception as e:
+                    self._json({"ok": False, "error": str(e)[:160]})
+            elif path == "/api/lab/reports":
+                kind = qs.get("kind", ["daily"])[0]
+                d = _rsub("日报" if kind != "weekly" else "周报")
+                pre = "lab-"
+                items = []
+                try:
+                    for fn in sorted(os.listdir(d), reverse=True):
+                        if fn.startswith(pre) and fn.endswith(".html"):
+                            items.append({"file": fn, "path": os.path.join(d, fn),
+                                          "ts": os.path.getmtime(os.path.join(d, fn))})
+                except Exception:
+                    pass
+                self._json({"ok": True, "items": items[:30]})
+            elif path == "/api/reports/list":
+                kind = qs.get("kind", ["morning"])[0]
+                kind = {"morning": "日报", "weekly": "周报"}.get(kind, kind)
+                self._json({"ok": True, "dir": _rsub(kind),
+                            "items": _reports_list(kind)})
+            elif path == "/api/reports/view":
+                # 浏览器直接查看报告 HTML（桌面/网页版通用；仅限研究工作台内文件）
+                p = qs.get("path", [""])[0]
+                if not _safe_report_path(p):
+                    self._json({"ok": False, "error": "路径不在研究工作台内"}, code=403)
+                else:
+                    try:
+                        with open(p, "rb") as f:
+                            self._send(200, f.read(), "text/html; charset=utf-8")
+                    except Exception as e:
+                        self._json({"ok": False, "error": str(e)[:120]})
+            elif path == "/api/reports/open":
+                p = qs.get("path", [""])[0]
+                if p == "__root__":
+                    # 打开研究工作台根目录（设置页「打开目录」按钮）
+                    _research_ensure_readme()
+                    rd = research_dir()
+                    if sys.platform == "win32" and os.path.isdir(rd):
+                        try:
+                            os.startfile(rd)  # noqa
+                            self._json({"ok": True})
+                        except Exception as e:
+                            self._json({"ok": False, "error": str(e)[:120]})
+                    else:
+                        self._json({"ok": False, "error": "仅桌面版支持直接打开目录"})
+                    return
+                if not _safe_report_path(p):
+                    self._json({"ok": False, "error": "路径不在研究工作台内"})
+                elif sys.platform == "win32":
+                    try:
+                        os.startfile(p)  # noqa: 桌面版直接用系统默认程序打开
+                        self._json({"ok": True})
+                    except Exception as e:
+                        self._json({"ok": False, "error": str(e)[:120]})
+                else:
+                    self._json({"ok": False, "error": "手机/网页版请用「查看」"})
             elif path == "/api/hot":
                 ids = [x for x in (qs.get("ids", [""])[0] or "").split(",") if x]
                 force = qs.get("force", ["0"])[0] == "1"
@@ -6042,22 +15787,25 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/default_sources":
                 self._json({"ok": True, "sources": deep_copy(DEFAULT_SOURCES)})
             elif path == "/api/tts/audio":
-                # 手机端在线朗读：云端合成 mp3 → WebView <audio> 播放（双保险的第二条路）
+                # 手机/网页端朗读：服务端合成音频 → WebView <audio> 播放。
+                # V8.0.10：优先小雅离线女声（零流量、无密钥），失败时微软在线兜底
                 text = qs.get("text", [""])[0][:600]
                 try:
                     rate = float(qs.get("rate", ["1.0"])[0])
                 except Exception:
                     rate = 1.0
-                data = tts_synth_mp3(text, rate) if text else None
+                engine = (qs.get("engine", [""])[0]
+                          or str(CFG.settings.get("ttsEngine") or "auto"))
+                data, mime = tts_synth_audio(text, rate, engine) if text else (None, "")
                 if data:
                     self.send_response(200)
-                    self.send_header("Content-Type", "audio/mpeg")
+                    self.send_header("Content-Type", mime)
                     self.send_header("Content-Length", str(len(data)))
                     self.send_header("Cache-Control", "no-store")
                     self.end_headers()
                     self.wfile.write(data)
                 else:
-                    self._json({"ok": False, "error": "在线语音不可用"}, code=503)
+                    self._json({"ok": False, "error": "语音合成不可用"}, code=503)
             elif path == "/api/fav":
                 self._json({"ok": True, "favorites": CFG.favorites})
             elif path == "/api/history":
@@ -6092,13 +15840,48 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/tts/status":
                 with _TTS_LOCK:
                     p = _TTS["proc"]
+                pe = _piper_engine()
                 self._json({"ok": sys.platform == "win32",
                             "speaking": bool(_TTS.get("playing") or (p and p.poll() is None)),
-                            "err": _TTS.get("err", ""), "engine": _TTS.get("engine", "")})
-            elif path == "/api/ping":
+                            "err": _TTS.get("err", ""), "engine": _TTS.get("engine", ""),
+                            "piper": bool(pe), "piperErr": _PIPER.get("err", "")})
+            elif path == "/api/wedge":
+                # V8.0.25 验收专用：人为制造卡死（并发调 3 次 → 60 秒内进程自杀重启）。
+                # 仅隔离测试用：ms 上限 120000。
+                try:
+                    ms = min(int(qs.get("ms", ["60000"])[0]), 120000)
+                except Exception:
+                    ms = 60000
+                time.sleep(ms / 1000.0)
+                self._json({"ok": True, "slept": ms})
+            elif path.startswith("/api/job/"):
+                # V8.0.25：GET /api/job/<id> → {state, progress, msg}
+                jid = path[len("/api/job/"):].strip("/")
+                with _JOBS_LK:
+                    j = dict(_JOBS.get(jid) or {})
+                if not j:
+                    self._json({"ok": False, "error": "not_found", "id": jid})
+                else:
+                    j["ok"] = True
+                    self._json(j)
+            elif path == "/api/hello":
+                # V8.1.8：页面加载/刷新 → 取消待退出（区分「刷新」与「真关闭窗口」）
+                cancel_quit()
                 WATCH.touch()
+                self._json({"ok": True})
+            elif path == "/api/bye":
+                # V8.1.8：页面关闭（pagehide）→ 安排延迟退出；刷新会被随后的 hello 取消
+                sched_quit(4.0)
+                self._json({"ok": True})
+            elif path == "/api/ping":
+                # V8.1.8：内部保活循环带 ?warm=1，不 touch 看门狗（否则界面关了也永不退出）
+                if not qs.get("warm"):
+                    WATCH.touch()
                 self._json({"ok": True, "tray": bool(TRAY and TRAY.ok),
-                            "app": APP_NAME, "ver": APP_VER})
+                            "app": APP_NAME, "ver": APP_VER,
+                            "ready": bool(_BOOT_DONE[0]),
+                            "pid": os.getpid(),
+                            "boot_ms": int((time.time() - _PROC_T0) * 1000)})
             elif path == "/api/show":
                 # 另一个实例启动时来叫醒本实例：优先聚焦已有窗口，否则重开一个
                 WATCH.touch()
@@ -6136,12 +15919,327 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         p = urllib.parse.urlparse(self.path)
         qs = urllib.parse.parse_qs(p.query)
+        _ro_invalidate()   # V8.0.25：写操作后清只读微缓存，GET 立刻见到新数据
         n = int(self.headers.get("Content-Length") or 0)
         try:
             body = json.loads((self.rfile.read(n) if n else b"{}").decode("utf-8") or "{}")
         except Exception:
             body = {}
         try:
+            # ---------------- V8.1：LLM 接口 / 报告任务 ----------------
+            if p.path == "/api/llm/key":
+                # 保存/清除 LLM API Key（仅存本机 llm_keys.json，不进配置、不跟云同步）
+                if "key" in body:
+                    llm_key_set(str(body.get("key") or ""))
+                self._json({"ok": True, "has": bool(llm_key_get()),
+                            "masked": llm_key_masked()})
+                return
+            if p.path == "/api/llm/test":
+                # 连通性测试：body 可带 provider/base/model/key（保存前就能先测）
+                _rb, _rm, _rk, _rerr = _llm_resolve(
+                    body.get("provider"), body.get("base"), body.get("model"), body.get("key"))
+                t0 = time.time()
+                ok, txt, err = llm_chat(
+                    [{"role": "user", "content": "收到请只回复两个字母：OK"}],
+                    provider=body.get("provider"), base=body.get("base"),
+                    model=body.get("model"), key=body.get("key"),
+                    max_tokens=8, timeout=25)
+                self._json({"ok": ok, "error": err or _rerr,
+                            "ms": int((time.time() - t0) * 1000),
+                            "sample": txt[:60],
+                            "model": _rm or "", "base": _rb or "",
+                            "jsonMode": "OpenAI 兼容协议支持（未逐家实测）"})
+                return
+            if p.path == "/api/llm/chat":
+                msgs = body.get("messages")
+                if not isinstance(msgs, list) or not msgs:
+                    q = str(body.get("prompt") or "").strip()
+                    if not q:
+                        self._json({"ok": False, "error": "缺少 messages 或 prompt"})
+                        return
+                    msgs = [{"role": "user", "content": q[:6000]}]
+                ok, txt, err = llm_chat(msgs, provider=body.get("provider"),
+                                        base=body.get("base"),
+                                        model=body.get("model"),
+                                        key=body.get("key"),
+                                        max_tokens=body.get("max_tokens"))
+                self._json({"ok": ok, "text": txt, "error": err})
+                return
+            # ---------------- V8.1.0 科研线索库 ----------------
+            if p.path == "/api/lab/wizard":
+                # V8.0.25 [23] 首启三步向导：研究方向一句话 / 每天几条 / 是否接大模型
+                self._json(lab_wizard(body.get("direction"), body.get("perDay") or 5,
+                                      bool(body.get("useLlm"))))
+                return
+            if p.path == "/api/lab/lexicon/gen":
+                # V8.0.25 [25] 词表自动生成（LLM 或内置；只给草稿不写盘）
+                self._json(lab_lexicon_gen(str(body.get("direction") or "")))
+                return
+            if p.path == "/api/lab/lexicon/replay":
+                # V8.0.25 [25][36] 回放验证：预计条数 + 抽检；保存前必看
+                self._json(lab_lexicon_replay(body.get("core"), body.get("ext"),
+                                              body.get("excl")))
+                return
+            if p.path == "/api/lab/mine":
+                _hv = body.get("harvest")
+                self._json(lab_mine(days=int(body.get("days") or 0), force=True,
+                                    harvest=None if _hv is None else bool(_hv)))
+                return
+            # V8.0.25 任务队列：POST /api/job/{fetch,match,gap,abstract,issn,repair} → 子进程
+            if p.path.startswith("/api/job/"):
+                kind = p.path[len("/api/job/"):].strip("/")
+                if kind not in ("fetch", "match", "gap", "abstract", "issn", "repair"):
+                    self._json({"ok": False, "error": "未知任务类型"})
+                    return
+                _params = body if isinstance(body, dict) else {}
+                jid = _job_new(kind, _params)
+                self._json({"ok": True, "job": jid, "kind": kind})
+                return
+            if p.path == "/api/llm/cfg":
+                # V8.0.23：保存任务表 / 四道闸 / 发送范围 / 每日上限 / 简报选择
+                if "tasks" in body:
+                    CFG.settings["llmTasks"] = _llm_tasks_norm(body.get("tasks"))
+                if "gates" in body:
+                    CFG.settings["llmGates"] = _llm_gates_norm(body.get("gates"))
+                if "send" in body:
+                    CFG.settings["llmSend"] = _llm_send_norm(body.get("send"))
+                if "dailyCap" in body:
+                    try:
+                        CFG.settings["llmDailyCap"] = max(0, min(2000, int(body.get("dailyCap"))))
+                    except Exception:
+                        pass
+                if "briefPick" in body:
+                    v = str(body.get("briefPick") or "all")
+                    if v not in ("all", "morning", "daily", "weekly"):
+                        v = "all"
+                    CFG.settings["briefPick"] = v
+                CFG.save()
+                self._json({"ok": True, "tasks": _llm_tasks_norm(CFG.settings.get("llmTasks")),
+                            "gates": _llm_gates_norm(CFG.settings.get("llmGates")),
+                            "send": _llm_send_norm(CFG.settings.get("llmSend")),
+                            "gatesOff": _llm_gates_off(_llm_gates_norm(CFG.settings.get("llmGates")))})
+                return
+            if p.path == "/api/llm/prompts":
+                # V8.0.23：提示词保存（版本 +1，留最近 5 版）或回滚
+                tid = str(body.get("task") or "")
+                if tid not in [t["id"] for t in LLM_TASKS_DEF]:
+                    self._json({"ok": False, "error": "未知任务"})
+                    return
+                ps = _llm_prompts_norm(CFG.settings.get("llmPrompts"))
+                p0 = ps.get(tid) or {}
+                if "rollback" in body:
+                    v = int(body.get("rollback") or 0)
+                    hist = p0.get("hist") or []
+                    hit = next((h for h in hist if int(h.get("v") or 0) == v), None)
+                    if not hit:
+                        self._json({"ok": False, "error": "没有这个版本"})
+                        return
+                    ps[tid] = {"cur": hit["text"], "ver": v, "hist": hist,
+                               "default": p0.get("default"), "name": p0.get("name")}
+                    CFG.settings["llmPrompts"] = ps
+                    CFG.save()
+                    self._json({"ok": True, "ver": v})
+                    return
+                txt = str(body.get("text") or "").strip()
+                if not txt:
+                    self._json({"ok": False, "error": "提示词不能为空"})
+                    return
+                if txt == p0.get("cur"):
+                    self._json({"ok": False, "error": "内容没有变化"})
+                    return
+                hist = list(p0.get("hist") or [])
+                hist.insert(0, {"v": int(p0.get("ver") or _LLM_PROMPT_VER), "text": p0.get("cur") or "",
+                                "ts": time.strftime("%Y-%m-%d %H:%M")})
+                ps[tid] = {"cur": txt, "ver": int(p0.get("ver") or _LLM_PROMPT_VER) + 1,
+                           "hist": hist[:5], "default": p0.get("default"), "name": p0.get("name")}
+                CFG.settings["llmPrompts"] = ps
+                CFG.save()
+                self._json({"ok": True, "ver": ps[tid]["ver"]})
+                return
+            if p.path == "/api/llm/preview":
+                # V8.0.23：用真实数据预览提示词（走任务级模型/温度、缓存与四道闸）
+                self._json(llm_preview(str(body.get("task") or ""),
+                                       int(body.get("n") or 3)))
+                return
+            if p.path == "/api/lab/settings":
+                for k, dk in (("enabled", "labEnabled"), ("push", "labPush"),
+                              ("harvest", "labHarvest"), ("journals", "labJournals")):
+                    if k in body:
+                        CFG.settings[dk] = bool(body.get(k))
+                if "harvestN" in body:
+                    try:
+                        CFG.settings["labHarvestN"] = max(1, min(4, int(body.get("harvestN"))))
+                    except Exception:
+                        pass
+                if "journalEvery" in body:
+                    try:
+                        CFG.settings["labJournalEvery"] = max(1, min(30, int(body.get("journalEvery"))))
+                    except Exception:
+                        pass
+                if "litMailto" in body:
+                    mt = str(body.get("litMailto") or "").strip()[:120]
+                    if not mt or re.match(r"^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$", mt):
+                        CFG.settings["litMailto"] = mt
+                bt = str(body.get("briefTime") or "").strip()
+                if re.fullmatch(r"\d{1,2}:\d{2}", bt):
+                    CFG.settings["labBriefTime"] = bt
+                if "labWizardDone" in body:
+                    CFG.settings["labWizardDone"] = bool(body.get("labWizardDone"))
+                if "dailyTarget" in body:
+                    try:
+                        CFG.settings["labDailyTarget"] = max(2, min(20, int(body.get("dailyTarget"))))
+                    except Exception:
+                        pass
+                CFG.save()
+                self._json({"ok": True})
+                return
+            if p.path == "/api/lab/topic/save":
+                self._json(lab_topic_save(body))
+                return
+            if p.path == "/api/lab/topic/del":
+                self._json(lab_topic_del(str(body.get("id") or "")))
+                return
+            if p.path == "/api/lab/pool/save":
+                self._json(lab_pool_save(body))
+                return
+            if p.path == "/api/lab/pool/del":
+                self._json(lab_pool_del(str(body.get("id") or "")))
+                return
+            if p.path == "/api/lab/excl/save":
+                words = body.get("words")
+                if isinstance(words, str):
+                    words = re.split(r"[\n,，、;；]+", words)
+                self._json({"ok": True, "words": lab_excl_save(words or [])})
+                return
+            if p.path == "/api/lab/lead/update":
+                self._json(lab_lead_update(str(body.get("id") or ""), body))
+                return
+            if p.path == "/api/lab/summarize":
+                self._json(lab_summarize(body.get("ids"), limit=int(body.get("limit") or 8)))
+                return
+            if p.path == "/api/lab/linkcheck":
+                self._json(_lab_linkcheck_bg(int(body.get("limit") or 40),
+                                             body.get("ids")))
+                return
+            if p.path == "/api/lab/linkreset":
+                self._json(_lab_link_reset())
+                return
+            # ---------------- V8.0.18 选题雷达 ----------------
+            if p.path == "/api/lit/fill":
+                self._json(lit_fill(body.get("dois") or [], int(body.get("limit") or 12)))
+                return
+            if p.path == "/api/journal/issn":
+                self._json(journal_issn_save(body.get("id"), body.get("issn"),
+                                             body.get("note") or ""))
+                return
+            if p.path == "/api/radar/validate":
+                cfg = body.get("config")
+                if not isinstance(cfg, dict):
+                    cfg = _radar_load()
+                self._json(radar_validate(cfg))
+                return
+            if p.path == "/api/radar/save":
+                cfg = body.get("config")
+                if not isinstance(cfg, dict):
+                    self._json({"ok": False, "error": "缺少配置内容"})
+                    return
+                old = _radar_load()
+                cfg["versions"] = old.get("versions") or []
+                cfg["version"] = int(old.get("version") or 0)
+                cfg["lastFetch"] = old.get("lastFetch", "")
+                self._json(_radar_save(cfg, str(body.get("note") or "保存规则")))
+                return
+            if p.path == "/api/radar/fetch":
+                self._json(radar_fetch(str(body.get("cat") or ""),
+                                       int(body.get("limit") or 25)))
+                return
+            if p.path == "/api/radar/debug":
+                _cfg = body.get("config")
+                self._json(radar_debug(body.get("titles") or "", str(body.get("cat") or ""),
+                                       str(body.get("lang") or ""), str(body.get("jid") or ""),
+                                       _cfg if isinstance(_cfg, dict) else None))
+                return
+            if p.path == "/api/radar/extract":
+                _cfg = body.get("config")
+                cfg = _cfg if isinstance(_cfg, dict) else _radar_load()
+                cat = _radar_cat(cfg, str(body.get("cat") or ""))
+                title = str(body.get("title") or "").strip()
+                lang = str(body.get("lang") or "") or ("zh" if re.search(r"[\u4e00-\u9fa5]", title) else "en")
+                try:
+                    self._json({"ok": True, "triple": _radar_extract(
+                        title, lang, (cat or {}).get("triples") or {}),
+                        "split": list(_radar_split(title, lang)), "lang": lang})
+                except Exception as e:
+                    self._json({"ok": False, "error": str(e)[:160]})
+                return
+            if p.path == "/api/radar/journal/save":
+                j = body.get("journal") or {}
+                if not isinstance(j, dict) or not str(j.get("name") or "").strip():
+                    self._json({"ok": False, "error": "期刊名不能为空"})
+                    return
+                cfg = _radar_load()
+                jid = str(j.get("id") or "").strip() or ("u" + str(int(time.time())))
+                j["id"] = jid
+                j.setdefault("tier", "一般刊")
+                j["tierW"] = _RADAR_TIER_W.get(j.get("tier"), 0.6)
+                j.setdefault("lang", "en")
+                j.setdefault("cats", [])
+                j.setdefault("extra_core", [])
+                j.setdefault("feed", ["crossref", j.get("issn") or ""])
+                j.setdefault("enabled", True)
+                lst = cfg.setdefault("journals", [])
+                for i, x in enumerate(lst):
+                    if x.get("id") == jid:
+                        if x.get("fromEconCat"):
+                            j["fromEconCat"] = True   # 保住「随经济期刊分类自动同步」标记
+                        lst[i] = j
+                        break
+                else:
+                    lst.append(j)
+                self._json(_radar_save(cfg, "保存期刊：" + j["name"]))
+                return
+            if p.path == "/api/radar/journal/del":
+                jid = str(body.get("id") or "")
+                cfg = _radar_load()
+                cfg["journals"] = [x for x in (cfg.get("journals") or []) if x.get("id") != jid]
+                self._json(_radar_save(cfg, "删除期刊源"))
+                return
+            if p.path == "/api/radar/cat/del":
+                cid = str(body.get("id") or "")
+                cfg = _radar_load()
+                if len(cfg.get("categories") or []) <= 1:
+                    self._json({"ok": False, "error": "至少保留一个雷达分类"})
+                    return
+                cfg["categories"] = [c for c in cfg.get("categories") or [] if c.get("id") != cid]
+                for j in cfg.get("journals") or []:
+                    j["cats"] = [x for x in (j.get("cats") or []) if x != cid]
+                _radar_init()
+                c = _lab_conn()
+                try:
+                    c.execute("DELETE FROM radar_items WHERE cat=?", (cid,))
+                    c.commit()
+                finally:
+                    c.close()
+                self._json(_radar_save(cfg, "删除雷达分类"))
+                return
+            if p.path == "/api/radar/rollback":
+                ver = int(body.get("ver") or 0)
+                cfg = _radar_load()
+                ent = next((x for x in (cfg.get("versions") or []) if int(x.get("ver") or 0) == ver), None)
+                if not ent or not isinstance(ent.get("snapshot"), dict):
+                    self._json({"ok": False, "error": "找不到这个版本的快照"})
+                    return
+                snap = ent["snapshot"]
+                snap["versions"] = cfg.get("versions") or []
+                snap["version"] = int(cfg.get("version") or 0)
+                self._json(_radar_save(snap, "回滚到 v%d" % ver))
+                return
+            if p.path == "/api/reports/run":
+                kind = str(body.get("kind") or "morning")
+                r = (gen_weekly_report(force=True) if kind == "weekly"
+                     else gen_morning_report(force=True))
+                self._json(r)
+                return
             if p.path == "/api/translate":
                 # V6.9/M5.2：整页翻译（POST JSON {texts, engine, keys}）；keys 由前端本地存储传入
                 # V7.8.5：engine="auto" → 标题翻译管线（本地缓存 → Argos 离线 → 在线降级），失败静默
@@ -6300,8 +16398,12 @@ class Handler(BaseHTTPRequestHandler):
                                      args=(dict(CFG.settings), list(CFG.favorites)),
                                      daemon=True).start()
             # ---------------- V8.0.5：题目缓存目录（AI 数据源） ----------------
-            elif p.path == "/api/titles/dir":
+            elif p.path in ("/api/titles/dir", "/api/radar-titles/dir"):
                 # body: {dir?: 新目录（空=恢复默认）, keep?: 0/30/90/365}
+                # V8.1.6：/api/radar-titles/dir 配期刊题目缓存目录（共用逻辑，键不同）
+                _rt = (p.path == "/api/radar-titles/dir")
+                _dkey = "radarTitlesDir" if _rt else "titlesDir"
+                _kkey = "radarTitlesKeep" if _rt else "titlesKeep"
                 req = body or {}
                 ok = True
                 if "dir" in req:
@@ -6318,19 +16420,27 @@ class Handler(BaseHTTPRequestHandler):
                         if not os.access(nd, os.W_OK):
                             self._json({"ok": False, "error": "目录不可写，请换一个位置"})
                             return
-                    CFG.settings["titlesDir"] = nd
+                    CFG.settings[_dkey] = nd
+                    if _rt:
+                        with _RT_LOCK:
+                            _RT_SEEN.update({"day": "", "dir": "", "urls": set()})
                 if "keep" in req:
                     try:
                         k = int(req.get("keep") or 0)
                     except Exception:
                         k = 0
-                    CFG.settings["titlesKeep"] = k if k in (0, 30, 90, 365) else 0
+                    CFG.settings[_kkey] = k if k in (0, 30, 90, 365) else 0
                 CFG.save()
-                titles_ensure_readme()
-                self._json({"ok": ok, "dir": titles_dir(),
-                            "keep": int(CFG.settings.get("titlesKeep") if CFG.settings.get("titlesKeep") is not None else 30)})
-            elif p.path == "/api/titles/pickdir":
+                if _rt:
+                    radar_titles_ensure_readme()
+                else:
+                    titles_ensure_readme()
+                _cur_dir = radar_titles_dir() if _rt else titles_dir()
+                self._json({"ok": ok, "dir": _cur_dir,
+                            "keep": int(CFG.settings.get(_kkey) if CFG.settings.get(_kkey) is not None else 30)})
+            elif p.path in ("/api/titles/pickdir", "/api/radar-titles/pickdir"):
                 # V8.0.6：Windows 原生「选择文件夹」对话框（ctypes，无额外依赖）
+                # V8.1.6：期刊题目缓存复用（仅提示文案不同）
                 if os.name != "nt":
                     self._json({"ok": False, "error": "仅桌面版支持"})
                     return
@@ -6350,7 +16460,9 @@ class Handler(BaseHTTPRequestHandler):
                     disp = ctypes.create_unicode_buffer(520)
                     bi = BROWSEINFOW()
                     bi.pszDisplayName = ctypes.cast(disp, wintypes.LPWSTR)
-                    bi.lpszTitle = "选择题目缓存目录（软件会在里面按天建日期文件夹）"
+                    bi.lpszTitle = ("选择期刊题目缓存目录（软件会在里面按天建日期文件夹）"
+                                    if p.path == "/api/radar-titles/pickdir"
+                                    else "选择题目缓存目录（软件会在里面按天建日期文件夹）")
                     bi.ulFlags = 0x00000040 | 0x00000010      # BIF_NEWDIALOGSTYLE | BIF_EDITBOX
                     pidl = shell32.SHBrowseForFolderW(ctypes.byref(bi))
                     if not pidl:
@@ -6366,9 +16478,9 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception as e:
                     self._json({"ok": False, "error": str(e)[:120]})
                 return
-            elif p.path == "/api/titles/open":
+            elif p.path in ("/api/titles/open", "/api/radar-titles/open"):
                 # 桌面版：资源管理器打开缓存目录（网页版无意义，前端会隐藏按钮）
-                d = titles_dir()
+                d = radar_titles_dir() if p.path == "/api/radar-titles/open" else titles_dir()
                 ok, err = False, ""
                 try:
                     os.makedirs(d, exist_ok=True)
@@ -6578,6 +16690,39 @@ WATCH = Watchdog()
 HTTPD = None
 TRAY = None
 
+# V8.1.8：页面关闭 → 同步退出后台服务。
+# 前端 pagehide 发 /api/bye（安排延迟退出），页面加载发 /api/hello（取消待退出）。
+# 刷新页面时新页面会立刻 hello 取消，因此不会误退；真正关窗口则延迟到点后干净退出。
+_QUIT_LOCK = threading.Lock()
+_QUIT_TIMER = [None]
+
+
+def cancel_quit():
+    """页面重新出现（加载/刷新）→ 取消待执行的退出。"""
+    with _QUIT_LOCK:
+        t = _QUIT_TIMER[0]
+        _QUIT_TIMER[0] = None
+    if t:
+        try:
+            t.cancel()
+        except Exception:
+            pass
+
+
+def sched_quit(delay=4.0):
+    """页面关闭 → 延迟退出；期间若有 /api/hello 则取消（区分刷新与真关闭）。"""
+    cancel_quit()
+    def _fire():
+        with _QUIT_LOCK:
+            _QUIT_TIMER[0] = None
+        log("窗口已关闭，退出后台服务")
+        shutdown_server()
+    t = threading.Timer(delay, _fire)
+    t.daemon = True
+    with _QUIT_LOCK:
+        _QUIT_TIMER[0] = t
+    t.start()
+
 
 # ---------------- 语音朗读（本机 SAPI → 微软在线语音 edge-tts → PowerShell 兜底） ----------------
 # 本机可能没装任何 TTS 语音库（SAPI5/OneCore 语音数为 0 时 Web Speech 和 SAPI 都无声），
@@ -6614,6 +16759,202 @@ def _tts_tmpdir():
         d = tempfile.gettempdir()
     return d
 
+
+# ---------------- V8.0.10：小雅离线女声（sherpa-onnx VITS int8 ≈18MB，本地合成零流量） ----------------
+
+_PIPER_LOCK = threading.Lock()
+_PIPER = {"tts": None, "err": "", "tried": False}
+
+
+def _piper_model_dir():
+    """小雅模型目录：打包资源(_MEIPASS/piper_model) → exe旁 → 开发目录 → 数据目录（用户自放模型也可）"""
+    cands = []
+    try:
+        base = getattr(sys, "_MEIPASS", "")
+        if base:
+            cands.append(os.path.join(base, "piper_model"))
+    except Exception:
+        pass
+    cands.append(os.path.join(exe_dir(), "piper_model"))
+    cands.append(os.path.join(exe_dir(), "tts_piper", "model"))
+    cands.append(os.path.join(data_dir(), "tts", "model"))
+    for d in cands:
+        if d and os.path.isfile(os.path.join(d, "zh_CN-xiao_ya-medium.onnx")):
+            return d
+    return None
+
+
+def _piper_engine():
+    """懒加载小雅合成引擎（加载一次常驻，约 3~4s 首次开销）；不可用时 _PIPER['err'] 说明原因。"""
+    with _PIPER_LOCK:
+        if _PIPER["tried"]:
+            return _PIPER["tts"]
+        _PIPER["tried"] = True
+        d = _piper_model_dir()
+        if not d:
+            _PIPER["err"] = "未内置模型"
+            return None
+        try:
+            import sherpa_onnx
+            t0 = time.time()
+            vits = sherpa_onnx.OfflineTtsVitsModelConfig(
+                model=os.path.join(d, "zh_CN-xiao_ya-medium.onnx"),
+                lexicon=os.path.join(d, "lexicon.txt"),
+                tokens=os.path.join(d, "tokens.txt"),
+                data_dir="", dict_dir="")
+            cfg = sherpa_onnx.OfflineTtsConfig(
+                sherpa_onnx.OfflineTtsModelConfig(vits=vits),
+                os.path.join(d, "date.fst") + "," + os.path.join(d, "number.fst"),
+                "", 1)
+            _PIPER["tts"] = sherpa_onnx.OfflineTts(cfg)
+            log("小雅TTS 引擎就绪 %.1fs (%s)" % (time.time() - t0, d))
+        except Exception as e:
+            _PIPER["err"] = e.__class__.__name__
+            _PIPER["tts"] = None
+            log("小雅TTS 初始化失败: %r" % (e,))
+        return _PIPER["tts"]
+
+
+def _tts_cache_dir():
+    d = os.path.join(data_dir(), "tts_cache")
+    try:
+        os.makedirs(d, exist_ok=True)
+    except Exception:
+        d = _tts_tmpdir()
+    return d
+
+
+def _tts_cache_trim(keep=200):
+    """合成缓存 LRU：按修改时间保留最近 keep 个音频文件"""
+    try:
+        d = _tts_cache_dir()
+        fs = sorted([(os.path.getmtime(os.path.join(d, x)), os.path.join(d, x))
+                     for x in os.listdir(d)
+                     if x.endswith(".wav") or x.endswith(".mp3")])
+        for _, p in fs[:-keep]:
+            try:
+                os.remove(p)
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+
+# V8.0.12：小雅模型对阿拉伯数字读音不稳（序号/数字常读错），统一转中文读法
+_CN_DIG = "零一二三四五六七八九"
+_CN_UNIT = ["", "十", "百", "千"]
+_PIPER_SYN_LOCK = threading.Lock()   # sherpa 引擎非线程安全，合成串行
+
+
+def _num2cn_int(s):
+    """整数串 → 中文读法；超长串（ID/电话号）逐位读"""
+    s = str(s or "0").strip()
+    if not s or not s.isdigit():
+        return s
+    if len(s) > 3:
+        # 4 位以上（年份/编号/ID）逐位读，最自然且不会越界
+        return "".join(_CN_DIG[int(c)] for c in s)
+    digits = [int(c) for c in s]
+    L = len(digits)
+    if L == 1:
+        return _CN_DIG[digits[0]]
+    out = []
+    for i, d in enumerate(digits):
+        u = _CN_UNIT[L - 1 - i]
+        if d == 0:
+            if i < L - 1 and out and not out[-1].endswith("零"):
+                out.append("零")
+        elif d == 1 and L - 1 - i == 1 and not out:
+            out.append("十")
+        else:
+            out.append(_CN_DIG[d] + u)
+    txt = "".join(out).rstrip("零")
+    return txt or "零"
+
+
+def tts_prepare_text(text):
+    """送给小雅合成前：数字→中文读法、斜杠→比、百分号→百分之"""
+    t = str(text or "")
+
+    def _rep(m):
+        s = m.group(0)
+        pct = s.endswith("%")
+        if pct:
+            s = s[:-1]
+        if "." in s:
+            a, b = s.split(".", 1)
+            head = _num2cn_int(a or "0") + "点" + \
+                "".join(_CN_DIG[int(c)] for c in b if c.isdigit())
+            return ("百分之" if pct else "") + head
+        return ("百分之" if pct else "") + _num2cn_int(s)
+
+    t = re.sub(r"\d+(?:\.\d+)?%?", _rep, t)
+    return t.replace("/", "比")
+
+
+def tts_synth_piper_wav(text, speed=1.0):
+    """小雅离线合成 → wav 字节（磁盘缓存 + LRU 清理）；引擎不可用返回 None。"""
+    text = tts_prepare_text(text)
+    if not text:
+        return None
+    try:
+        import hashlib
+        key = hashlib.md5(("p|%s|%s" % (text, round(speed, 2))).encode("utf-8")).hexdigest()
+        path = os.path.join(_tts_cache_dir(), key + ".wav")
+        if not os.path.exists(path) or os.path.getsize(path) < 200:
+            tts = _piper_engine()
+            if not tts:
+                return None
+            import sherpa_onnx
+            # sherpa 引擎非线程安全：预取与现场合成并发到达时必须排队
+            with _PIPER_SYN_LOCK:
+                audio = tts.generate(text, sid=0, speed=max(0.5, min(2.5, float(speed or 1.0))))
+            if not audio or not audio.samples:
+                return None
+            sherpa_onnx.write_wave(path, audio.samples, audio.sample_rate)
+            threading.Thread(target=_tts_cache_trim, daemon=True).start()
+        with open(path, "rb") as f:
+            return f.read()
+    except Exception as e:
+        log("小雅TTS 合成异常: %r" % (e,))
+        return None
+
+
+def tts_synth_audio(text, rate=1.0, engine="auto"):
+    """服务端合成音频：小雅离线优先（auto/piper），失败或指定 edge 时走微软在线。
+    返回 (bytes, mime)；全失败返回 (None, '')。"""
+    if engine in ("auto", "piper"):
+        data = tts_synth_piper_wav(text, rate)
+        if data:
+            return data, "audio/wav"
+    if engine != "piper":
+        data = tts_synth_mp3(text, rate)
+        if data:
+            return data, "audio/mpeg"
+    return None, ""
+
+
+def _tts_mci_play(path, gen, mtype="waveaudio"):
+    """本机 MCI 播放（wav/mp3 通用），期间轮询 gen 防止被打断"""
+    import ctypes
+    winmm = ctypes.WinDLL("winmm")
+    winmm.mciSendStringW('close tts', None, 0, 0)
+    if winmm.mciSendStringW('open "%s" type %s alias tts' % (path, mtype), None, 0, 0) != 0:
+        with _TTS_LOCK:
+            _TTS["err"] = "音频播放器打开失败"
+        return False
+    winmm.mciSendStringW('play tts', None, 0, 0)
+    while True:
+        if _tts_aborted(gen):
+            winmm.mciSendStringW('stop tts', None, 0, 0)
+            winmm.mciSendStringW('close tts', None, 0, 0)
+            return False
+        buf = ctypes.create_unicode_buffer(64)
+        winmm.mciSendStringW('status tts mode', buf, 64, 0)
+        if buf.value != "playing":
+            winmm.mciSendStringW('close tts', None, 0, 0)
+            return True
+        time.sleep(0.12)
 
 def tts_synth_mp3(text, rate=1.0):
     """跨平台在线合成：微软神经网络语音 → mp3 字节（带缓存）；失败返回 None。
@@ -6671,8 +17012,25 @@ def _tts_play_sapi(text, sapi, gen):
         return False
 
 
+def _tts_play_piper(text, rate, gen):
+    """引擎：小雅离线女声（sherpa-onnx 本地合成 wav → 本机 MCI 播放，零流量）"""
+    try:
+        data = tts_synth_piper_wav(text, rate)
+        if not data:
+            return False
+        path = os.path.join(_tts_tmpdir(), "piper_%d.wav" % (gen % 4))
+        with open(path, "wb") as f:
+            f.write(data)
+        return _tts_mci_play(path, gen, "waveaudio")
+    except Exception as e:
+        with _TTS_LOCK:
+            _TTS["err"] = "小雅语音不可用(%s)" % e.__class__.__name__
+        log("TTS piper 异常: %r" % (e,))
+        return False
+
+
 def _tts_play_edge(text, rate, gen):
-    """引擎2：微软在线神经网络语音（联网合成 mp3）→ 本机 MCI 播放"""
+    """引擎：微软在线神经网络语音（联网合成 mp3）→ 本机 MCI 播放"""
     try:
         import hashlib
         key = hashlib.md5(("%s|%s" % (text, round(rate, 2))).encode("utf-8")).hexdigest()
@@ -6687,26 +17045,7 @@ def _tts_play_edge(text, rate, gen):
                                          rate="%+d%%" % pct)
                 await c.save(path)
             asyncio.run(_go())
-        import ctypes
-        winmm = ctypes.WinDLL("winmm")
-        winmm.mciSendStringW('close tts', None, 0, 0)
-        r = winmm.mciSendStringW('open "%s" type mpegvideo alias tts' % path, None, 0, 0)
-        if r != 0:
-            with _TTS_LOCK:
-                _TTS["err"] = "音频播放器打开失败(%d)" % r
-            return False
-        winmm.mciSendStringW('play tts', None, 0, 0)
-        while True:
-            if _tts_aborted(gen):
-                winmm.mciSendStringW('stop tts', None, 0, 0)
-                winmm.mciSendStringW('close tts', None, 0, 0)
-                return False
-            buf = ctypes.create_unicode_buffer(64)
-            winmm.mciSendStringW('status tts mode', buf, 64, 0)
-            if buf.value != "playing":
-                winmm.mciSendStringW('close tts', None, 0, 0)
-                return True
-            time.sleep(0.12)
+        return _tts_mci_play(path, gen, "mpegvideo")
     except Exception as e:
         with _TTS_LOCK:
             _TTS["err"] = "在线语音不可用(%s)" % e.__class__.__name__
@@ -6736,19 +17075,33 @@ def _tts_play_ps(text, sapi, gen):
         return False
 
 
+def _tts_seq(engine):
+    """按设置排列桌面引擎尝试顺序（V8.0.10 朗读音色）"""
+    e = str(engine or "auto").lower()
+    seq = {
+        "piper": ["piper", "edge", "sapi", "ps"],
+        "sapi":  ["sapi", "piper", "edge", "ps"],
+        "edge":  ["edge", "piper", "ps"],
+    }.get(e, ["sapi", "piper", "edge", "ps"])   # auto / web：先系统，再小雅，再在线
+    return seq
+
+
 def _tts_run(gen, text, sapi, rate):
     t0 = time.time()
     with _TTS_LOCK:
         _TTS["playing"] = True
     try:
-        for name, fn in (("sapi", lambda: _tts_play_sapi(text, sapi, gen)),
-                         ("edge", lambda: _tts_play_edge(text, rate, gen)),
-                         ("ps", lambda: _tts_play_ps(text, sapi, gen))):
+        seq = _tts_seq(CFG.settings.get("ttsEngine"))
+        fns = {"sapi": lambda: _tts_play_sapi(text, sapi, gen),
+               "piper": lambda: _tts_play_piper(text, rate, gen),
+               "edge": lambda: _tts_play_edge(text, rate, gen),
+               "ps": lambda: _tts_play_ps(text, sapi, gen)}
+        for name in seq:
             if _tts_aborted(gen):
                 return
             if name == "sapi" and not _tts_sapi_voices():
                 continue
-            if fn():
+            if fns[name]():
                 with _TTS_LOCK:
                     _TTS["engine"] = name
                 log("TTS[%s] 完成 %.1fs" % (name, time.time() - t0))
@@ -6787,7 +17140,16 @@ def _tts_kill():
 
 
 def shutdown_server():
+    """V8.1.8：彻底退出——主循环是裸 socket.accept()，HTTPD.shutdown() 对它无效，
+    必须再关闭监听 socket 打破 accept 阻塞；并用 os._exit 兜底，确保任务管理器里
+    进程一定消失（用户反馈「关了软件后台还在」）。"""
     global HTTPD
+    # V8.1.8：写「用户主动退出」哨兵，源码模式下 supervisor(start.py) 见此文件不再自动重启
+    try:
+        with open(os.path.join(data_dir(), "quit.sentinel"), "w", encoding="utf-8") as f:
+            f.write(str(int(time.time())))
+    except Exception:
+        pass
     try:
         STORE.save()
         CFG.save()
@@ -6798,11 +17160,23 @@ def shutdown_server():
             TRAY.stop()
     except Exception:
         pass
+    # 注意：主循环用裸 socket.accept()，绝不能调 HTTPD.shutdown()——
+    # BaseServer.shutdown() 会等 __is_shut_down 事件，而该事件只在 serve_forever() 里 set，
+    # 我们没跑 serve_forever → shutdown() 永久阻塞（实测「关了还在」的真凶）。
     try:
-        if HTTPD:
-            HTTPD.shutdown()
+        if HTTPD and getattr(HTTPD, "socket", None):
+            HTTPD.socket.close()   # 打破主循环里阻塞的 accept()
     except Exception:
         pass
+    # 兜底强制退出：给主线程 1.0 秒自然收尾（保存已完成），之后无论如何 os._exit，
+    # 确保任务管理器里进程一定消失。
+    def _force():
+        time.sleep(1.0)
+        try:
+            os._exit(0)
+        except Exception:
+            pass
+    threading.Thread(target=_force, daemon=True).start()
 
 
 def free_port():
@@ -6944,7 +17318,8 @@ def _kill_stale_instance():
             return True
     try:                            # 兜底：netstat 找监听 PID 强杀
         import subprocess
-        out = subprocess.check_output(["netstat", "-ano"], timeout=10).decode("gbk", "ignore")
+        out = subprocess.check_output(["netstat", "-ano"], timeout=10,
+                                      **_sub_hidden()).decode("gbk", "ignore")
         pids = set()
         for ln in out.splitlines():
             if (":%d " % SINGLE_PORT) in ln and "LISTENING" in ln:
@@ -6953,7 +17328,8 @@ def _kill_stale_instance():
                     pids.add(p)
         for p in pids:
             subprocess.check_call(["taskkill", "/F", "/PID", p],
-                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                  **_sub_hidden())
     except Exception:
         pass
     for _ in range(10):
@@ -6981,7 +17357,7 @@ def acquire_port():
             # 以前这里直接 sys.exit(0)，用户连点两下图标就会出现「两次都没反应 / 闪退」。
             # 现在等它就绪（最多 8 秒），再唤出它的窗口。
             log("检测到已有实例的互斥体，等待它启动完成…")
-            for _ in range(16):
+            for _ in range(120):        # V8.0.14：62MB 单文件解压可能要 30 秒以上，等足 60 秒
                 time.sleep(0.5)
                 info = _probe_instance(SINGLE_PORT)
                 if info:
@@ -7161,24 +17537,34 @@ def _browser_exe(kind):
 
 
 def _spawn_app_window(url):
-    """V8.0.7：隔离「独立窗口」方案链（Edge/Chrome --app + 专用 profile）。
-    主窗口默认走这里；外链选「独立窗口」也走这里。"""
+    """V8.1.14 启动优化：只开一个独立窗口。
+
+    旧版对「每个浏览器 × 4 套参数」逐个试，还等 1.3 秒看进程是否退出；
+    Edge 把 URL 交给已有实例时退出码是 0（正常），旧逻辑却当成失败继续试，
+    于是连开好几个窗口——用户看到的「闪好几个框」就是这个。
+    现在只选一个浏览器、只发一次启动命令，不再轮询等待。
+    """
+    # 保持原行为：主窗口固定优先 Edge（extBrowser 只管外链），避免升级后窗口换浏览器
+    exe = _browser_exe("edge") or _browser_exe("chrome") or (_edge_chrome_paths() or [""])[0]
+    if not exe:
+        return False
     base = ["--window-size=1320,880", "--no-first-run", "--no-default-browser-check",
-            "--disable-features=Translate,msEdgeSidebarV2,msFeedScreenshot"]
+            "--disable-features=Translate,msEdgeSidebarV2,msFeedScreenshot",
+            "--disable-background-networking"]
     prof = _profile_dir()
     plans = []
     if prof:
         plans.append(["--user-data-dir=" + prof, "--app=" + url] + base)
     plans.append(["--app=" + url] + base)
-    if prof:
-        plans.append(["--user-data-dir=" + prof, "--new-window", url] + base)
-    plans.append(["--new-window", url] + base)
-    for exe in _edge_chrome_paths():
-        for args in plans:
-            if _spawn_ok(exe, args):
-                log("已用独立窗口打开：%s %s" % (os.path.basename(exe),
-                                              "app" if "--app=" + url in args else "window"))
-                return True
+    for args in plans:
+        try:
+            subprocess.Popen([exe] + args, close_fds=True,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             **_sub_hidden())
+            log("已用独立窗口打开：%s" % os.path.basename(exe))
+            return True
+        except Exception as e:
+            log("启动独立窗口失败 %s: %r" % (os.path.basename(exe), e))
     return False
 
 
@@ -7211,7 +17597,8 @@ def open_external(url):
     for exe in order:
         try:
             subprocess.Popen([exe, url], close_fds=True,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             **_sub_hidden())
             log("已用日常浏览器打开：%s" % os.path.basename(exe))
             return True
         except Exception as e:
@@ -7276,9 +17663,127 @@ def start_tray(url):
 
 
 ICON_PNG = base64.b64decode(
-    b"iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAP0lEQVR42mP8z8Dwn4GKgIma"
-    b"hsEYGAcNGgPjYAwMYmAcNGgMjIMxMIiBcdCgMTAOxsAgBsZBg8bAOBgDAwBVvwYR1M1O4wAA"
-    b"AABJRU5ErkJggg==")
+    b"iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAemklEQVR42o2bebTdRZXvP7vqd6Y7Zx4ISZhJSAKi"
+    b"DEZbwiDYooAKtAOoKIrd0IrPbh62jYC8xomnT/EpDu2Eiib6EASFVhsHRJqhwQARJBBC5uTm5s5n+lXt90fVb7j0"
+    b"emu9u1ZWzj3n3F9V7fG7v3uX8JIfXb/eyoUXOgS6d997JpPNt8lU5zVMtRdLx9XFKzgHKiCCokj4y/AAI2AMSHzL"
+    b"e5TwKwawgPrwXVEwGh6lPvyBZs8xQPyeavawsJ56MIJaEPHhuaIoDgxoPWlRS3ZKX+WBbl/f+vqrL74LEdX1F1i5"
+    b"cIMrn1fyg4Nw7bUi11/vmxtuX5eMta5LxtunMOVgrAmtNurD5tR7RABJ4ibjBsUSPtDi6argfXgtUQi5wCQKRcJ3"
+    b"wi5AXXgv/57GP/RBaBDWMQomvicKOMCHbdUtDNSg1+KHGn/sDvbfUF/33l+oIqCIhAdJELAK110ncv31vv31226o"
+    b"TnT+mb3T+OFxRfEqxog1ItnBojYQO1ND1sbz+/hNE/atGrRuXir38J4aCM924TPV/FAqcT018dwanxOEJUZRUUQU"
+    b"FQfqEASPU7xTxImZ1yMs7iXt6/185ZwP/zf9uDdcpyoiKgrC+vVG/uZC1/76j26pjvjLeHa78x6kYq2iiClpw8fD"
+    b"Zu+JIHH7RFMOm7YgJmiJaPYS/z6zBglazwUgLmjWB+uIZ86VjpHCQvDBnUxwCTWKikdUwzMyi/AedakjUcyKebbb"
+    b"1/uDyjkfvIgNFxou2OAl8/nW12+7pjYmn/BPbetiNJFaImEzPijcxt34TDsmHgBEDUrUskaTFsnjRNi1B3HB8PMN"
+    b"xk1nWjYU31eANHpKfI6h5AYutyDEx+fITKfGofggXO/x4rt21fxKp1b7n7XzPvwPun59cLSpH9z9ivqukYfM5mHn"
+    b"u85KxUgIQoooqPqo6XjQXPultXJXKDSlqkj2JdUgsNwNfDRxk3sSMYgFecWAWI4d6uOhNbceMpcQLQ6b7U1KrieC"
+    b"+q5SxZkjZifpvAWnVdZdel+CCJXhA/9iDjjxzotUbeHqYlDVGNUlnM+Y8LExwdxygfug8VyLFMEqC3jWRjfIgqKJ"
+    b"H8eYgi+EKVGQthRztJtbiooiMwKqR3BB8CKINTH2kLuEVIxomgqj04juvFFV10rnuz89ybw48oBsHxcxUWG+tIvE"
+    b"QFeRdor21MD6oJjpNtgEGknwM68YVdQoOIWOg0Y1uIMJatRmM2i7Xo3mn6U0EOOjBqXQpnq024FaBWwmuKhRExST"
+    b"CVDFleKUR9ShJsag3IKC22jFKIt76MxZdGaiI5Pvsm1jvMdhYxg30feMQOrxswbwy+eTPLkNMIjvkp5wOLJ3gmTX"
+    b"KL5RAedQ78A53Kw+dNlC7KYXkU4XfIpaSF9+JLJnP8kLu6EqSMVAJYFOC28VdQ6MICJI1eIbFdyqwzAvbMe0piGR"
+    b"IuO0W+EwCl5DfBFrUGvQSg16+pF2E6Pd6JLBXQQQpx4VmzQnLk4k1dcz1QExJrirL/xYwe3ZT/e1q6i96XTaV3+F"
+    b"+tYxpgegetl5dH//CHrzXSRz5kBi0EqCjIziTz2W5PwzSK/+Akl/L7p4Dh1x1C89D39gjO537sD01pHhA8j2XaRn"
+    b"rsWuOQrb08B3U9yLO0jW30G6bCHJRW+l8/0fUn/oEXT2QFClT3GrVqFDQ0i1Co0GVGtoby92/jxk1mxIanQ3P43c"
+    b"+mVMbwP1PndNr96YZgcq9pREpt1CuimCCj4GFGOh1SY9bBH22ndS66livKP60YuYfuwZqisPwapiT1iNfu5g0h3D"
+    b"mO/fh3FKOtDA99cQr6R1Q/foJdQuOIu6TWjt3IMkltqV78R5T+v2e0k2PYucdCyycAEHfvcf9Kw6iuraE0j/z110"
+    b"raGiirOG7lAfUrUkrQ7dZov0lDOoLTkowDCvJCZ47/SO3aSPbiLdsQP7zJMMJCa4JSE9agwHdD3Sai+016396xvo"
+    b"KKKKiAG1wbfwtJqTTIuH3jrJ7EHG//g4U/c9CLUa9cMOZvK5bfhqQnXloaS/exTdP4b7xCXUjlsJ6qmcejJjn/tX"
+    b"mrt20fvyY9l54xdob3yKgb86mb1f+wH2Z7+hNtALa4/Hd9uM/8O1VJYtIZk/l/bsAXrOeyN4R3XNauyp63CrV6N/"
+    b"fopkYoyJO+5l/O57mf7J7Yx+41vYo4+kunABwx+5EnPvT6lseZKGH8XMHShlhyx+CFhFrCYJqYtBRAqEpR6tWBrj"
+    b"06Q3/4ju5W+m5/Bl0GrRr5bu8zsAYeobP6Zn5RHw7nPRtIsRw8gnvsrAlRfROOpQdn7yFgbf+kZ6z1iLN8JBH/sg"
+    b"kiR4Y1hw6Vvxf3Ui6U1fx6Qp1XlLWPzz20IyHB2ledevca2UgdNexb4776GxaAF9J7yMdk8fxjkGr7gEs+zQADdU"
+    b"0aE5ILD4f90UAq9N0LED+NtuwbSnYw2iqBEgRQiZzUiWSzQN+R4XTGaySbp2BYP3fY3B818HKPUTj2X6lGMZuuwC"
+    b"VKE+e4DanEFUBNeZxiaGoSlHMtADwMCao/EDfUxs3MT2t13O+Oat7Ln733nx3Pcysfl52gfG8FNNqFZJR8fZ9o4r"
+    b"GP/9g5ihIXq3bMY8sREVg/m3f4fHnggH7Xah02F66z6mdx5gYus+Jrbuw3dTACa27GH0sc2MPr6ZicefRccmQ22A"
+    b"xuKJHISBkoSU52LKDjlbvEIlofPnLYx89pvUT1zJ4GtOYuTKf8HuGaFz3Eoqc2fT+4/vYfrJZ+ifnib9m9PpPrsP"
+    b"3TdCZdFC1HWpnX0K4089TbVaZe4V76bnZavgZavoHL6UdqOOm9hGtWJQ50nqVea9+bWYZUvQbhezcD7JiiMB6Jk1"
+    b"QLJwLjkynTWAffD3dH71K1SU9tgY9mNX07N6Nc3bvofduxu1lmoDZOkgqu1wLgKAyqG1OpJQzsbSNqYYUZBKQmN0"
+    b"EnfoPBrLlyAiDBxyEH2fuxo/dzY7rvsSlZFJzMHzMMetYnDtCYw+fye9rzspBCaxDH/0s1SrPfh1r6D/1JOZ+Mvz"
+    b"jD30J+oL5iPb95Ns3w0VE/J9pUL7mGPoGRoKKbXVgoMOwntFR0aQejVE8NEJ/DsuoefolfS8tJRXx/wb/8eM91xn"
+    b"Cve/P06iLTSD5ib8U5Qkg5rlml4lYH9nBLvmKFrVCge++iOSxzaTPr2Fzjd/Sv/9G+npHyTdtZ99v7gPN94k+beH"
+    b"6Jy4itZDjzP7xOMYVEvlwScZ27sbfc2J1JcuDiadOrp79lN5eCMWjxqhs2+Ysff9PXLtf2fgjHV0Vq2g//BDaW/d"
+    b"ipk4AH2NAOq6HSZvuxO3bCN4F/aZpgy+4bXUFi5g+Cd34PePoEkCgJ0cYdb0JNpfCfVYXjqHMycSCw/1PiI2zYuK"
+    b"ZLLN1H0PI8sXYh54goHL387k8CiNB56kcduncL99BNn0HAMnH8/4d+5gqOk58OGbqL3ldDjhWEwtwSwaYvBv3wbW"
+    b"cOCWDcieYfre9Sb61p1I9/4/4A2YwX7qQ0Ms/c0dYKu4Tpv6e9+N1Ou07/0VDe2is2ehqpiGpX/Xc3RefALBod02"
+    b"7QMTuJevQhctpPLgL6nt34arVUMm6q1iDp4dsqAhIEr1kUewJKHekBxFqpiAiZod0hVLmfXx9+DTlEnnkSOWMuuw"
+    b"g5n89UOQptTOP5P977mGgekW8658J53Ot5n38FN05s9CRPCNGnr526msOYZ9P7id6kOPUj35eCoD/XSbTbrPbUHe"
+    b"8gZMbz9Tm7fSen4bnT/+B/bYo5h/3huYemwj2u1Q+cynkUUH0d6zFz2wH7t8Dg2G8LYCb76YuqkiBx9G6j3V2Q3q"
+    b"S5YXEFw93qXhpWRMlA9YxyhJVonmNBYRLHhP2wqdbTuZ+ubtDO4eY/qeB2DtapL9U0x95y78K4+h0eoy9bWfIG9a"
+    b"hx0dpTLQQ2vLdtIXd9DaO4KfN4up7/yY2g/upHrmq5GL3kJ7bJypb/+IOX0Vmj+9i/Ef3o5MjlGtwJDr0F08h4mn"
+    b"nqH7+S9QPfJwmi3Fb/wzzR9vYHbFoy5F8KR7RmlvPUBlzbH4LduY/MXPGBofRhv9aLsTUqSVQJbkBVWWBQTUIP6q"
+    b"LyvTgUmJZFGAStbS3rWXsZFhBgcHqR+0gOltu2lPNRk69GDao6N0xsYYOGwp7bFxJveNMHjQApKhHqZ37KY53WRg"
+    b"Vi+j+4epVy39hy+lPXyAseERHJ6hOX00ls5FOx2k24LeGlQqIErzhd20R5sMHjqHtNVhYsd+xAj9iwdIFsxCfQpW"
+    b"kHabyWf30EwDN9E/r0p9+bzweZbuIl8wA+YLULOQGMRd9WWVpgef5jVAsAAXcqYHEotqiiQ2WIh3iDGhNE67wbeM"
+    b"CXHEdwODpA5NQpWHJZhhEvAGVqFqQk6XjDtwMU0pUglFj6Khesz4Qe8DVrEFYJPEgOtCJYAf322HYkoIeEY0J27C"
+    b"awm/Vy0klqSoxSMSVAIOEEHVh5iQhmiradiASKi+cV3Eu0jyprmEvXbBeCT1+CTjNHyoFo1HRUOJnRObJfIzM1fV"
+    b"AM4wsQDUyAdKQZQAdD2amFDCuyj8yBcoLkZ9Sr4fLEFFEGNIAoeWAN24aAAMIWea6C4ZKSkxg3jEu1hmGsSnaEZV"
+    b"mUhUxBpcyloQFzSc1efRNMWnkAawQq0e1jdRCCYDMDmFW0rXHhFfMFZGcpZac4Ilo+l9yQWiMMWT5OIRCQRFibEO"
+    b"7E2oFbCKShIKJu8iyRlYX82oKpuZWcQSoojxcTEXeXsJbtBqoeqgkqBDg+iCQ8AmmOeeiXg9I1YDYapldtRkZGgg"
+    b"VdCYx6SgyXNyNML8jIHKlBSeQeYCEQG+lOjTgvPXMm0tGRcfILTaDE36EExNIeGioeHytKR9PfhDjkGWLIXFy5D5"
+    b"izCN/vDNm/8Zs3c7mhgERSp1qFRDPDAZSvM5MaKqoTkiEsnYGdgw7FkyK8gsUfLXiUb/RCO9nInCuyJ9xPSYU9sZ"
+    b"veSjmefFhYuW4uOmfNGxEQUr6MQ4/vwLSNacVGp7pOF50xPo5H782tOQJYfhp8fhiT9i9u6Ger0gVqMlKIqIi92l"
+    b"yFFKqXdhfO4uoooaX6LjTSyGtGBRVSXGgNCCCnEgkIy5S2RMa5Za8sjqgBQ10ZKsFlZkJOf/xCaw/nt0nvxPzFnn"
+    b"YgfnIOqg0oNOjMLIXjhiDXLIKsQm+FWvxH/rhkCJGQs4xGQtOZcrRDKfN6WOVIZvIv0emOhoqaSggglazlzOlIoi"
+    b"cs2H8/u4SEZvl6npNPzLrEHSkitIYXHOQ38vdtc2dON/IkkdSWpQCYUOI3sxqvDVG/F/+zrSDV/G9g7BgiWQNoNQ"
+    b"sw4QaQyqWYR3YFxUTAyuxoC1qI0KEh9dwuUBOdEsMsY8mzUwQgSOXR+NwdBIWMT6wAj7Lrg0Sjjvs0XTjN2d3F9B"
+    b"rYXRUdIT11J5z4cwlRrdvdsQ9STzDkaHdyHVBDt3Dlp30JmIAdeFQxuHaFhTK9WcTs9TXf6/KWWMTFkREeaYIDRX"
+    b"TZ5dKHHzWarR6NdalmwMdNPj4DpBIJoGeltjby7L1+WgYww6dgC3cjX2XVdgKjXcyG78P30A/cm3A4W9dzsSyVV6"
+    b"eqB/KJh9Iog4TNpENcUtWIK0xkPay7RqZjZdBIeXYCUSMUqeQC1RuZDk7awMCWYJ15SjqY+BJriBJopfewLy9LOY"
+    b"/SOB2p6RCmOXRwOKlG4X35rCrTuN5JwLEZPQ3fJn9ObrqQ7U8ZufJP3CP2HGdyMDA2h3GnwHdj2P2/wnaE9BAq5e"
+    b"Qde8FjnmFNyv/xW757nc6lBFjC2yjinF7gxlmtiFMjEVismOGc20zAv6KFkicFFBrIVOG794Nvb8N6PHrYB2EyoG"
+    b"Eg28vQ3dHEksYgWmxnAVwb/1YirnvR0xCZ0H7oXP/COVhoUlizGze0l2PY0xXbQ7iU8sfuEymB5Fv/FR5LmHQwps"
+    b"dqAxG+kZQjVBu81wEGtj7zICICllKwLZq7G7FfoOUUG4mAbz9lGpTZUBGiJNXvIzzQTk2jGoZAtKgdjak3jt4Fav"
+    b"wZ59IXbuAvz0BOkPb8HcdyfJ4oVoLYHpCeipg0lxcxcja9+AWXES2BgYXQu/6Q+4R+7EbN2E//lXSDf9nsoT9+BX"
+    b"HI+2p7DdJlR74uHjnsspMevVmthANdmhPYloqRGChsCWpTYtQVbjZxxQsvRCGuCuKtJpo2kbrVrcIcuRdWdSOfpY"
+    b"FOg88CvY8A2SiWF07WtwCw8Ovjq8A9n2F9zxp2DP/TsQg994P7r5ccRWkRUnYFafjq54Ne6eL2I33Y/Z+SR+9cmw"
+    b"7n3o1DDuD9/FdtuxCMva88FqNYPeEmOjxNmFiGKT2NTPxFbk+hhNA6hxpehRLi4kBCif4n0LP282euRRmJe/kmTJ"
+    b"chToPvkI/vZbsc9sJFm8GL90KZx9MXbp0QE6feMaWHoU9rwr8Lu24G6+CkMKa9bC9o3w06+QrjgJe9kN2Nd/GDd1"
+    b"ALvnWfxYG1MZgOldMNlE66VWfLa/PA5IQffnrfkAhpI8IPgsDoTCQUowFrSAkvh87gcDkrZwiw9F3nEpZnB26K12"
+    b"mnR/+3P0tz/HPPcXqv29yIqVqLEwNRIQm/e4jb+HTY9gr70VnTiA+8xl2Fe9Hjnn/fjtm9GaYNhPsmcT6Rc/RHL1"
+    b"t5B1l+B/fA3J+FbS2z+JTO/FJG00GQpnyH08erRIaQKlnO1CwZLkAxAz2tw+bz+LD02TQKj6PMXkOd8AExPoi8/h"
+    b"t9+H/ulhdPMz2OYEZqgXDlmCVutopx1QYBZnjIEH74GVL0cG55Le+knMca+C8z+I++QlmO1/RhbOgTmz4MhDsM8+"
+    b"R/q7DSSnX4SfuwwqnqS1F3orUOsJFWVEiKqKGJPXL5INbdgso/lQ3pusL6ClOR7vc1QY6vfYxiYj0IOPharYIZUK"
+    b"MrwPf9N1GPVIvQ5zZiG1BbhFC+HstyGVGpp20J/dimwdhaQS/n7fi8gpbwobfv4xOOtidP1nSMaeQ1avRLWTp1NZ"
+    b"NAt57iE47R0w7xDY8xQMzIo1iQuRXrVk8i4EPXRG8ZNbfLToJD+89xG3l0w9wsd83kFNtIASePIpDM7G9tZCANXQ"
+    b"VGFiDD80l2TpUblLuvnz4fkninztu0jPQEBpfXXkzi9BTwWWLsW7VoDeJsLcmkGSNBym0hNH9WLwzYcwSoyP+EiO"
+    b"FOM4oSArSBUJfQEtUqBIjuYyrDwDXubjMT4HTYoPcaC/D+nvD7B19ABmwiNpN7hT2oSkEUiPSGAIArU6OronxITB"
+    b"QUQnAgLUbgFvjSJiQ9wZmh/EPrYnYo6MJtM84qn4SMKUOI2scJsxveJjnJTSfF5eKrpSoRPZDVXEBIIjTzNGEPF4"
+    b"C7zrcsz7r0Yu+xi8/i3QbYbpEjHRqkzM0ym4NCy1cBm66aGwxnFnoG4qEhVlU40jAd02suavg9a3PQU9jRI7VKoK"
+    b"k1KhZmLBVAZHme1KiF9Gs+mKiIwCsorfs+WxvliUaBoLnWzkJNJcjd7IDAE9vaEflwtbi4otm/MBeMUZ8JdH8c//"
+    b"CfOKc/FHnIRO7MohtVgJdfz4XvwxZ2EPP4n04buRsR1Qa6DeBWVkbmtKhzUu0HzZmTKrwIGkuZWY/GDxg3CoKMG8"
+    b"OvQFK6SuCJSUZgCdK5CX68aBxZk/OQkaPzArX4W87JXwzevRiRHsmz+BP/5NIeu0x9HOBM4kuJPeTXLmR9D2NHr/"
+    b"rUi1A2k7KqJMcpQaH1KaRDWmZFmusOyABF3A0s4VvqK+oApVQ51jC3o5YxDUmMiyaMkcM04pxasrRueykjjOACkg"
+    b"JkHO/gB8/v34my5H3vNxktP/Hj31fejw86GPOO8IwOIn9yN9c7BvuxY/+gLm4e8i6TRU6oEeF0UlzfcdOlzM4C1U"
+    b"XGz7mawNFqtBsXEUt5jly8ZPi0OVmgtZGhSPmJBuqFSRmFSkWg8pqFaJATY25pMkCKtazWepqffCQQux+/fjP30p"
+    b"6ctOg5POwiw6NHjPo79BH7gLv+VP2Ku/iV20El20Ej+4BL3n45i0GTlDNyNgi4koNrPaSMz8V0rMxC+UB5NNwbJq"
+    b"NpGJD1MVJhOgIq4bntNu4fftRJYeBSh+5wvYahUd2Y1220ilim9Po2N7Mcbgd72IzA8H1D1bkfYkctA87GAv/ulf"
+    b"oY/fjVbr4FK8EZK+OqbSwe99AeYvRzvjmMVrcGddh//l9WESzNqYCaK/x3RNKZvkHEfGWgPiP3iVIklOKGZEY6Cm"
+    b"3cyMULXQbuKGerDXfB6/6RH0O5/CdDr4Zhvt6QsLd8cxgz0wPoE3DbReB9fEVtpIvYY70ITGAFiDuFHMYCWWtC5Y"
+    b"iTfo1Ch+9TmYMz6A/vLzmKf/gBu18P7PYpevge4kVPpwz/8Wc/9NSDUp4pcpC0KKIJiP9AcSFTUkmXkoRXtcI7sj"
+    b"cZgxn+t1KVKvYbZswT3wS5K1r8VfcSPseTFweZ12MPWeRl5gmXYzgKVqDeo1QDGpg1Yr8AWNOppY8BorNclDhj36"
+    b"VLTbQV94GpkzgE1HcV+8AvehL2GXrQmKXX4y/LEP/ESsUCXu2ZeqoTLHGSfQo0skM7m0rIMaB6dsad45jpioF2TW"
+    b"XPjqF+mOjWFPez0cfCT/vz/6/3hNUaLke/W7tuBu/wwVtx9NBuCgWVg5gPvSh3Dv/RRm+Srcb76NnRqG2X1h0DI/"
+    b"j4kQRouGT2miPTSCLOKvuFJJkiJNqA+0X9b4KKPBfKzCQHMS/+IWfG8vWqsGOjxaipgidEpMSdlwkgqlNlepXycS"
+    b"66TY5rIg3XHs3CosmltQdtbC3jH87km0ZwCpTWIOnV8UOlIieUVnUGPhTkM2pW4BS1J0TiQPdmrLIMcU2hITDulT"
+    b"6G1gVh6NmZpA0g6alA+UXWCguDNgYnCNxVVOtSGhD2g1H4uXjOBszEEb1bCescXY/eJBzNweJG2j/fNLAi0LIDzP"
+    b"KPl6WepTE9M7SpJVenmxoHFoOasRKBUc4maOoauH3gZqai+pE8KonWa1ufh88lutlkblSwy0jYIQH4URcbtzYcih"
+    b"sKlgpXUL0hMKMGtzDUuMAaGJ5SMXGOKamOLKjsbLG4mr2k7F+6o3RSdY4shsPjOeAaBYD5RNDE1z/i13ndgRznwN"
+    b"SqlWiw4upQnv8IjS90wETSYbYdcih8dxOcWHHoUpbmVprBCNSGB/cgUW9zBC6aQ4TdqGWrIz9PadhnZR1lZOA/Eh"
+    b"Lr+cJFm7S9LYhXEFe2R90K4tXWDI6gob40u8bqMmG1Ii37yUBEfE95JdvIgoLu/+4oL15M9xcR5A8ggfagQX1y61"
+    b"9YJANHCh1d3GV+zPQhs89UGbWTPB56+LIFhmjB2YLpIJonTRKdug5GMprnT5xxU9/ExztghOGBMobhvyd3CLtBBQ"
+    b"3vjU3FUkQnYkLRCrKW6UiDDjKp8IHmtUbc8fjFt08HddN3WkqSluZmSNxuzpsRdHWiyiPp+5Uyt52ZrV30XhowUo"
+    b"SYLGMn8WDRVcKGFfOiUSb36oi3cDs+fqS6o7KQYgpdQpysgUddGC4g3HwBwZXCKdxtLvCSK0P/J3d1V992xn1Rn1"
+    b"Nmts5jcz8sYJxRBEnATxJQmHoJeW2mGl6GxeEtzyYQZf0PBZbrQZsZHVJIHDK6ZKsuImHNoYKTrYWXsvs1qNly3F"
+    b"oFZQEWcNptMefKB67vrXGFWVzhGHftR5TW23ixpVjEPoxtrdz7iYlB/GRJCU860pSDd2igs8jrgAcU1pUCnr3Zv/"
+    b"qvnsKpwxwc0kI0fyvqXPb6tmQ1WqJavNx2O0aJ7mKRCkk3pMQ3TOqk+LiDesv8D0X/aRJ9qzZn0EayyunapR1ZiO"
+    b"dAaRWGo9Z3jVaB4HJA9sGqfDyjc7Kd3f8TPa2HmlZiIngStyd76+yy1RfIKSBEJrxqwwqBfQCuqzNJaEGSgxqPNd"
+    b"M1irpNOd9fW/uvZnuv6CMH+mF1xgZcMG17zuw5+uTw5fhW97X0sU42x+py9nVnnJDB6lVFRym8wFtDRTkFHTZZSZ"
+    b"4XVTujgppdhTKapTzXFAZUaBIzH6a5wnCnmuPEmCV4O3Q5XET7j7jBt+A48+2uK6gt2LQvixm77+Q1dVx/Z+ylon"
+    b"3jilajyoEaNSmOtLgl6W5rJ7f6bkj1kuzrRvTXAJ8QWys9mAlsuv6BVxI2N2pahKfRKBVFgnz/lxzQCnvYZrjoqp"
+    b"GkM9gY67jU71UjnnrumI7XTmSNEFWNmAm77lxldWd265wbTGTg8ROmxYbWmiLBuBK0X+QigSBxdiKyrC4Bn5OEtp"
+    b"Up4uk2K6DEoCKFH1KKpJbjwahzjK9LeID6xxJSBJ7/2TRuVT8sZffx9yYKszbo/PtIQNDpswefM1Z9X2b3+7tMdf"
+    b"renUYmN8XYyERa2+5GDkkLYgIFwR9a2UYGjBLkkES5J3ogtBac7tl26TiqImKa7fii1YKsnH/VsiutNYHkb1dvan"
+    b"d8glv23ptdcarrteS7fA+b82OutxTJA7LwAAAABJRU5ErkJggg=="
+)
 
 
 def _load_icon_png(name):
@@ -7363,15 +17868,28 @@ def _install_crash_guard():
 def main():
     global HTTPD
     _install_crash_guard()
+    _rotate_log()                   # V8.1.14：超大日志先轮转，避免每次写入都磁盘寻道
     log("==== 启动 V%s (pid=%s frozen=%s) ====" % (APP_VER, os.getpid(),
                                                 bool(getattr(sys, "frozen", False))))
     titles_ensure_readme()          # V8.0.5：题目缓存目录 + 给 AI 的数据说明
+    # V8.1.8：清掉上次残留的「用户主动退出」哨兵，避免本次启动被 supervisor 误判为退出
+    try:
+        _qf = os.path.join(data_dir(), "quit.sentinel")
+        if os.path.exists(_qf):
+            os.remove(_qf)
+    except Exception:
+        pass
+    _cleanup_stale_pid()            # V8.0.25：pid 文件指向存活但 ping 不通的进程 → taskkill
     port = acquire_port()
     bind = os.environ.get("REBANG_BIND") or "127.0.0.1"
     HTTPD = None
+    class _Server(ThreadingHTTPServer):        # V8.0.25：backlog/复用必须是类属性——listen() 在 __init__ 内就执行了
+        daemon_threads = True
+        request_queue_size = 128
+        allow_reuse_address = True
     for attempt in range(3):                    # V8.0.4：端口偶发占用时重试，别直接崩
         try:
-            HTTPD = ThreadingHTTPServer((bind, port), Handler)
+            HTTPD = _Server((bind, port), Handler)
             break
         except OSError as e:
             log("端口 %s 绑定失败(第 %d 次): %r" % (port, attempt + 1, e))
@@ -7380,19 +17898,86 @@ def main():
                 port = free_port()
     if HTTPD is None:
         raise RuntimeError("无法启动本地服务（端口 %s 一直被占用）" % port)
-    HTTPD.daemon_threads = True
+    try:                                        # V8.0.25：HTTPServer 默认已 allow_reuse_address=1，显式兜底
+        HTTPD.allow_reuse_address = True
+    except Exception:
+        pass
+    try:                                        # V8.0.25：写 pid 文件（supervisor/僵尸清理用）
+        with open(os.path.join(data_dir(), "rebang.pid"), "w", encoding="utf-8") as f:
+            f.write(str(os.getpid()))
+    except Exception:
+        pass
+    # V8.0.25 自愈三线程：请求看门狗（30s 拆单） / 无响应自杀（60s, exit 3） / 健康护栏（5min）
+    threading.Thread(target=_req_watchdog_loop, daemon=True).start()
+    threading.Thread(target=_suicide_watch_loop, daemon=True).start()
+    threading.Thread(target=_health_logger_loop, daemon=True).start()
     url = "http://%s:%d/" % (bind if bind != "0.0.0.0" else "127.0.0.1", port)
     log("启动成功 %s v%s @ %s" % (APP_NAME, APP_VER, url))
     _BOOT_DONE[0] = True
-    threading.Thread(target=lambda: refresh_many([s for s in CFG.sources if s["enabled"]]),
-                     daemon=True).start()
+    # V8.1.14：抓取和 TTS 预热都让位给「窗口先打开」，缓存里已有上次数据，
+    # 晚 8 秒刷新用户完全无感，但启动占用（网络/CPU/磁盘）立刻降下来。
+    def _lazy_refresh():
+        time.sleep(8)
+        refresh_many([s for s in CFG.sources if s["enabled"]])
+    threading.Thread(target=_lazy_refresh, daemon=True).start()
+    def _lazy_piper():
+        time.sleep(25)             # 20MB ONNX 模型不在启动瞬间抢占 CPU/磁盘
+        _piper_engine()
+    threading.Thread(target=_lazy_piper, daemon=True).start()
     threading.Thread(target=_periodic_refresh, daemon=True).start()
     WATCH.start()
     start_tray(url)
     if not os.environ.get("REBANG_NO_BROWSER"):
         threading.Thread(target=open_window, args=(url,), daemon=True).start()
+    # V8.0.25：不再用 serve_forever（每连接 spawn 一个线程，20 并发时 spawn+GIL 排队
+    # 实测 p50 900ms+）。改为固定线程池 + 阻塞 accept：连接到达直接入队，worker 复用，
+    # 无 per-connection 线程创建成本，抓取高峰期接口延迟稳定在毫秒级。
+    import queue as _queue
+    import socketserver as _ss
+    _HTTP_POOL = _queue.Queue()
+    _HTTP_WORKERS = 32
+
+    def _http_worker():
+        while True:
+            item = _HTTP_POOL.get()
+            if item is None:
+                break
+            req, addr = item
+            try:
+                HTTPD.finish_request(req, addr)
+            except Exception:
+                pass
+            finally:
+                try:
+                    HTTPD.shutdown_request(req)
+                except Exception:
+                    pass
+
+    for _ in range(_HTTP_WORKERS):
+        _t = threading.Thread(target=_http_worker, daemon=True)
+        _t.start()
+    # V8.0.25：只读缓存保活。V8.1.14：启动后延后到 8s、间隔放宽到 4s，
+    # 避免和「开窗 + 首屏渲染」抢 CPU；缓存依旧常热。
+    def _ro_warm_loop():
+        time.sleep(8)
+        while True:
+            for ep in ("/api/ping?warm=1", "/api/config", "/api/lab/overview",
+                       "/api/lab/leads", "/api/radar/overview", "/api/radar/items"):
+                try:
+                    with urllib.request.urlopen(
+                            "http://127.0.0.1:%d%s" % (HTTPD.server_address[1], ep), timeout=5) as _r:
+                        _r.read()
+                except Exception:
+                    pass
+            time.sleep(4)
+    threading.Thread(target=_ro_warm_loop, daemon=True).start()
     try:
-        HTTPD.serve_forever(poll_interval=0.4)
+        while True:
+            try:
+                request, client_address = HTTPD.socket.accept()
+            except OSError:
+                break
+            _HTTP_POOL.put((request, client_address))
     except KeyboardInterrupt:
         pass
     finally:
@@ -7404,4 +17989,12 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if "--jobexec" in sys.argv:                 # V8.0.25：任务子进程模式
+        try:
+            import multiprocessing as _mp
+            _mp.freeze_support()
+        except Exception:
+            pass
+        _jobexec_main(sys.argv[sys.argv.index("--jobexec") + 1])
+    else:
+        main()

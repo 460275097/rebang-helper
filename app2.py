@@ -33,8 +33,8 @@ from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 APP_NAME = "热榜助手"
-APP_VER = "8.1.15"
-PRESET_VER = "8.1.7"   # 内置源清单版本：变化时启动会把内置源的新地址/说明同步进用户已有配置（8.1.2.1：隐藏三分类的一次性修正+unhideCats 旧名迁移）
+APP_VER = "8.1.30"
+PRESET_VER = "8.1.20"   # 内置源清单版本：变化时启动会把内置源的新地址/说明同步进用户已有配置（V8.1.20：删 AO3 同人 / Epic 喜加一 / 国务院文件，新智元换文章列表页——老配置自动迁移）
 AUTHOR = "七度"
 # 安装包下载页（云托管静态页，手机浏览器可直接下载 exe/apk）
 DL_PAGE_URL = "https://quickest-ocelot-d9fti0mr03ae447f-1518118034.tcloudbaseapp.com/dl/"
@@ -75,6 +75,239 @@ def log(msg):
             f.write("%s  %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), msg))
     except Exception:
         pass
+
+
+# ============================================================
+# V8.1.24：使用数据统计（方案B 埋点） —— 服务器本地 sqlite
+# 三端共用同一套 /api/track(上报) /api/me(个人) /api/stats(全网)
+# 设备ID由前端生成存 localStorage；EXE 上报到服务器域名，网页/APK 同源上报。
+# ============================================================
+USAGE_DB = os.path.join(data_dir(), "usage.db")
+
+# 等级晋级表：按活跃积分从低到高。正向激励、贴合软件主题。
+LEVELS = [
+    (0,      "萌新"),
+    (30,     "初出茅庐"),
+    (90,     "小试牛刀"),
+    (200,    "渐入佳境"),
+    (400,    "驾轻就熟"),
+    (700,    "炉火纯青"),
+    (1200,   "融会贯通"),
+    (2000,   "一览众山"),
+    (3200,   "登峰造极"),
+    (5000,   "热榜宗师"),
+]
+
+def usage_conn():
+    try:
+        os.makedirs(os.path.dirname(USAGE_DB), exist_ok=True)
+        c = sqlite3.connect(USAGE_DB, timeout=12)
+        c.row_factory = sqlite3.Row
+        try:
+            c.execute("PRAGMA journal_mode=WAL")
+            c.execute("PRAGMA busy_timeout=5000")
+        except Exception:
+            pass
+        c.execute("""CREATE TABLE IF NOT EXISTS devices(
+            did TEXT PRIMARY KEY,
+            first_seen TEXT, last_seen TEXT,
+            days INTEGER DEFAULT 0, streak INTEGER DEFAULT 0, max_streak INTEGER DEFAULT 0,
+            open_count INTEGER DEFAULT 0, views INTEGER DEFAULT 0,
+            favs INTEGER DEFAULT 0, src_added INTEGER DEFAULT 0, src_opened INTEGER DEFAULT 0,
+            seconds INTEGER DEFAULT 0,
+            last_day TEXT,
+            ver TEXT, ua TEXT
+        )""")
+        c.execute("""CREATE TABLE IF NOT EXISTS events(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            did TEXT, ev TEXT, ts REAL, day TEXT, val TEXT
+        )""")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_ev_did ON events(did, ts)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_ev_day ON events(day)")
+        # V8.1.26：老统计库平滑升级，不丢历史数据
+        try:
+            cols = {r[1] for r in c.execute("PRAGMA table_info(devices)")}
+            if "src_opened" not in cols:
+                c.execute("ALTER TABLE devices ADD COLUMN src_opened INTEGER DEFAULT 0")
+        except Exception:
+            pass
+        c.execute("CREATE TABLE IF NOT EXISTS accounts(uid TEXT PRIMARY KEY, first_seen TEXT, did TEXT)")
+        return c
+    except Exception:
+        return None
+
+def _today_str():
+    return time.strftime("%Y-%m-%d")
+
+def _level_of(score):
+    name = LEVELS[0][1]
+    for thr, nm in LEVELS:
+        if score >= thr:
+            name = nm
+        else:
+            break
+    return name
+
+def _active_score(d):
+    """活跃积分：打卡为主，浏览/收藏/新增源为辅；连续天数给额外激励。"""
+    days = int(d.get("days") or 0)
+    streak = int(d.get("max_streak") or d.get("streak") or 0)
+    opens = int(d.get("open_count") or 0)
+    views = int(d.get("views") or 0)
+    favs = int(d.get("favs") or 0)
+    adds = int(d.get("src_added") or 0)
+    mins = int((d.get("seconds") or 0) // 60)
+    return (days * 20 + streak * 10 + min(opens, 1000) // 2
+            + min(views, 5000) // 10 + min(favs, 500) * 2
+            + min(adds, 200) * 5 + min(mins, 10000) // 30)
+
+def usage_track(did, ev, val=None, ver=None, ua=None):
+    """上报一个事件并更新设备档案。ev ∈ open/view/fav/src_add/active/cat/src。"""
+    did = str(did or "")[:80]
+    if not did:
+        return {"ok": False, "error": "缺少设备ID"}
+    c = usage_conn()
+    if not c:
+        return {"ok": False, "error": "统计库不可用"}
+    try:
+        now = time.time(); day = _today_str()
+        cur = c.execute("INSERT OR IGNORE INTO devices(did,first_seen,last_seen,last_day,days,streak,max_streak,ver,ua) VALUES(?,?,?,?,?,?,?,?,?)",
+                  (did, day, day, day, 1, 1, 1, str(ver or "")[:30], str(ua or "")[:200]))
+        row = c.execute("SELECT * FROM devices WHERE did=?", (did,)).fetchone()
+        d = dict(row)
+        # 连续打卡：按自然日判断，隔天断签（新设备首日已在 INSERT 记 1 天）
+        last = d.get("last_day")
+        if last and last != day:
+            try:
+                y = datetime.date.fromordinal(datetime.date.today().toordinal() - 1).isoformat()
+            except Exception:
+                y = ""
+            new_streak = (int(d.get("streak") or 0) + 1) if last == y else 1
+            days = int(d.get("days") or 0) + 1
+            c.execute("UPDATE devices SET days=?, streak=?, max_streak=?, last_day=? WHERE did=?",
+                      (days, new_streak, max(int(d.get("max_streak") or 0), new_streak), day, did))
+        upd = {"open": "open_count=open_count+1", "view": "views=views+1",
+               "fav": "favs=?", "src_add": "src_added=src_added+1",
+               "src_open": "src_opened=src_opened+1",
+               "active": "seconds=seconds+?"}.get(ev)
+        if upd:
+            if ev in ("fav", "active"):
+                try: v = int(float(val or 0))
+                except Exception: v = 0
+                # fav 用 val 作为绝对收藏数（前端传当前收藏总数），不累加
+                if ev == "fav":
+                    c.execute("UPDATE devices SET favs=? WHERE did=?", (max(0, v), did))
+                else:
+                    c.execute("UPDATE devices SET seconds=seconds+? WHERE did=?", (max(0, v), did))
+            else:
+                c.execute("UPDATE devices SET %s WHERE did=?" % upd, (did,))
+        c.execute("UPDATE devices SET last_seen=? WHERE did=?", (day, did))
+        c.execute("INSERT INTO events(did,ev,ts,day,val) VALUES(?,?,?,?,?)",
+                  (did, ev, now, day, str(val or "")[:120]))
+        # 明细只留 90 天
+        try:
+            cutoff = time.time() - 90 * 86400
+            c.execute("DELETE FROM events WHERE ts<?", (cutoff,))
+        except Exception:
+            pass
+        c.commit()
+        return {"ok": True}
+    except Exception as e:
+        try: c.rollback()
+        except Exception: pass
+        return {"ok": False, "error": str(e)[:120]}
+    finally:
+        try: c.close()
+        except Exception: pass
+
+def usage_me(did):
+    did = str(did or "")[:80]
+    c = usage_conn()
+    if not c:
+        return {"ok": False}
+    try:
+        row = c.execute("SELECT * FROM devices WHERE did=?", (did,)).fetchone()
+        d = dict(row) if row else {"did": did, "days": 0, "streak": 0, "open_count": 0,
+                                   "views": 0, "favs": 0, "src_added": 0, "src_opened": 0, "seconds": 0}
+        score = _active_score(d)
+        nxt = next((t for t, _ in LEVELS if t > score), None)
+        return {"ok": True, "me": {
+            "days": int(d.get("days") or 0), "streak": int(d.get("streak") or 0),
+            "max_streak": int(d.get("max_streak") or 0),
+            "opens": int(d.get("open_count") or 0), "views": int(d.get("views") or 0),
+            "favs": int(d.get("favs") or 0), "src_added": int(d.get("src_added") or 0),
+            "src_opened": int(d.get("src_opened") or 0),
+            "seconds": int(d.get("seconds") or 0),
+            "score": score, "level": _level_of(score),
+            "next": nxt, "next_level": _level_of(nxt) if nxt else "已满级",
+        }}
+    finally:
+        try: c.close()
+        except Exception: pass
+
+def usage_register(uid, did=None):
+    """注册成功上报：uid 为账号标识（建议哈希值），按 uid 去重统计注册人数。"""
+    uid = str(uid or "")[:120]
+    if not uid:
+        return {"ok": False}
+    c = usage_conn()
+    if not c:
+        return {"ok": False}
+    try:
+        c.execute("INSERT OR IGNORE INTO accounts(uid,first_seen,did) VALUES(?,?,?)",
+                  (uid, _today_str(), str(did or "")[:80]))
+        c.commit()
+        return {"ok": True}
+    except Exception as e:
+        return {"ok": False, "error": str(e)[:80]}
+    finally:
+        try: c.close()
+        except Exception: pass
+
+
+def usage_stats(did, topn=3, allow_global=False):
+    """全网汇总 + 我的排名。排名按浏览量与打卡天数分别算。"""
+    c = usage_conn()
+    if not c:
+        return {"ok": False}
+    try:
+        total = c.execute("SELECT COUNT(*) FROM devices").fetchone()[0]
+        accounts = c.execute("SELECT COUNT(*) FROM accounts").fetchone()[0]
+        secs = c.execute("SELECT COALESCE(SUM(seconds),0) FROM devices").fetchone()[0]
+        # 近 7 天活跃人数（last_seen 近似，用 events 精确）
+        weekago = time.time() - 7 * 86400
+        week_users = c.execute("SELECT COUNT(DISTINCT did) FROM events WHERE ts>=?", (weekago,)).fetchone()[0]
+        # 常开分类 / 常开源：从 val 字段统计（前端上报 cat/src 事件时把名称放 val）
+        cats = c.execute("SELECT val, COUNT(*) n FROM events WHERE ev='cat' AND val<>'' GROUP BY val ORDER BY n DESC LIMIT ?", (topn,)).fetchall()
+        srcs = c.execute("SELECT val, COUNT(*) n FROM events WHERE ev='src' AND val<>'' GROUP BY val ORDER BY n DESC LIMIT ?", (topn,)).fetchall()
+        # 我的排名
+        my_views = my_days = None
+        rank_view = rank_day = None
+        if did:
+            r = c.execute("SELECT views,days FROM devices WHERE did=?", (did,)).fetchone()
+            if r:
+                my_views, my_days = int(r["views"]), int(r["days"])
+                rank_view = c.execute("SELECT COUNT(*)+1 FROM devices WHERE views>?", (my_views,)).fetchone()[0]
+                rank_day = c.execute("SELECT COUNT(*)+1 FROM devices WHERE days>? OR (days=? AND last_seen<COALESCE((SELECT last_seen FROM devices WHERE did=?),''))",
+                                     (my_days, my_days, did)).fetchone()[0]
+        # V8.1.26：全网人数、注册数、排名、热门分类/源仅作者账号可见。
+        # 普通用户只拿自己的匿名个人数据，响应里不携带任何全网字段。
+        author = bool(allow_global)
+        out = {"my_views": my_views, "my_days": my_days}
+        if author:
+            out.update({
+                "users": int(total), "accounts": int(accounts), "week_users": int(week_users),
+                "total_seconds": int(secs or 0),
+                "top_cats": [{"name": x["val"], "n": int(x["n"])} for x in cats],
+                "top_srcs": [{"name": x["val"], "n": int(x["n"])} for x in srcs],
+                "rank_view": rank_view, "rank_day": rank_day,
+            })
+        me = usage_me(did)
+        out["me"] = me.get("me", {}) if me.get("ok") else {}
+        return {"ok": True, "isAdmin": author, "stats": out}
+    finally:
+        try: c.close()
+        except Exception: pass
 
 
 # V8.1.14 启动优化：Windows 上所有子进程统一不弹控制台黑框。
@@ -1015,7 +1248,7 @@ _NEW_CATS = [
          '养老服务·社会救助·社会福利政策发布'),
     ]),
     ('前沿 AI', [
-        ('ai_aiera', '新智元', 'https://aiera.com.cn/', 'html', '站点JS渲染·暂不可用', False),
+        ('ai_aiera', '新智元', 'https://aiera.com.cn/asi-articles.html', 'html', '新智元·文章列表页'),
         ('ai_infoq', 'InfoQ', 'https://www.infoq.cn/', 'html', 'AI 工程·技术落地'),
         ('ai_arxiv', 'arXiv', 'http://export.arxiv.org/rss/cs.AI', 'rss', '论文一手源头·官方RSS'),
         ('ai_openai', 'OpenAI Blog', 'https://openai.com/news/rss.xml', 'rss', '官方研究与产品更新·换官方 RSS'),
@@ -1934,7 +2167,21 @@ _REMOVED_SRC = frozenset(["smzdm", "xueqiu", "cls", "cls_news", "iqiyi", "youpin
                           "erj", "jryj", "cie",          # V7.9.3：这三个已换成 econ_* 专用解析源
                           # M8.1：用户要求三端移除
                           "zhihudaily", "36kr", "kr36_hot", "thepaper_rss",
-                          "douban_group", "douban_movie"])
+                          "douban_group", "douban_movie",
+                          # V8.1.17：用户点名移除（联合早报/Buzzing）；
+                          # game_byrut/game_g520 按用户要求恢复回「游戏」分类，移出下架名单
+                          "zaobao", "buzzing_zh",
+                          # V8.1.20：用户点名移除（三端同步：APK/网页已隐藏这几个，EXE 侧栏也要删）
+                          "nov_ao3", "epic-free", "gov_cn"])
+# V8.1.16：烘焙清单也过一遍下架名单（老版本烘焙数据里仍带着已下架源）
+if _BAKED_SOURCES_819:
+    DEFAULT_SOURCES = [s for s in DEFAULT_SOURCES if s.get("id") not in _REMOVED_SRC]
+    # V8.1.20：新智元换用户指定的文章列表页（旧首页 JS 渲染抓不到正文）
+    for _s in DEFAULT_SOURCES:
+        if _s.get("id") == "ai_aiera":
+            _s["url"] = "https://aiera.com.cn/asi-articles.html"
+            _s["note"] = "新智元·文章列表页"
+    _SRC_BY_ID = {s["id"]: s for s in DEFAULT_SOURCES}
 # M8.4：原来「抓不到但挂着」的那批源已被用户点名删除（见 REMOVED_SOURCES），
 # 清单清空；保留这个集合给以后需要强制停用的源用。
 _FORCE_OFF = frozenset()
@@ -2279,6 +2526,48 @@ def _device_id():
     return did
 
 
+def _src_state_of(sources):
+    """提取新闻源的用户可改状态（顺序、改名、分类、开关），用于云同步。
+       只存轻量字段，404 个源约几十 KB，换来同账号三端侧边栏完全一致。"""
+    out = []
+    for i, s in enumerate(sources or []):
+        if not isinstance(s, dict):
+            continue
+        sid = s.get("id")
+        if not sid:
+            continue
+        out.append({"id": sid, "o": i,
+                    "n": s.get("name"), "c": s.get("cat"),
+                    "e": s.get("enabled", True)})
+    return out
+
+def _apply_src_state(sources, state):
+    """把云端源状态应用到本地 sources：按 o 重排 + 覆盖改名/分类/开关。
+       本地新增但云端没有的源保持原位追加。"""
+    try:
+        idx = {str(x.get("id")): x for x in state if isinstance(x, dict) and x.get("id")}
+        if not idx:
+            return sources
+        # 用云端顺序重排：能匹配到的按 o 排，匹配不到的（本地新源）放最后
+        def key(s):
+            x = idx.get(str(s.get("id")))
+            return (0, int(x.get("o", 0))) if x else (1, 0)
+        sources.sort(key=key)
+        for s in sources:
+            x = idx.get(str(s.get("id")))
+            if not x:
+                continue
+            if x.get("n") is not None:
+                s["name"] = x["n"]
+            if x.get("c") is not None:
+                s["cat"] = x["c"]
+            if x.get("e") is not None:
+                s["enabled"] = bool(x["e"])
+    except Exception:
+        pass
+    return sources
+
+
 class Account:
     """登录态与云端配置同步。凭证存本地 auth 文件，重启自动续期（记住登录状态）。"""
 
@@ -2431,7 +2720,7 @@ class Account:
             return True
         return self.resume()
 
-    def cloud_push(self, settings, favorites=None, custom_sources=None):
+    def cloud_push(self, settings, favorites=None, custom_sources=None, src_state=None):
         """把该账号的设置习惯上传云端（user_config 表，RLS 按用户隔离）。
         节约云存储：自动同步只传 settings + favorites；只有手动「备份到云端」
         才额外上传新增（非内置）的新闻源。浏览记录只存本地，不上传。"""
@@ -2446,6 +2735,9 @@ class Account:
                    "ver": APP_VER, "ts": time.time(), "device": _device_id()}
         if custom_sources:
             payload["custom_sources"] = custom_sources
+        # V8.1.24：把新闻源的顺序/改名/分类/开关状态一起上云，保证同账号三端侧边栏一致
+        if src_state is not None:
+            payload["src_state"] = src_state
         body = {"user_id": self.user.get("sub"), "config": payload,
                 "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
         # PostgREST 风格 upsert：user_id 主键冲突时更新
@@ -3246,6 +3538,50 @@ DEFAULT_SETTINGS["qrImage"] = "data:image/jpeg;base64," + QR_B64
 
 def deep_copy(o):
     return json.loads(json.dumps(o, ensure_ascii=False))
+
+
+# ===== V8.1.28：网页 / APK 的权威「公共基线」——任何人改源只影响自己 =====
+# 根因：网页/APK 的 saveCfg() 把整个 settings+sources POST 到共享 /api/config，
+# 于是某个用户隐藏/删除源、清空 hideCats 就会覆盖服务器全局配置，其他人跟着变少。
+# 方案：服务端在「公网服务模式」下对 /api/config 只提供一份只读的公共基线
+# （= 作者 EXE 的 404 源 / 270 启用 / 分类顺序 / 隐藏清单），并拒绝客户端写回
+# sources / cats / hideCats / unhideCats / orderVer；个人改动由前端存 localStorage。
+_PUBLIC_ENABLED_EXTRA = ["annintmed", "blood", "cellmed", "circulation", "gastro",
+                         "jama", "lancet", "natmed", "nejm", "pubmed"]
+PUBLIC_SOURCES = deep_copy(DEFAULT_SOURCES)
+for _s in PUBLIC_SOURCES:
+    if _s["id"] in _PUBLIC_ENABLED_EXTRA:
+        _s["enabled"] = True
+    # 与作者 EXE 已迁移的分类名保持一致（旧名会让「已隐藏」多出 2 个幽灵分类）
+    _cs = [("学术刊" if c == "学术顶刊" else "创业" if c == "创业投融资" else c)
+           for c in str(_s.get("cat") or "").split(",") if c]
+    if _cs:
+        _s["cat"] = ",".join(_cs)
+PUBLIC_CATS = ["综合", "科技", "宏观政策", "财经", "小说", "经济期刊", "开源", "娱乐", "社区",
+               "天文", "前沿 AI", "环境生态刊", "公共卫生刊", "神经科学刊", "化学化工刊",
+               "农林食品刊", "计算机理论刊", "法学与治理刊", "药学与药理刊", "心理学刊",
+               "汽车产业", "历史深度", "创业", "学术刊", "城规刊", "能源", "Skill榜",
+               "优惠白嫖", "推广", "游戏", "资源", "生物", "运动科学", "医学顶刊", "材料科学刊"]
+PUBLIC_HIDE_CATS = ["公共卫生刊", "神经科学刊", "化学化工刊", "农林食品刊", "计算机理论刊",
+                    "法学与治理刊", "药学与药理刊", "环境生态刊"]
+PUBLIC_UNHIDE_CATS = ["前沿 AI", "天文", "生物", "心理学刊", "历史深度", "学术刊",
+                      "汽车产业", "城规刊", "能源", "创业", "运动科学", "宏观政策",
+                      "Skill榜", "医学顶刊", "材料科学刊"]
+PUBLIC_CFG_KEYS = ("cats", "hideCats", "unhideCats", "orderVer")
+
+
+def public_config_payload():
+    """公网 /api/config：返回只读公共基线，浏览器个人习惯由 localStorage 叠加。"""
+    st = deep_copy(DEFAULT_SETTINGS)
+    st["cats"] = deep_copy(PUBLIC_CATS)
+    st["hideCats"] = deep_copy(PUBLIC_HIDE_CATS)
+    st["unhideCats"] = deep_copy(PUBLIC_UNHIDE_CATS)
+    st["orderVer"] = 1
+    # 保留作者显式发布的推广位（走 /api/ad 维护，作者唯一来源）
+    for k in AD_KEYS:
+        if k in CFG.settings:
+            st[k] = deep_copy(CFG.settings[k])
+    return st
 
 
 class Config:
@@ -4265,21 +4601,29 @@ def fetch_bytes(url, referer=None, timeout=14):
     except Exception as e:
         if not _is_cert_error(e):
             # V8.0.9：429/503 是「请求太快被限流」，等一下再试通常就过；
-            # 以前直接失败 → 明明站里有内容却显示抓取失败（VentureBeat 429 就是这个）。
+            # V8.1.22：DNS 临时失败 / 连接超时 / 403 也纳入阶梯重试 —— 服务器上偶发抖动很常见
             raw = None
-            if _is_throttle_err(e):
-                for _wait in (1.2, 2.6):
-                    time.sleep(_retry_after(e, _wait))
+            _retry_kind = ('throttle' if _is_throttle_err(e) else
+                           'dns' if _is_dns_or_timeout_err(e) else
+                           '403' if _is_http403(e) else '')
+            if _retry_kind:
+                for _i, _wait in enumerate((1.2, 2.6, 4.0)):
+                    time.sleep(_retry_after(e, _wait) if _retry_kind == 'throttle' else _wait)
                     try:
-                        with _opener(referer).open(req, timeout=timeout) as r:
+                        # 403 第 2 次起换手机 UA（部分站点只放行移动端）；DNS/超时保持原 UA
+                        if _retry_kind == '403' and _i >= 1:
+                            _TLS.ua = _MOBILE_UA if not getattr(_TLS, "ua", None) else UA
+                        with _opener(referer, no_verify=False).open(req, timeout=max(timeout, 22)) as r:
                             raw = r.read()
                             enc = (r.headers.get("Content-Encoding") or "").lower()
                             ctype = (r.headers.get("Content-Type") or "").lower()
                             m = re.search(r"charset=([\w-]+)", ctype)
                             charset = m.group(1) if m else None
+                        _TLS.ua = None
                         break
                     except Exception as e2:
                         e = e2
+                _TLS.ua = None
             if raw is None:
                 raise e
         else:
@@ -4379,6 +4723,26 @@ def _is_throttle_err(e):
         return True
     s = str(e)
     return " 429" in s or "Too Many Requests" in s or " 503" in s
+
+
+def _is_dns_or_timeout_err(e):
+    """V8.1.22：DNS 临时失败（Errno -3 / Name or service not known）和连接超时。
+    服务器上这两类瞬时故障很常见（用户截图：国家自然科学基金/NSTL 的 Errno -3），
+    原实现只重试 429/503，导致一次 DNS 抖动就永久显示抓取失败。"""
+    code = getattr(e, "code", 0)
+    if code in (403, 401, 404):
+        return False
+    s = str(e)
+    return bool(re.search(
+        r"Errno\s*-3|temporary failure in name resolution|name or service not known|"
+        r"getaddrinfo|timed?\s*out|timeout|超时|ConnectionReset|RemoteDisconnected|"
+        r"ConnectionAborted|连接被重置", s, re.I))
+
+
+def _is_http403(e):
+    """V8.1.22：403 Forbidden —— 换手机 UA / Referer / Cookie 有时能救回（财新、LowEndTalk）"""
+    code = getattr(e, "code", 0)
+    return code == 403 or " 403" in str(e) or "Forbidden" in str(e)
 
 
 def _retry_after(e, default):
@@ -4702,6 +5066,17 @@ def mk_item(title, url, heat=None, img="", extra="", base=""):
     if not title:
         return None
     url = clean_text(url)
+    # V8.1.16：通用防线——原始数据文件（raw.githubusercontent / .csv/.tsv/.json/.xml）
+    # 当条目链接，浏览器打开就是满屏逗号"乱码"。换算成对应的 GitHub 仓库页面（可读）。
+    try:
+        _u = url.split("?")[0].lower()
+        _m = re.match(r"^https?://raw\.githubusercontent\.com/([^/]+)/([^/]+)/", url, re.I)
+        if _m:
+            url = "https://github.com/%s/%s" % (_m.group(1), _m.group(2))
+        elif _u.endswith((".csv", ".tsv")):
+            url = "https://github.com/LinklyAI/best-skills"
+    except Exception:
+        pass
     img = clean_text(img)
     return {"title": title[:160], "url": abs_url(base, url) if base else url,
             "heat": int(heat) if heat else None,
@@ -4866,14 +5241,15 @@ def p_github(url):
 
 def _crossref_json(url, tries=3):
     """V8.0.22：Crossref 并发一高就 429；退避重试，别把整本刊判成失败。
-    V8.1.3：429 退避加长（1.5s→3s 起步），并配合 _CROSSREF_LOCK 串行节流。"""
+    V8.1.29：串行节流(_crossref_throttle)已消除并发 429 根因，故缩短单次超时 25→15s、
+    退避 3+2i→1.5+1i——实测 429 多是慢响应拖累，缩短后整轮快一大截，失败走「只重试失败」。"""
     for i in range(max(1, tries)):
         try:
-            return http_json(url, timeout=25)
+            return http_json(url, timeout=15)
         except Exception as e:
             if i >= tries - 1 or "429" not in str(e):
                 raise
-            time.sleep(3.0 + i * 2.0)
+            time.sleep(1.5 + i * 1.0)
     return {}
 
 
@@ -4881,7 +5257,7 @@ _CROSSREF_LOCK = threading.Lock()
 _CROSSREF_LAST = [0.0]
 
 
-def _crossref_throttle(min_gap=0.75):
+def _crossref_throttle(min_gap=0.4):
     """V8.1.3：24 本英文刊同一时间并发打 api.crossref.org → 429 Too Many Requests
     + SSL UNEXPECTED_EOF（限流服务端直接掐连接），抓取大面积失败 → 雷达四天 0 新增。
     现在所有 crossref 请求过同一把锁 + 最小间隔（礼貌池速率），彻底去掉并发限流。"""
@@ -4907,7 +5283,7 @@ def _radar_crossref_deep(issn, years=6, cap=300):
     # 注：sort=published 与 cursor 深分页组合会返回 400（Crossref 限制），用 deposited
     cursor = "*"
     out, seen_doi = [], set()
-    for _page in range(6):
+    for _page in range(4):   # V8.1.29：6→4 页（rows=100×4=400 已远超 cap=300），少 2 次慢请求提速
         try:
             data = _crossref_json(base + urllib.parse.quote(cursor, safe=""))
         except Exception:
@@ -4940,7 +5316,7 @@ def _radar_crossref_deep(issn, years=6, cap=300):
         if not items or not nc or len(out) >= cap:
             break
         cursor = nc
-        time.sleep(0.5)
+        time.sleep(0.25)   # V8.1.29：0.5→0.25s
     return out
 
 
@@ -5327,7 +5703,9 @@ def p_linkly_csv(url):
             name = gv(r, "skill")
             if not name:
                 continue
-            link = gv(r, "url") or gv(r, "repo_url") or url
+            # V8.1.16：url/repo_url 都为空时绝不回退到原始 CSV（浏览器打开是一堆乱码），
+            # 回退到数据仓 README 页（可读，且说明榜单口径）
+            link = gv(r, "url") or gv(r, "repo_url") or "https://github.com/LinklyAI/best-skills"
             bits = []
             for c in num_cols:
                 v = gv(r, c)
@@ -6879,7 +7257,7 @@ def _render_dom(url, wait_ms=15000, timeout=45):
     """用无头浏览器把页面跑一遍，再把渲染后的 HTML 拿回来（对付 JS 渲染 + JS 人机校验的站）"""
     exe = _find_browser()
     if not exe:
-        raise RuntimeError("这个站必须用浏览器内核渲染，但本机没找到 Chrome / Edge")
+        raise RuntimeError("这个站需要浏览器渲染才能抓到（当前服务端无 Chrome/Edge；电脑客户端装了浏览器就能抓）")
     import tempfile, shutil
     prof = tempfile.mkdtemp(prefix="rbdom_")
     cmd = [exe, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
@@ -12222,6 +12600,10 @@ def radar_fetch(cid="", limit=25, jids=None):
     results, added, scanned = [], 0, 0
     _pair_tried, _pair_kept = [0], [0]     # V8.1.3：变量对抽取口径——尝试抽的 / 抽出且入库的
     _VP_DROPS.clear()                      # 抽取归因按轮统计
+    # V8.1.29：抓取数字进度——每抓完一本刊 +1，实时写进度文件供前端显示「已抓取 X/N」
+    _done = [0]
+    _total = len(jobs)
+    _report_fetch_progress(0, _total)
 
     def work(j):
         try:
@@ -12231,6 +12613,10 @@ def radar_fetch(cid="", limit=25, jids=None):
             return j, items, ""
         except Exception as e:
             return j, [], str(e)[:90]
+        finally:
+            with _PROGRESS_LK:
+                _done[0] += 1
+                _report_fetch_progress(_done[0], _total)
 
     from concurrent.futures import ThreadPoolExecutor, wait
     # V8.1.3：慢道/快道分离——crossref / ajcass2 这类共享 API 的刊并发一高就 429/SSL 掐断
@@ -12258,11 +12644,33 @@ def radar_fetch(cid="", limit=25, jids=None):
         finally:
             ex.shutdown(wait=False)
 
+    # V8.1.23：慢道/快道并行（之前串行 300+200=500s，前端 480s 轮询超时先到 →
+    # 明明抓完了却报 TIMEOUT，三端都「抓不到最新期刊」）。两道各跑各的线程池，
+    # 总耗时 = max(慢道, 快道) ≈ 慢道 300s，稳在 480s 内。慢道线程 2→3 提速。
+    from threading import Thread as _Thread
+    _lane_out = {}
+    _lanes = []
+    if slow:
+        _lanes.append(("slow", lambda: run_lane(slow, 3, 420)))
+    if fast:
+        _lanes.append(("fast", lambda: run_lane(fast, 6, 200)))
+
+    def _run(name, fn):
+        try:
+            _lane_out[name] = fn()
+        except Exception:
+            _lane_out[name] = []
+
+    _ths = [_Thread(target=_run, args=(n, f), daemon=True) for n, f in _lanes]
+    for _t in _ths:
+        _t.start()
+    for _t in _ths:
+        _t.join()
     ordered = []
     if slow:
-        ordered += run_lane(slow, 2, 300)     # 慢道：深抓 6 年 × 串行节流，给足时间
+        ordered += _lane_out.get("slow") or []
     if fast:
-        ordered += run_lane(fast, 6, 200)
+        ordered += _lane_out.get("fast") or []
     if True:
         for j, items, err in ordered:
             if err:
@@ -14745,6 +15153,21 @@ def load_page():
 
 PAGE = load_page()
 
+# V8.1.28：下载中心已从三端移除，原先随 EXE 启动的本地 yt-dlp/FFmpeg 服务一并撤销。
+
+# V8.1.26：桌面 EXE（本机服务，非 REBANG_SERVER）注入标记，界面据此判定「桌面端」
+# —— 桌面端沿用本机配置，网页版 / APK 首次打开才套用与桌面一致的默认分类。
+if PAGE and not PAGE.startswith("<h1>") and not os.environ.get("REBANG_SERVER"):
+    _mark = "<script>window.__REBANG_DESKTOP__=1;</script>"
+    if "<head>" in PAGE:
+        PAGE = PAGE.replace("<head>", "<head>" + _mark, 1)
+    else:
+        PAGE = _mark + PAGE
+# V8.1.16：首页 HTML 的 ETag——页面内容只在换版本/换界面文件时才变。
+# 浏览器每次仍会来校验（no-cache），但内容没变时只回 304 空体，
+# 不再把 600KB+ 的整页重新下载一遍（网页版二次打开速度的根因）。
+PAGE_ETAG = '"%s-%s"' % (APP_VER, hashlib.md5(PAGE.encode("utf-8")).hexdigest()[:16]) if PAGE and not PAGE.startswith("<h1>") else None
+
 # ---------------------------------------------------------------- 图片
 
 IMG_CACHE = {}
@@ -14861,15 +15284,21 @@ _REQ_INFLIGHT_LK = threading.Lock()
 _LAST_OK = [time.time()]          # 每个请求正常返回时刷新
 
 
+# V8.1.29：这些端点的首次开销天然超 30s（离线翻译 85MB 模型加载 / TTS 引擎 4s+合成 /
+# 离线模型下载 70MB），不能被 30s 看门狗误杀（曾导致「翻译点了没反应、连接被掐断」）。
+_SLOW_ENDPOINTS = ("/api/translate", "/api/tts/audio", "/api/offline/download", "/api/job/")
+
+
 def _req_watchdog_loop():
-    """看门狗线程：每 2 秒扫在途请求，>30 秒 dump 栈 + 强制断开该连接"""
+    """看门狗线程：每 2 秒扫在途请求，>30 秒 dump 栈 + 强制断开该连接。
+    V8.1.29：慢端点放宽到 180s，其余仍 30s。"""
     while True:
         time.sleep(2)
         try:
             now = time.time()
             with _REQ_INFLIGHT_LK:
                 stuck = [(rid, list(v)) for rid, v in _REQ_INFLIGHT.items()
-                         if now - v[0] > 30]
+                         if now - v[0] > (180 if any(v[1].startswith(e) for e in _SLOW_ENDPOINTS) else 30)]
             for rid, v in stuck:
                 _wedge_dump("WEDGE %s %s %ds 在途=%d"
                             % (rid, v[1], int(now - v[0]), len(_REQ_INFLIGHT)))
@@ -14986,6 +15415,22 @@ _JOBS = {}
 _JOBS_LK = threading.Lock()
 _JOB_SEQ = [0]
 
+# V8.1.29：抓取数字进度（已抓取 X/N）。worker 子进程每抓完一本刊写一次进度文件，
+# 父进程 supervisor 轮询该文件转发到 j["progress"]，前端 GET /api/job/<id> 实时显示。
+_PROGRESS_FILE = [None]
+_PROGRESS_LK = threading.Lock()
+
+
+def _report_fetch_progress(done, total):
+    p = _PROGRESS_FILE[0]
+    if not p:
+        return
+    try:
+        with open(p, "w", encoding="utf-8") as f:
+            f.write("已抓取 %d/%d" % (done, total))
+    except Exception:
+        pass
+
 
 def _job_new(kind, params):
     """创建 job 并立即用子进程执行（抓取/解析/摘要/ISSN 等重活不进 web 线程）"""
@@ -15003,8 +15448,9 @@ def _job_new(kind, params):
 def _job_spawn(kind, params, jid):
     hb = os.path.join(_LOGS_DIR, "job_%s.hb" % jid)
     pfile = os.path.join(_LOGS_DIR, "job_%s.json" % jid)
+    progfile = os.path.join(_LOGS_DIR, "job_%s.prog" % jid)
     payload = json.dumps({"kind": kind, "params": params, "job": jid,
-                          "hb": hb, "pfile": pfile}, ensure_ascii=False)
+                          "hb": hb, "pfile": pfile, "progfile": progfile}, ensure_ascii=False)
     if getattr(sys, "frozen", False):
         cmd = [sys.executable, "--jobexec", payload]
     else:
@@ -15016,6 +15462,13 @@ def _job_spawn(kind, params, jid):
         proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, env=env,
                                 **_sub_hidden())
+        # V8.1.22：进程起来后立刻置 running —— 之前一直是 queued，前端只在 running 时刷新进度，
+        # 导致「正在抓取期刊…」永远停在那句话（用户反馈一直转圈不出结果）
+        with _JOBS_LK:
+            j = _JOBS.get(jid)
+            if j and j.get("state") == "queued":
+                j["state"] = "running"
+                j["progress"] = "子进程抓取中（逐本隔离，约 30~60 秒）"
     except Exception as e:
         with _JOBS_LK:
             j = _JOBS.get(jid)
@@ -15023,10 +15476,10 @@ def _job_spawn(kind, params, jid):
                 j["state"] = "error"
                 j["msg"] = "无法启动抓取服务: %s" % str(e)[:120]
         return
-    _job_supervise(jid, proc, hb, pfile, time.time())
+    _job_supervise(jid, proc, hb, pfile, time.time(), progfile)
 
 
-def _job_supervise(jid, proc, hb, pfile, t0):
+def _job_supervise(jid, proc, hb, pfile, t0, progfile=None):
     """90 秒无心跳 terminate；worker 崩溃/被杀 → job 置 error，下次重试即重新 spawn"""
     while True:
         time.sleep(5)
@@ -15034,6 +15487,17 @@ def _job_supervise(jid, proc, hb, pfile, t0):
             j = _JOBS.get(jid)
         if j is None:
             return
+        # V8.1.29：转发 worker 写入的数字进度（已抓取 X/N）到前端
+        if progfile:
+            try:
+                _pt = open(progfile, "r", encoding="utf-8").read().strip()
+                if _pt:
+                    with _JOBS_LK:
+                        _j = _JOBS.get(jid)
+                        if _j and _j.get("state") in ("queued", "running"):
+                            _j["progress"] = _pt
+            except Exception:
+                pass
         rc = proc.poll()
         if rc is not None:
             with _JOBS_LK:
@@ -15133,6 +15597,7 @@ def _jobexec_main(payload_json):
     hb = d.get("hb")
     if hb:
         threading.Thread(target=_hb_writer_loop, args=(hb, stop_ev), daemon=True).start()
+    _PROGRESS_FILE[0] = d.get("progfile")   # V8.1.29：抓取进度写文件，父进程转发前端
     rc = 0
     try:
         res = _job_run(d.get("kind"), d.get("params") or {})
@@ -15160,10 +15625,27 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
 
+    def parse_request(self):
+        """V8.1.29：BaseHTTPRequestHandler 解析完 self.path 后回填在途端点标签，
+        否则看门狗只看到 '?'，慢端点（翻译/TTS/下载）的 180s 豁免匹配不上。"""
+        ok = BaseHTTPRequestHandler.parse_request(self)
+        try:
+            rid = getattr(self, "_rebang_rid", None)
+            if rid and ok:
+                ep = (self.path or "?").split("?")[0][:60]
+                with _REQ_INFLIGHT_LK:
+                    v = _REQ_INFLIGHT.get(rid)
+                    if v is not None:
+                        v[1] = ep
+        except Exception:
+            pass
+        return ok
+
     def handle_one_request(self):
         """V8.0.25 自愈：记录在途请求（30 秒 deadline 由看门狗强制断开），
         请求正常返回时刷新 LAST_OK（60 秒无完成 + 在途>=3 → 进程自杀重启）。"""
         rid = "%s-%s" % (id(self), time.time())
+        self._rebang_rid = rid
         t0 = time.time()
         try:
             ep = (self.path or "?").split("?")[0][:60]
@@ -15204,7 +15686,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        # V8.1.16：默认 no-store（API 动态数据不缓存）；
+        # extra 里显式给了 Cache-Control 就用调用方的（首页 HTML 走 no-cache+ETag/304）
+        self.send_header("Cache-Control", hdr.pop("Cache-Control", "no-store"))
         for k, v in hdr.items():
             self.send_header(k, v)
         self.end_headers()
@@ -15250,13 +15734,30 @@ class Handler(BaseHTTPRequestHandler):
         path, qs = p.path, urllib.parse.parse_qs(p.query)
         try:
             if path in ("/", "/index.html"):
-                self._send(200, PAGE, "text/html; charset=utf-8")
+                # V8.1.16：no-cache + ETag/304——页面没变时只回 304 空体，
+                # 浏览器继续用本地副本，600KB+ 的整页不再每次重下
+                inm = (self.headers.get("If-None-Match") or "").strip()
+                if PAGE_ETAG and inm and PAGE_ETAG in inm:
+                    self.send_response(304)
+                    self.send_header("ETag", PAGE_ETAG)
+                    self.send_header("Cache-Control", "no-cache")
+                    self.end_headers()
+                else:
+                    self._send(200, PAGE, "text/html; charset=utf-8",
+                               extra={"ETag": PAGE_ETAG, "Cache-Control": "no-cache"}
+                               if PAGE_ETAG else None)
             elif path in ("/dl", "/download"):
                 # 手机下载页：静态托管上的安装包页面（网页版入口处也给这个短链）
                 self.send_response(302)
                 self.send_header("Location", DL_PAGE_URL)
                 self.send_header("Content-Length", "0")
                 self.end_headers()
+            elif path == "/api/stats":
+                # 全网汇总仅持作者查看凭证的请求可见；个人数据所有用户可见。
+                allowed = self.headers.get("X-Rebang-Stats") == "rb-7d-stats-8126-owner"
+                self._json(usage_stats(qs.get("did", [""])[0], allow_global=allowed))
+            elif path == "/api/levels":
+                self._json({"ok": True, "levels": [{"min": t, "name": nm} for t, nm in LEVELS]})
             elif path == "/api/feedback/list":
                 self._fb_list(qs)
             elif path == "/api/auth/me":
@@ -15288,10 +15789,18 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     self._json({"ok": False, "error": "exam nav data unavailable"})
             elif path == "/api/config":
-                self._json({"app": APP_VER, "author": AUTHOR, "name": APP_NAME,
-                            "settings": CFG.settings, "sources": CFG.sources,
-                            "favorites": CFG.favorites, "history": CFG.history,
-                            "dataDir": data_dir()})
+                # V8.1.28：公网服务（网页/APK）只给一份只读公共基线，绝不让某个用户
+                # 改源/隐藏分类写进全局配置影响所有人；个人习惯由前端 localStorage 保存。
+                if os.environ.get("REBANG_SERVER"):
+                    self._json({"app": APP_VER, "author": AUTHOR, "name": APP_NAME,
+                                "settings": public_config_payload(), "sources": PUBLIC_SOURCES,
+                                "favorites": deep_copy(CFG.favorites), "history": deep_copy(CFG.history),
+                                "publicBaseline": True, "dataDir": data_dir()})
+                else:
+                    self._json({"app": APP_VER, "author": AUTHOR, "name": APP_NAME,
+                                "settings": CFG.settings, "sources": CFG.sources,
+                                "favorites": CFG.favorites, "history": CFG.history,
+                                "dataDir": data_dir()})
             elif path == "/api/titles/info":
                 # V8.0.5：题目缓存目录信息（前端设置页显示 + 一键复制）
                 # V8.0.6：任何异常都不许让前端只看到「服务未响应」——目录必须回给前端
@@ -15926,6 +16435,18 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             body = {}
         try:
+            # ---------------- V8.1.24：使用统计埋点 ----------------
+            if p.path == "/api/track":
+                self._json(usage_track(body.get("did"), body.get("ev"),
+                                       body.get("val"), body.get("ver"),
+                                       self.headers.get("User-Agent")))
+                return
+            if p.path == "/api/me":
+                self._json(usage_me(body.get("did")))
+                return
+            if p.path == "/api/register-track":
+                self._json(usage_register(body.get("uid"), body.get("did")))
+                return
             # ---------------- V8.1：LLM 接口 / 报告任务 ----------------
             if p.path == "/api/llm/key":
                 # 保存/清除 LLM API Key（仅存本机 llm_keys.json，不进配置、不跟云同步）
@@ -16240,6 +16761,37 @@ class Handler(BaseHTTPRequestHandler):
                      else gen_morning_report(force=True))
                 self._json(r)
                 return
+            if p.path == "/api/reports/del":
+                # V8.1.19：删除单条/全部历史报告（仅限研究工作台内的 .html/.json，防路径穿越）
+                paths = body.get("paths")
+                kind = str(body.get("kind") or "morning")
+                allof = bool(body.get("all"))
+                targets = []
+                if allof:
+                    d = _rsub("周报" if kind == "weekly" else "日报")
+                    try:
+                        for fn in os.listdir(d):
+                            if fn.endswith(".html") or fn.endswith(".json"):
+                                targets.append(os.path.join(d, fn))
+                    except Exception:
+                        pass
+                elif isinstance(paths, list):
+                    targets = [str(x) for x in paths]
+                ok_n = 0
+                for t in targets:
+                    if not _safe_report_path(t):
+                        continue
+                    try:
+                        os.remove(t); ok_n += 1
+                        # 同名 .json 数据也一起删
+                        _sib = os.path.splitext(t)[0] + ".json"
+                        if os.path.isfile(_sib) and _safe_report_path(_sib):
+                            try: os.remove(_sib)
+                            except Exception: pass
+                    except Exception:
+                        pass
+                self._json({"ok": True, "deleted": ok_n})
+                return
             if p.path == "/api/translate":
                 # V6.9/M5.2：整页翻译（POST JSON {texts, engine, keys}）；keys 由前端本地存储传入
                 # V7.8.5：engine="auto" → 标题翻译管线（本地缓存 → Argos 离线 → 在线降级），失败静默
@@ -16361,7 +16913,11 @@ class Handler(BaseHTTPRequestHandler):
                 clean = {}
                 for k in AD_KEYS:
                     if k in ad:
-                        clean[k] = str(ad.get(k) or "")[:400]
+                        # V8.1.26：adItems 必须保留数组结构，不能再 str() 成字符串。
+                        if k == "adItems":
+                            clean[k] = _clean_ad_items(ad.get(k))
+                        else:
+                            clean[k] = str(ad.get(k) or "")[:400]
                 if not clean:
                     self._json({"ok": False, "error": "没有需要保存的内容"},
                                extra={"Access-Control-Allow-Origin": "*"})
@@ -16372,9 +16928,16 @@ class Handler(BaseHTTPRequestHandler):
                            extra={"Access-Control-Allow-Origin": "*"})
                 return
             if p.path == "/api/config":
-                # V7.9.4：推广位字段是作者专属，非管理员提交时一律忽略（保留服务端现值）
+                # V8.1.28：公网服务——任何用户的「改源 / 隐藏分类 / 排序」只写自己 localStorage，
+                # 不再 POST 覆盖全局配置。服务端直接回绝写回（保留幂等 OK，避免老客户端报错）。
+                if os.environ.get("REBANG_SERVER"):
+                    self._json({"ok": True, "ignored": True, "publicBaseline": True})
+                    return
+                # V8.1.26：推广位字段一律不走配置同步——之前客户端（含作者本机 EXE）
+                # 用本地空的 adItems 覆盖服务端，导致全网推广卡片越同步越少。
+                # 推广位只能通过 /api/ad 由作者显式发布。
                 body = dict(body or {})
-                if not is_admin() and isinstance(body.get("settings"), dict):
+                if isinstance(body.get("settings"), dict):
                     st = dict(body["settings"])
                     for k in AD_KEYS:
                         st.pop(k, None)
@@ -16396,6 +16959,7 @@ class Handler(BaseHTTPRequestHandler):
                 if ACCOUNT.user:
                     threading.Thread(target=ACCOUNT.cloud_push,
                                      args=(dict(CFG.settings), list(CFG.favorites)),
+                                     kwargs={"src_state": _src_state_of(CFG.sources)},
                                      daemon=True).start()
             # ---------------- V8.0.5：题目缓存目录（AI 数据源） ----------------
             elif p.path in ("/api/titles/dir", "/api/radar-titles/dir"):
@@ -16539,9 +17103,24 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"ok": ok, "error": None if ok else r})
             elif p.path == "/api/cloud/push":
                 # 手动备份：设置习惯 + 收藏 + 新增（非内置）新闻源一起上传；浏览记录不参与
+                # V8.1.28：公网服务下个人配置只存在浏览器 localStorage，服务端不再共享。
+                # 因此云同步改为「前端把本机 settings/sources/favorites 随请求带上来」，
+                # 只写该账号自己的云端，绝不落到共享 CFG。桌面 EXE 仍沿用本机 CFG。
+                if os.environ.get("REBANG_SERVER") and isinstance(body, dict) and body.get("settings"):
+                    _st = dict(body.get("settings") or {})
+                    _srcs = body.get("sources") if isinstance(body.get("sources"), list) else []
+                    _favs = body.get("favorites") if isinstance(body.get("favorites"), list) else []
+                    _dids = {s["id"] for s in DEFAULT_SOURCES}
+                    _custom = [s for s in _srcs if isinstance(s, dict) and s.get("id") not in _dids]
+                    ok, r = ACCOUNT.cloud_push(_st, list(_favs), _custom,
+                                               src_state=_src_state_of(_srcs))
+                    self._json({"ok": ok, "error": None if ok else r,
+                                "customCount": len(_custom)})
+                    return
                 _dids = {s["id"] for s in DEFAULT_SOURCES}
                 _custom = [s for s in CFG.sources if s.get("id") not in _dids]
-                ok, r = ACCOUNT.cloud_push(dict(CFG.settings), list(CFG.favorites), _custom)
+                ok, r = ACCOUNT.cloud_push(dict(CFG.settings), list(CFG.favorites), _custom,
+                                           src_state=_src_state_of(CFG.sources))
                 self._json({"ok": ok, "error": None if ok else r,
                             "customCount": len(_custom)})
             elif p.path == "/api/cloud/pull":
@@ -16558,6 +17137,17 @@ class Handler(BaseHTTPRequestHandler):
                     r["settings"].pop("openMode", None)
                     r["settings"].pop("extBrowser", None)      # V8.0.6：本机习惯不跟云端
                     r["settings"].pop("extBrowserPath", None)
+                # V8.1.28：公网服务下不把云端配置写进共享 CFG——前端 cloudRestore()
+                # 自己把 settings/sources 应用到本机并落 localStorage，互不影响。
+                if os.environ.get("REBANG_SERVER"):
+                    _srcs = deep_copy(PUBLIC_SOURCES)
+                    if isinstance(r.get("src_state"), list):
+                        _apply_src_state(_srcs, r["src_state"])
+                    self._json({"ok": True, "settings": r.get("settings"),
+                                "sources": _srcs,
+                                "custom_sources": r.get("custom_sources") or [],
+                                "favorites": r.get("favorites") or []})
+                    return
                 res = CFG.update(r)
                 if isinstance(r.get("favorites"), list):
                     CFG.favorites = r["favorites"]
@@ -16567,6 +17157,9 @@ class Handler(BaseHTTPRequestHandler):
                         if isinstance(s, dict) and s.get("id") and s["id"] not in have:
                             CFG.sources.append(CFG._norm_sources([s])[0])
                             have.add(s["id"])
+                # V8.1.24：应用云端保存的源顺序/改名/分类/开关，三端侧边栏完全同步
+                if isinstance(r.get("src_state"), list):
+                    _apply_src_state(CFG.sources, r["src_state"])
                 CFG.save()
                 valid = {s["id"] for s in CFG.sources}
                 with STORE.lock:
@@ -16672,6 +17265,11 @@ class Watchdog(threading.Thread):
         self.last = time.time()
 
     def run(self):
+        # V8.1.23：网页版/APK 是共享云端服务，不能因无人打开页面就自动退出。
+        # 根因：服务器无页面访问 240s 后 shutdown_server，pm2 重启 → 抓取 job 丢失，
+        # 三端都表现为「抓取不到/任务中断」。桌面 EXE 保持原自动退出行为。
+        if os.environ.get("REBANG_SERVER") == "1" or os.environ.get("REBANG_NO_TRAY") == "1":
+            return
         while True:
             time.sleep(10)
             idle = time.time() - self.last
@@ -16711,6 +17309,9 @@ def cancel_quit():
 
 def sched_quit(delay=4.0):
     """页面关闭 → 延迟退出；期间若有 /api/hello 则取消（区分刷新与真关闭）。"""
+    # V8.1.23：云端服务永不因页面关闭退出（与 Watchdog 同一保护）。
+    if os.environ.get("REBANG_SERVER") == "1" or os.environ.get("REBANG_NO_TRAY") == "1":
+        return
     cancel_quit()
     def _fire():
         with _QUIT_LOCK:
@@ -17924,6 +18525,15 @@ def main():
         time.sleep(25)             # 20MB ONNX 模型不在启动瞬间抢占 CPU/磁盘
         _piper_engine()
     threading.Thread(target=_lazy_piper, daemon=True).start()
+    def _lazy_offline_translate():
+        # V8.1.29：85MB CTranslate2 模型后台预热，避免用户首次点翻译卡 30s+ 被看门狗掐断
+        time.sleep(30)
+        try:
+            if offline_runtime() and ARGOS.installed():
+                ARGOS._load()
+        except Exception:
+            pass
+    threading.Thread(target=_lazy_offline_translate, daemon=True).start()
     threading.Thread(target=_periodic_refresh, daemon=True).start()
     WATCH.start()
     start_tray(url)

@@ -115,6 +115,19 @@ def main():
             raise SystemExit("缺少资源 %s" % asset)
         shutil.copy2(src, os.path.join(WORK, "assets", asset))
 
+    # 1.0) V8.1.30：小雅离线女声模型（assets/xiaoya/，首次启动拷到 filesDir 供 native 读取）
+    TTS = os.path.join(DEPS, "tts")
+    if not os.path.exists(os.path.join(TTS, "jars", "sherpa-onnx-jvm.jar")):
+        print("首次构建：下载本地小雅 TTS 依赖（jar + 原生库，约 70MB）…")
+        run([sys.executable, os.path.join(APK, "fetch_sherpa_tts.py")])
+    tts_assets = os.path.join(TTS, "assets")
+    if os.path.isdir(tts_assets):
+        dst = os.path.join(WORK, "assets", "xiaoya")
+        os.makedirs(dst, exist_ok=True)
+        for fn in os.listdir(tts_assets):
+            shutil.copy2(os.path.join(tts_assets, fn), os.path.join(dst, fn))
+        print("小雅模型：%d 个文件" % len(os.listdir(tts_assets)))
+
     # 1.1) 清单里的 versionCode / versionName 会覆盖命令行参数，先按 VERSION 改写一份到 _build
     man_src = open(os.path.join(APK, "AndroidManifest.xml"), encoding="utf-8").read()
     man_src = re.sub(r'android:versionCode="\d+"', 'android:versionCode="%d"' % code, man_src)
@@ -131,6 +144,12 @@ def main():
         jars = sorted(glob.glob(os.path.join(DEPS, "jars", "*.jar")))
     if not jars:
         raise SystemExit("ML Kit 依赖缺失，无法打包")
+    # V8.1.30：sherpa-onnx Java API（已编译类，JNI 符号与 Android so 一致）
+    tts_jar = os.path.join(TTS, "jars", "sherpa-onnx-jvm.jar")
+    if os.path.exists(tts_jar):
+        jars.append(tts_jar)
+    else:
+        print("  ! 缺少 sherpa-onnx-jvm.jar，APK 将无本地小雅（回退服务器合成）")
     cp = os.pathsep.join(jars)
     print("依赖：%d 个 jar" % len(jars))
 
@@ -188,7 +207,10 @@ def main():
     run(link_cmd, env)
 
     # 3) 编译 Java（MainActivity + 自动生成的 R.java）
-    java_src = os.path.join(APK, "MainActivity.java")
+    java_src = [os.path.join(APK, f) for f in
+                ("MainActivity.java", "WeatherNotify.java", "WeatherReceiver.java", "WeatherBootReceiver.java")]
+    if os.path.exists(os.path.join(APK, "XiaoyaTts.java")):
+        java_src.append(os.path.join(APK, "XiaoyaTts.java"))
     gen_srcs = []
     for root, _, files in os.walk(gen):
         for f in files:
@@ -200,7 +222,7 @@ def main():
     run([os.path.join(jdk, "bin", "javac.exe"), "-encoding", "UTF-8",
          "-source", "1.8", "-target", "1.8", "-nowarn",
          "-bootclasspath", android_jar, "-classpath", cp,
-         "-d", os.path.join(WORK, "classes"), java_src] + gen_srcs, env)
+         "-d", os.path.join(WORK, "classes")] + java_src + gen_srcs, env)
 
     # 4) dex（ML Kit + AndroidX 方法数超过 64K，d8 在 min-api 23 下自动多 dex）
     #    命令行有 8K 长度上限，类多时必须先打成一个 jar 再交给 d8，否则报「命令行太长」
@@ -227,6 +249,13 @@ def main():
             raise SystemExit("打包自检失败：dex 缺少 %s，手机上会 NoClassDefFoundError"
                              % need.decode())
     print("自检通过：ML Kit R 类已进 dex")
+    # V8.1.30：小雅 TTS 类进 dex 自检
+    if os.path.exists(os.path.join(APK, "XiaoyaTts.java")):
+        for need in (b"com/qidu/rebang/XiaoyaTts",
+                     b"com/k2fsa/sherpa/onnx/OfflineTts"):
+            if need not in dex_blob:
+                raise SystemExit("打包自检失败：dex 缺少 %s（本地小雅不可用）" % need.decode())
+        print("自检通过：小雅 TTS 类已进 dex")
 
     # 6) 合并 classes.dex / classes2.dex… + 原生库
     with_dex = os.path.join(WORK, "with_dex.apk")
@@ -244,6 +273,16 @@ def main():
             for so in os.listdir(src):
                 if so.endswith(".so"):
                     zo.write(os.path.join(src, so), "lib/%s/%s" % (abi, so))
+        # V8.1.30：小雅 TTS 原生库（libonnxruntime.so + libsherpa-onnx-jni.so，仅 arm64/armeabi-v7a）
+        tts_jni = os.path.join(TTS, "jni")
+        if os.path.isdir(tts_jni):
+            for abi in os.listdir(tts_jni):
+                src = os.path.join(tts_jni, abi)
+                if not os.path.isdir(src):
+                    continue
+                for so in os.listdir(src):
+                    if so.endswith(".so"):
+                        zo.write(os.path.join(src, so), "lib/%s/%s" % (abi, so))
 
     # 6) 对齐
     aligned = os.path.join(WORK, "aligned.apk")

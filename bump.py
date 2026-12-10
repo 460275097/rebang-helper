@@ -125,8 +125,10 @@ def main():
     sub_file("apk/AndroidManifest.xml", r'android:versionCode="\d+"', 'android:versionCode="%d"' % code)
     sub_file("apk/AndroidManifest.xml", r'android:versionName="[^"]*"', 'android:versionName="%s"' % new)
     # V8.1.2 追加：APK 壳层版本（WEB_URL 缓存击穿参数 &v= 与壳内 APP_VER 显示）
-    sub_file("apk/MainActivity.java", r'&v=\d+',
-             '&v=%s' % "".join(new.split(".")))   # 8.1.2 -> 812
+    # V8.1.16 修正：URL 是 /?v=8115 问号形式，旧正则 &v=\d+ 匹配不到；
+    # 用 lookbehind 保留 ?/& 前缀
+    sub_file("apk/MainActivity.java", r'(?<=[?&])v=\d+',
+             'v=%s' % "".join(new.split(".")))   # 8.1.2 -> 812
     sub_file("apk/MainActivity.java", r'APP_VER = "[^"]*"', 'APP_VER = "%s"' % new)
 
     # PyInstaller spec：只维护「最新那一个」，历史 spec 归档在 _trash/specs，不参与重命名

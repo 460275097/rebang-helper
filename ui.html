@@ -44,17 +44,33 @@ svg{display:block}
 /* ---------- 侧栏 ---------- */
 .sidebar{background:color-mix(in srgb,var(--panel) 92%,transparent);border-right:1px solid var(--line);
   display:flex;flex-direction:column;min-height:0;backdrop-filter:blur(8px)}
-/* ===== V8.1.4：AI 研究台接管左侧栏 =====
-   宽屏进研究台时：新闻源分类/源列表/添加源按钮整组隐藏，停靠进来的科研工作台面板
-   （labSide）占满侧栏其余空间；窄屏（<=860px，手机/APK）不生效，保持原布局 */
-@media(min-width:861px){
-  body.lab-dock .sidebar .cat-row,
-  body.lab-dock .sidebar .side-label,
-  body.lab-dock .sidebar .src-list,
-  body.lab-dock .sidebar .side-foot{display:none}
-  body.lab-dock .sidebar .labSide{display:flex;flex-direction:column;width:auto;flex:1 1 auto;
-    min-height:0;border-right:0;border-top:1px solid var(--line);background:transparent}
-}
+/* ===== V8.1.4：AI 科研接管左侧栏（V8.1.18：任何宽度都接管）=====
+   进研究台时：新闻源分类/源列表/添加源按钮整组隐藏，停靠进来的科研工作台面板
+   （labSide）占满侧栏；手机/APK 的侧栏抽屉里同样显示「研究分类/专题池」，不再是新闻源列表 */
+body.lab-dock .sidebar .cat-row,
+body.lab-dock .sidebar .side-label,
+body.lab-dock .sidebar .src-list,
+body.lab-dock .sidebar .side-foot{display:none}
+body.lab-dock .sidebar .labSide{display:flex;flex-direction:column;width:auto;flex:1 1 auto;
+  height:auto;max-height:none;min-height:0;overflow-x:hidden;overflow-y:auto;
+  border-right:0;border-top:1px solid var(--line);border-bottom:0;background:transparent;padding:6px 8px 14px}
+/* 手机上原本把 labSide 压成横向小条（隐藏小标题、按钮自适应宽），停靠进侧栏后恢复竖排 */
+body.lab-dock .sidebar .labSide .lh{display:block}
+body.lab-dock .sidebar .labSide button{width:100%;flex:none;font-size:13px;padding:8px 9px;border:0;text-align:left}
+body.lab-dock .sidebar .labSide button .nm{display:-webkit-box;white-space:normal;max-width:none;
+  -webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+/* ===== V8.1.17：职业考试在手机/APK 也接管左侧栏 =====
+   exam-dock 下任何宽度都隐藏新闻源那套（分类条、源列表、添加源按钮），
+   停靠进来的考试分类面板（examSide）占满侧栏其余空间——
+   手机上点「职业考试」后，左栏抽屉里显示的是考试分类，不再是新闻源列表 */
+body.exam-dock .sidebar .cat-row,
+body.exam-dock .sidebar .side-label,
+body.exam-dock .sidebar .src-list,
+body.exam-dock .sidebar .side-foot{display:none}
+body.exam-dock .sidebar .examSide{display:flex;flex-direction:column;width:auto;flex:1 1 auto;
+  min-height:0;max-height:none;overflow-y:auto;border-right:0;border-top:1px solid var(--line);
+  border-bottom:0;background:transparent;padding:6px 8px 14px}
+body.exam-dock .sidebar .examSide button{width:100%;flex:none}
 .brand{display:flex;align-items:center;gap:10px;padding:16px 15px 10px}
 .mark{width:38px;height:38px;border-radius:11px;flex:none;display:grid;place-items:center;
   background:linear-gradient(145deg,#2f6bf0,#67a2ff 55%,#8fd0ff);
@@ -111,10 +127,12 @@ svg{display:block}
 .src-item .mv button:disabled{opacity:.3;cursor:default;background:var(--panel);color:var(--sub);border-color:var(--line)}
 /* V8.0.8：侧栏校对按钮已移除（源行与设置页仍保留校准入口） */
 .side-label .sl-right{display:flex;align-items:center;gap:6px;flex:none}
-/* V8.0.8：手机/触屏没有 hover —— 源行的上移/下移隐藏，防溢出 */
-body.rb-m .src-item .mv{display:flex;gap:2px}
-/* V8.0.9：手机上没法用鼠标拖动，源行常显 ▲▼，点一下就能排序 */
+/* V8.0.8：手机/触屏没有 hover —— V8.1.21 起 ▲▼ 默认隐藏，左滑该行才显示（见 bindSidebarSwipe） */
+body.rb-m .src-item .mv{display:none;gap:2px}
+body.rb-m .src-item.swiped .mv{display:flex}
 body.rb-m .src-item .mv button[data-mv]{display:inline-block;width:20px;height:20px;font-size:9px;padding:0;line-height:1}
+/* V8.1.21：手机端源名尽量显示全（允许换行，不再省略号截断） */
+body.rb-m .src-item .nm{white-space:normal;word-break:break-all;line-height:1.3;font-size:12.5px;overflow:visible;text-overflow:clip}
 /* V7.9.1：分类页签选中时出现的 ‹ › 排序按钮（单击即生效） */
 #catRow button .cmv{display:inline-grid;place-items:center;width:15px;height:15px;margin-left:3px;border-radius:4px;
   font-style:normal;font-size:11px;line-height:1;background:color-mix(in srgb,var(--blue) 16%,transparent);
@@ -544,6 +562,12 @@ body.ptr-sorting, body.ptr-sorting *{cursor:grabbing!important;user-select:none!
 }
 
 /* ============ M8.2：手机 UA（Android / iPhone）自动套用 APK 版排版 ============ */
+/* V8.1.19：iPhone 刘海/底部安全区——顶栏与右下悬浮栏避开系统区域，观感与 APK 一致 */
+body.rb-m.ua-iphone .topbar{padding-top:calc(8px + env(safe-area-inset-top,0px))}
+body.rb-m.ua-iphone #rbRail{bottom:calc(16px + env(safe-area-inset-bottom,0px))}
+body.rb-m.ua-iphone .content{padding-bottom:calc(84px + env(safe-area-inset-bottom,0px))}
+body.rb-m.ua-iphone input,body.rb-m.ua-iphone textarea,body.rb-m.ua-iphone select{font-size:16px} /* 防 iPhone 自动缩放 */
+body.rb-m.ua-android .content{padding-bottom:calc(84px + env(safe-area-inset-bottom,0px))}
 body.rb-m .app{height:100vh;height:100dvh;grid-template-columns:1fr}
 body.rb-m .topbar{gap:6px;padding:8px 10px;position:relative}
 body.rb-m .tb-title{font-size:15px;max-width:none;flex:1 1 auto;min-width:0}
@@ -647,7 +671,7 @@ body.rb-m .srcrow .catsel{font-size:11px;padding:3px 6px;max-width:88px}
 #rbSideMask{position:fixed;inset:0;z-index:59;display:none;background:rgba(10,14,20,.42)}
 body.rbSide #rbSideMask{display:block}
 body.rb-m .sidebar{box-shadow:0 0 40px rgba(0,0,0,.3)}
-/* ============ V8.1.0：AI 研究台 / 科研线索库 ============ */
+/* ============ V8.1.0：AI 科研 / 科研线索库 ============ */
 .nav{display:grid;grid-template-columns:1fr 1fr;gap:5px}
 .nav button{font-size:12px}
 #navLab.on{background:linear-gradient(135deg,color-mix(in srgb,var(--blue) 18%,transparent),color-mix(in srgb,var(--blue) 8%,transparent));
@@ -821,7 +845,7 @@ body.dark .labMeta .tg.s{background:#b4530922}
 .labPre{white-space:pre-wrap;font-size:12.5px;line-height:1.75;color:var(--text);
   background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px;max-height:56vh;overflow:auto}
 .labLoading{font-size:12px;color:var(--sub);padding:22px;text-align:center}
-/* ===== V8.0.18 选题雷达（期刊慢流） ===== */
+/* ===== V8.0.18 相关期刊（期刊慢流） ===== */
 .rdSub{display:flex;gap:6px;flex-wrap:wrap;margin:2px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
 .rdSub .btn2{padding:5px 10px;font-size:12px}
 .rdCard{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:10px 12px;margin-bottom:8px}
@@ -862,7 +886,7 @@ body.dark .rdTag.s{background:#b4530922}
 .rdTbl tr:hover td{background:var(--panel2)}
 .rdTblFix{table-layout:fixed}
 .rdTblFix td,.rdTblFix th{overflow-wrap:anywhere}
-/* ---------------- V8.0.23 缺口雷达 · 结论化 ---------------- */
+/* ---------------- V8.0.23 方向缺口 · 结论化 ---------------- */
 .gpKpi{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
 .gpKv{flex:1 1 116px;min-width:104px;border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--panel2)}
 .gpKv b{display:block;font-size:17px;line-height:1.25}
@@ -984,12 +1008,15 @@ body.rb-m .labActs select{max-width:150px}
       <button id="navAll" class="on">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="7" height="7" rx="1.5"/><rect x="14" y="4" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
         聚合</button>
-      <button id="navLab" title="AI 研究台：每日晨报、每周综述、线索库、选题雷达、规则配置">
+      <button id="navLab" title="AI 科研：每日晨报、每周综述、线索库、相关期刊、规则配置">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6"/><path d="M10 3v5.5L5.5 17a2.5 2.5 0 0 0 2.2 3.7h8.6a2.5 2.5 0 0 0 2.2-3.7L14 8.5V3"/><path d="M7.4 14h9.2"/></svg>
-        AI研究台</button>
+        AI科研</button>
       <button id="navExam" title="职业考试：国考省考、国企央企、大厂校招、证书考试的官方公告入口导航">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 4 10 5-10 5L2 9z"/><path d="M6.5 11.5V16c0 1.7 2.5 3 5.5 3s5.5-1.3 5.5-3v-4.5"/><path d="M22 9.5V15"/></svg>
         职业考试</button>
+      <button id="navData" title="数据：全网使用数据、使用排名、热门分类与新闻源">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20H2"/></svg>
+        数据</button>
       <button id="navFav">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="m12 3.5 2.6 5.5 6 .9-4.4 4.2 1 6-5.2-2.8-5.2 2.8 1-6L3.4 9.9l6-.9z"/></svg>
         收藏</button>
@@ -1054,9 +1081,10 @@ body.rb-m .labActs select{max-width:150px}
       <button data-t="look">外观</button>
       <button data-t="sources">新闻源</button>
       <button data-t="watch">我的关注</button>
-      <button data-t="ai">AI 研究台</button>
+      <button data-t="ai">AI 科研</button>
       <button data-t="cert">证书</button>
       <button data-t="account">账号</button>
+      <button data-t="mine">我的</button>
       <button data-t="guide">使用指导</button>
       <button data-t="feedback">建议</button>
       <button data-t="about">关于</button>
@@ -1122,6 +1150,39 @@ const state = {
   _errClosed:false,    // V7.9.3：本次运行已手动关闭「失败通知」，换分类/重渲染不再弹
 };
 
+/* ================= V8.1.24：使用数据统计（埋点） =================
+   设备ID存 localStorage；网页版/APK 同源上报，EXE 上报到服务器域名 WEB_URL。
+   所有上报都 fire-and-forget，失败静默，绝不影响软件主流程。 */
+/* 桌面 EXE 由本机服务托管，统计要报到公网服务端；网页/APK 同源，直接空串 */
+const TRACK_BASE = (function(){
+  try{ return window.__REBANG_DESKTOP__ ? new URL(WEB_URL).origin : ''; }
+  catch(e){ return ''; }
+})();
+function trackDid(){
+  try{
+    let d=localStorage.getItem('hb_did');
+    if(!d){ d='d'+Date.now().toString(36)+Math.random().toString(36).slice(2,10); localStorage.setItem('hb_did',d); }
+    return d;
+  }catch(e){ return 'd'+Date.now().toString(36); }
+}
+function track(ev,val){
+  try{
+    const body=JSON.stringify({did:trackDid(),ev:ev,val:val==null?'':String(val),
+                               ver:String(APP_VER||'').replace(/^V/i,''),t:Date.now()});
+    fetch(TRACK_BASE+'/api/track',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:body,keepalive:true}).catch(()=>{});
+  }catch(e){}
+}
+/* 打开即上报一次 open；每 60 秒累计一次在线时长（切后台自动停） */
+(function(){
+  const ua=(navigator.userAgent||'');
+  let acc=0;
+  setInterval(()=>{ if(!document.hidden){ acc+=60; track('active',acc>=60?60:acc); if(acc>=60) acc=0; } },60000);
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden && acc>0){ track('active',acc); acc=0; }
+  });
+})();
+
 /* ---------------- V7.9.3：本地快照，打开即显示上次抓到的内容 ----------------
    三端（桌面 exe / 网页版 / 安卓 WebView）共用这套逻辑：
    每次拿到数据就把「源 → 条目」落进 localStorage，下次冷启动先用它渲染，
@@ -1152,16 +1213,21 @@ function loadSnap(){
 }
 
 /* V6.2：分类由用户自己管理（存配置 settings.cats），CATS 是动态的兜底默认 */
-let CATS = ['全部','综合','财经','娱乐','科技','社区','小说','推广','宏观政策','优惠白嫖','前沿 AI','生物','心理学刊','历史深度','能源','创业投融资','学术顶刊','汽车产业','材料科学刊','环境生态刊','公共卫生刊','神经科学刊','天文','化学化工刊','农林食品刊','计算机理论刊','法学与治理刊','城规刊','药学与药理刊','Skill榜'];   /* V8.1.8：白嫖→优惠白嫖；删除楼市基建 */
+/* V8.1.26：初次打开默认分类顺序与桌面端一致（截图基准）；用户保存自己的配置后仍以配置为准。 */
+const DEFAULT_CAT_ORDER = ['综合','科技','宏观政策','财经','小说','经济期刊','开源','娱乐','社区','前沿 AI','Skill榜','优惠白嫖','推广','游戏','资源','运动科学','医学顶刊','生物','心理学刊','历史深度','能源','创业投融资','学术顶刊','汽车产业','材料科学刊','环境生态刊','公共卫生刊','神经科学刊','天文','化学化工刊','农林食品刊','计算机理论刊','法学与治理刊','城规刊','药学与药理刊'];
+let CATS = ['全部'].concat(DEFAULT_CAT_ORDER);
 /* M8.4：已整类下线的分类，任何来源（老配置/云端同步/旧客户端）带回来都不显示 */
 const DROP_CATS = ['国际新闻','币圈','医疗期刊','航天军工','消费品牌','跨境出海','体育赛事','哲学社会刊','产业赛道','Agent','楼市基建'];   /* V8.1.2：Agent 分类删除；V8.1.8：楼市基建分类删除（白嫖靠迁移改名，不硬删以防迁移未跑时丢源） */
 const catsOnly = () => CATS.slice(1);
 /* V6.7：分类可隐藏（settings.hideCats），导航栏只显示未隐藏的分类；源和分类本身都保留 */
 /* V8.0.1：版本自带的 17 个默认隐藏分类——只要用户没点过「恢复显示」，即使配置/本机副本里
    的 hideCats 被旧数据冲掉，也一律按隐藏处理（旧版客户端、旧缓存页都顶不回来）。 */
-const DEFAULT_HIDDEN = ['前沿 AI','生物','心理学刊','历史深度','能源','创业投融资','学术顶刊',
+const DEFAULT_HIDDEN = ['生物','心理学刊','历史深度','能源','创业投融资','学术顶刊',
   '汽车产业','材料科学刊','公共卫生刊','神经科学刊','天文','化学化工刊','农林食品刊',
-  '计算机理论刊','法学与治理刊','药学与药理刊','城规刊','楼市基建'];
+  '计算机理论刊','法学与治理刊','药学与药理刊','城规刊','环境生态刊'];
+/* 桌面端默认已恢复显示的 9 个分类之外，其余默认隐藏；用于网页/APK 无本地配置的首次打开。 */
+const FIRST_OPEN_HIDDEN = ['生物','心理学刊','历史深度','能源','创业投融资',
+  '学术顶刊','环境生态刊','药学与药理刊','城规刊'];
 function hiddenCats(){
   const s=(state.cfg&&state.cfg.settings)||{};
   const h=(Array.isArray(s.hideCats)?s.hideCats:[]).filter(x=>typeof x==='string');
@@ -1379,7 +1445,7 @@ function enterWatch(cat){
 }
 
 /* V7.9.3：网页版地址（关于/设置里点一下就复制并跳转） */
-const WEB_URL = 'https://rebang-web.app.workbuddy.host/?sharecode=2SURQEZFNL';
+const WEB_URL = 'https://rebang.nvd.de5.net/';
 /* V7.9.4：推广位由作者在中心服务器统一维护，所有客户端只读同步。
    AD_KEYS 里的字段不再参与「本机设置」与「账号云同步」，避免被普通用户覆盖。 */
 const AD_KEYS = ['adStyle','adWarm','adWarmSub','adTitle','adDesc','adUrl','adContact','adItems'];
@@ -1631,19 +1697,26 @@ const api=(p,o)=>{
   return doIt();
 };
 
+/* V8.1.28：网页/APK 的个人源清单只存本机，绝不 POST 覆盖共享服务端 */
+function localSourcesGet(){ try{ const a=JSON.parse(localStorage.getItem('hb_src_local')||'null'); return Array.isArray(a)&&a.length?a:null; }catch(e){ return null; } }
+function localSourcesPut(v){ try{ localStorage.setItem('hb_src_local',JSON.stringify(v||[])); }catch(e){} }
 function saveCfg(){ clearTimeout(state._sv);
-  /* V7.9.3：设置双写——服务端配置文件 + 本机 localStorage，
-     网页版/APK 换设备或云端实例重启都不会丢使用习惯
-     V7.9.4：推广位字段只由作者维护，不进本机副本（否则会把作者更新的内容挡回去） */
+  /* V8.1.28：桌面 EXE 双写本机服务配置 + localStorage；网页/APK 只写 localStorage，
+     任何改源/隐藏/收藏都只影响自己，服务端公共基线对所有用户保持只读。 */
   try{
     const cp=Object.assign({},state.cfg.settings||{});
     AD_KEYS.forEach(k=>{ delete cp[k]; });
     localStorage.setItem('hb_cfg_local', JSON.stringify(cp));
+    if(!window.__REBANG_DESKTOP__) localSourcesPut(state.cfg.sources||[]);
+    try{ if(window.RebangNative&&RebangNative.setRegion) RebangNative.setRegion(cp.region||''); }catch(e){}
   }catch(e){}
-  state._sv=setTimeout(()=>{ api('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({settings:state.cfg.settings,sources:state.cfg.sources})}).catch(()=>{});
-    if(typeof renderCats==='function') renderCats();
-  },320); }
+  if(window.__REBANG_DESKTOP__){
+    state._sv=setTimeout(()=>{ api('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({settings:state.cfg.settings,sources:state.cfg.sources})}).catch(()=>{});
+      if(typeof renderCats==='function') renderCats();
+    },320);
+  } else if(typeof renderCats==='function') renderCats();
+}
 
 /* ---------------- 主题 / 字体 / 背景 ---------------- */
 const ACCENTS={
@@ -1680,6 +1753,24 @@ function applyLook(){
 /* ---------------- 侧栏 ---------------- */
 /* V7.9：侧栏源行改用指针拖拽（鼠标按住直接拖 / 触屏长按拖），支持：
    ①行与行之间排序  ②拖到顶部分类页签=换分组  ③拖到底部投放区=隐藏/删除 */
+/* V8.1.21：手机端源行「左滑显示 ▲▼ 调序按钮」——左滑该行出现按钮，右滑/滑别的行收起 */
+function bindSidebarSwipe(box){
+  let sx=0, sy=0, row=null, tracked=false;
+  box.addEventListener('touchstart',e=>{
+    const t=e.target.closest('.src-item'); row=t||null; tracked=!!t;
+    if(t){ sx=e.touches[0].clientX; sy=e.touches[0].clientY; }
+  },{passive:true});
+  box.addEventListener('touchmove',e=>{
+    if(!tracked||!row||!e.touches.length) return;
+    const dx=e.touches[0].clientX-sx, dy=e.touches[0].clientY-sy;
+    if(Math.abs(dx)>28&&Math.abs(dx)>Math.abs(dy)*1.4){
+      box.querySelectorAll('.src-item.swiped').forEach(n=>{ if(n!==row) n.classList.remove('swiped'); });
+      row.classList.toggle('swiped', dx<0);   /* 左滑(dx<0)显示，右滑收起 */
+      tracked=false;
+    }
+  },{passive:true});
+  box.addEventListener('touchend',()=>{ tracked=false; },{passive:true});
+}
 function bindSidebarDrag(box){
   ptrSort(box,{item:'.src-item',axis:'y',
     canDrag:(item,t)=>!t.classList.contains('sw')&&!t.closest('.sw')&&!t.closest('.mv'),   // 点开关/上下移按钮不算拖动
@@ -1775,11 +1866,12 @@ function calibSource(s){
   catch(err){ toast('打不开校准界面：'+((err&&err.message)||err)); }
 }
 
-/* V8.0.25 [33] 源清单折叠抽屉：默认收起，点击标题展开/收起，状态记忆在 localStorage */
+/* V8.0.25 [33] 源清单折叠抽屉：点击标题展开/收起，状态记忆在 localStorage。
+   V8.1.17：按用户要求改为默认展开（没手动收起过就一直打开，不再自动折叠） */
 (function(){
   const wrap=$('#srcLabelWrap'), list=$('#srcList'), chev=$('#srcChev');
   if(!wrap||!list||!chev) return;
-  const open0 = localStorage.getItem('hb_src_open')==='1';
+  const open0 = localStorage.getItem('hb_src_open')!=='0';
   const apply=(open)=>{
     list.classList.toggle('collapsed',!open);
     wrap.classList.toggle('open',open);
@@ -1798,6 +1890,7 @@ function renderSidebar(){
   if(window._ptrDragging){ window._ptrDefer=1; return; }   /* V8.0.8：拖动中不重建 DOM */
   const box=$('#srcList'); box.innerHTML='';
   bindSidebarDrag(box);
+  bindSidebarSwipe(box);   /* V8.1.21：手机端左滑显示调序按钮 */
   const shown = state.cfg.sources.filter(s=>s.enabled && inCat(s));
   const allOn = state.cfg.sources.filter(s=>s.enabled);
   $('#srcCount').textContent = shown.length+'/'+state.cfg.sources.length;
@@ -1821,6 +1914,7 @@ function renderSidebar(){
       if(mv){ e.stopPropagation(); moveSourceStep(s.id, +mv.dataset.mv, true); return; }   // V7.9.1：一键上移/下移
       if(e.target.classList.contains('sw')){ s.enabled=false; saveCfg(); renderSidebar(); render(); return; }
       state.view=s.id;    /* V8.0.8：点哪个看哪个，顺序永远不动（只在主动拖动/▲▼ 时才变） */
+      track('src_open',s.name);
       renderSidebar(); render();
     };
     /* V7.9.5：点圆点 = 用浏览器打开该源官网（不切换当前视图） */
@@ -2312,8 +2406,8 @@ function toggleTrPop(){
     </div>
     <div style="color:var(--sub);font-size:11.5px;margin-bottom:3px">离线翻译模型 <span id="trOffSt" style="opacity:.85">读取中…</span></div>
     <select id="trModelSel" style="width:100%;box-sizing:border-box;margin-bottom:6px;padding:5px 7px;border-radius:7px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font-size:12px">
-      <option value="argos" ${offModel==='argos'?'selected':''}>Marian·CTranslate2 英→中（约 68MB）</option>
-      <option value="mlkit" ${offModel==='mlkit'?'selected':''}>Google ML Kit 英→中（手机端侧）</option>
+      <option value="argos" ${offModel==='argos'&&!isAnd?'selected':''} ${isAnd?'disabled':''}>Marian·CTranslate2 英→中（约 68MB）${isAnd?'（电脑端专用）':''}</option>
+      <option value="mlkit" ${offModel==='mlkit'||isAnd?'selected':''}>Google ML Kit 英→中（手机端侧，约 35MB）</option>
     </select>
     <div id="trOffAct" style="font-size:11.5px;color:var(--sub);margin-bottom:2px;line-height:1.55"></div>`;
   document.body.appendChild(pop);
@@ -2347,7 +2441,8 @@ function toggleTrPop(){
           const st=JSON.parse(RebangNative.mlStatus()||'{}');
           stEl.textContent='· 安卓 ML Kit';
           actEl.innerHTML=st.ready?'<span style="color:#0e9f6e">✓ 语言包已就绪，可完全离线</span>'
-            :'语言包未下载。<a href="#" id="trMlDl" style="color:var(--blue)">点这里下载（约 35MB）</a>';
+            :'语言包未下载（约 35MB，走 Google 服务器）。<a href="#" id="trMlDl" style="color:var(--blue)">点这里下载</a>'
+             +'<div style="color:var(--sub);font-size:11px;margin-top:3px">国内直连常失败；若卡住，去「设置→网络代理」填代理后再下，或直接用在线翻译。</div>';
           const dl=pop.querySelector('#trMlDl');
           if(dl) dl.onclick=ev=>{ ev.preventDefault(); try{ RebangNative.mlPrewarm(); }catch(e){} toast('已开始下载，下载完成后自动翻译'); };
         }catch(e){ stEl.textContent='· 安卓 ML Kit'; }
@@ -2561,7 +2656,7 @@ function renderCats(){
       if(mvBtn){ e.preventDefault(); e.stopPropagation(); moveCatStep(b.dataset.c,parseInt(mvBtn.dataset.cmv,10)); return; }
       if(b.dataset.c==='__hidden'){ openHiddenCats(); return; }   // V8.0.6：已隐藏分类管理
       if(isWatchCat(b.dataset.c)){ enterWatch(b.dataset.c); return; }   // V8.1：我的关注清单
-      state.cat=b.dataset.c; state.view='all'; state.layout='board'; renderCats(); renderSidebar(); render();   // 点分类立即切到该分类的总览看板
+      state.cat=b.dataset.c; state.view='all'; state.layout='board'; if(b.dataset.c&&b.dataset.c!=='__hidden') track('cat',b.dataset.c); renderCats(); renderSidebar(); render();   // 点分类立即切到该分类的总览看板
     };
   });
 }
@@ -2636,15 +2731,15 @@ function openHiddenCats(){
   document.body.appendChild(ov);
 }
 
-/* ================= V8.1.0：AI 研究台 / 科研线索库 =================
-   与普通热榜完全隔离的一套视图：每日晨报 / 每周综述 / 线索库 / 选题雷达（读）/ 规则配置（配）。
+/* ================= V8.1.0：AI 科研 / 科研线索库 =================
+   与普通热榜完全隔离的一套视图：每日晨报 / 每周综述 / 线索库 / 相关期刊（读）/ 规则配置（配）。
    数据全部来自后端 SQLite（研究工作台/科研线索库/lab.db），前端只做展示与轻交互。 */
 const LAB = {
   tab:'today', topic:'', pool:'__all__', q:'', star:false, fav:false, unread:false,
   order:'smart', ind:'',
   day:'', ov:null, items:[], total:0, brief:null, weekly:null,
   noteFor:'', topicEdit:'', poolEdit:'', exclDraft:null, busy:false, err:'',
-  /* V8.0.18 选题雷达：规则草稿、校验结果、文献条目、缺口/周报/调试结果 */
+  /* V8.0.18 相关期刊：规则草稿、校验结果、文献条目、缺口/周报/调试结果 */
   radar:{sub:'items', cat:'', items:[], ov:null, busy:false, draft:null, scoring:null,
          checks:null, samples:null, checksOk:null, extract:null, sampleTitle:'',
          debug:null, debugTitles:'', gap:null, contrast:null, contrastDays:0,
@@ -2794,6 +2889,8 @@ function labOpen(tab){
 function labSetTab(tab){
   if(tab==='weekly'){ tab='brief'; LAB.reportSub='weekly'; }   /* 旧深链兼容 */
   else if(tab==='brief'&&!LAB.reportSub){ LAB.reportSub='daily'; }
+  /* V8.1.19：点侧栏「研究设置」直接展开 B 段刊库，56 本期刊一眼可见（原来默认收起 A 段，像"点了没反应"） */
+  if(tab==='rules') LAB.rules.sub='journals';
   LAB.tab=tab; LAB.topic=''; LAB.noteFor='';
   if(tab!=='leads'){ LAB.q=''; LAB.star=false; LAB.fav=false; LAB.unread=false; LAB.pool='__all__'; }
   labLoad();
@@ -2803,7 +2900,7 @@ function labSetTopic(t){
   labLoad();
 }
 
-/* 统一的「侧栏停靠面板」清理：AI研究台 / 职业考试共用左栏，
+/* 统一的「侧栏停靠面板」清理：AI科研 / 职业考试共用左栏，
    每次切换视图前把所有旧面板一起摘掉，避免两套面板叠在侧栏里。
    任何新增的停靠视图都必须走这里，不许各自只删自己那一个。 */
 function dockClearSide(){
@@ -2828,15 +2925,20 @@ function renderLab(c){
   labLoad();
 }
 
-/* V8.1.4：宽屏（>860px，桌面 EXE 主场景）把 #labSide 搬进左侧边栏——
-   左栏从「新闻源分类+源列表」换成「科研工作台 / 研究分类 / 专题池」，
-   新闻源那套（分类条、源列表、添加源按钮）在 lab-dock 下由 CSS 隐藏；
-   窄屏/APK 保持原布局（labSide 横排在研究台顶部），不动。 */
+/* V8.1.4：把 #labSide 搬进左侧边栏——左栏从「新闻源分类+源列表」换成
+   「科研工作台 / 研究分类 / 专题池」，新闻源那套在 lab-dock 下由 CSS 隐藏。
+   V8.1.18：任何宽度都停靠（手机/APK 的侧栏抽屉里也显示研究台分类）；侧栏不存在时才留在内容顶部。 */
 function labDockSide(){
   const side=document.querySelector('#sidebar'), ls=document.querySelector('#labSide');
   if(!side||!ls) return;
-  if(window.innerWidth<=860||document.body.classList.contains('rb-m')) return;
-  if(ls.closest('#sidebar')) return;
+  if(ls.closest('#sidebar')) {
+    if(!side.__labWired){
+      side.__labWired=true;
+      side.addEventListener('click', labClick);
+      side.addEventListener('change', labChange);
+    }
+    return;
+  }
   const foot=side.querySelector('.side-foot');
   side.insertBefore(ls, foot||null);
   if(!side.__labWired){
@@ -2975,12 +3077,14 @@ function examPaintSide(){
     examPaintSide(); examPaintMain();
   });
   const wrap=document.querySelector('#examWrap');
-  if(wrap) wrap.insertBefore(aside, wrap.firstChild);
-  /* 宽屏（桌面 EXE 主场景）停靠进左栏，窄屏留在内容顶部横排 */
+  /* V8.1.17：任何宽度都停靠进左侧栏——手机/APK 的侧栏抽屉里也显示「考试分类」，
+     新闻源那套在 exam-dock 下由 CSS 隐藏；侧栏不存在时才回落到内容顶部 */
   const side=document.querySelector('#sidebar');
-  if(side&&window.innerWidth>860&&!document.body.classList.contains('rb-m')){
+  if(side){
     const foot=side.querySelector('.side-foot');
     side.insertBefore(aside, foot||null);
+  }else if(wrap){
+    wrap.insertBefore(aside, wrap.firstChild);
   }
 }
 
@@ -3004,7 +3108,7 @@ function examPaintMain(){
 }
 
 function renderExam(c){
-  /* V8.1.12：先清掉所有停靠面板（含可能残留的 AI研究台科研工作台面板），再重建 */
+  /* V8.1.12：先清掉所有停靠面板（含可能残留的 AI科研工作台面板），再重建 */
   dockClearSide();
   c.innerHTML='<div class="examWrap" id="examWrap"><div id="examMain"><div class="examLoadErr">正在载入职业考试导航…</div></div></div>';
   examLoad(ok=>{
@@ -3027,11 +3131,17 @@ function labFindItem(id){
   };
   return scan((LAB.brief||{}).groups) || scan((LAB.weekly||{}).groups);
 }
+function labCloseSideM(){
+  /* V8.1.18：手机/APK 上研究台分类住进了侧栏抽屉，点完一项就收起抽屉，露出内容 */
+  try{
+    if(document.body.classList.contains('rbSide')&&window.innerWidth<=860) closeSideM();
+  }catch(e){}
+}
 function labClick(ev){
   const tb=ev.target.closest('[data-lab]');
-  if(tb){ labSetTab(tb.dataset.lab); return; }
+  if(tb){ labSetTab(tb.dataset.lab); labCloseSideM(); return; }
   const tp=ev.target.closest('[data-topic]');
-  if(tp && !ev.target.closest('[data-act]')){ labSetTopic(tp.dataset.topic); return; }
+  if(tp && !ev.target.closest('[data-act]')){ labSetTopic(tp.dataset.topic); labCloseSideM(); return; }
   const rd=ev.target.closest('a[data-read]');
   if(rd && !ev.target.closest('[data-act]')){ labMarkRead(rd.dataset.read); return; }
   const a=ev.target.closest('[data-act]');
@@ -3039,7 +3149,32 @@ function labClick(ev){
   const act=a.dataset.act, id=a.dataset.id||'';
   const it=labFindItem(id);
   if(act==='mine') return labMine();
-  /* ---- V8.0.18 选题雷达 ---- */
+  /* V8.1.19：侧栏「方向缺口」直达——相关期刊下的独立入口 */
+  if(act==='lab-gap'){ LAB.tab='radar'; LAB.radar.sub='gap'; LAB.radar.gap=null; labCloseSideM(); radarGapLoad(); return; }
+  /* V8.1.19：联系作者定制科研策略——收集表单 → 生成需求说明 → 复制 */
+  if(act==='contact-build'){
+    labContactCollect();
+    const d=LAB.contact||{};
+    if(!String(d.need||'').trim()){ toast('先填「① 研究需求」再生成'); return; }
+    const L=[];
+    L.push('【科研策略定制需求】');
+    L.push('研究需求：'+String(d.need||'').trim());
+    if(d.title) L.push('目标题目/方向：\n'+String(d.title).trim());
+    if(d.journal) L.push('目标期刊：'+String(d.journal).trim());
+    if(d.content) L.push('目标内容：\n'+String(d.content).trim());
+    if(d.deadline) L.push('时间要求：'+String(d.deadline).trim());
+    if(d.extra) L.push('其他补充：\n'+String(d.extra).trim());
+    const txt=L.join('\n\n');
+    copyText(txt);
+    const msg=document.getElementById('ctMsg'); if(msg) msg.textContent='✓ 已复制，发给作者即可';
+    toast('已生成并复制需求说明，发给作者即可');
+    return;
+  }
+  if(act==='contact-clear'){
+    LAB.contact={need:'',journal:'',content:'',title:'',deadline:'',extra:''};
+    labPaintBody(true); return;
+  }
+  /* ---- V8.0.18 相关期刊 ---- */
   if(act==='radar-sub'){ radarGo(a.dataset.id); return; }
   if(act==='radar-rules-sub'){ radarGo(a.dataset.id); return; }
   if(act==='radar-titles'){ openRadarTitles(); return; }
@@ -3159,7 +3294,7 @@ function labClick(ev){
   if(act==='radar-gap-run'){ LAB.radar.gap=null; return radarGapLoad(); }
   if(act==='radar-gap-sort'){ LAB.radar.gapSort=a.dataset.id||'total'; return labPaintBody(true); }
   if(act==='radar-gap-kw'){ const i=$('#gapKw'); LAB.radar.gapKw=i?i.value:''; return labPaintBody(true); }
-  /* V8.0.23：结论化缺口雷达的行交互 */
+  /* V8.0.23：结论化方向缺口的行交互 */
   if(act==='radar-gap-open'){ const p=a.dataset.id||''; LAB.radar.gapOpen=(LAB.radar.gapOpen===p?'':p); return labPaintBody(true); }
   if(act==='radar-gap-gonly'){ LAB.radar.gapOnlyG=!LAB.radar.gapOnlyG; return labPaintBody(true); }
   if(act==='radar-gap-src1'){ LAB.radar.gapSrc1=!LAB.radar.gapSrc1; return labPaintBody(true); }
@@ -3193,7 +3328,7 @@ function labClick(ev){
   if(act==='fav-filter'){ LAB.fav=!LAB.fav; LAB.unread=false; LAB.pool='__all__'; LAB.tab='leads'; return labLoad(); }
   if(act==='unread-filter'){ LAB.unread=!LAB.unread; LAB.fav=false; LAB.pool='__all__'; LAB.tab='leads'; return labLoad(); }
   if(act==='retry') return labRetry();
-  if(act==='pool-filter'){ LAB.pool=a.dataset.id; LAB.fav=false; LAB.ind=''; LAB.tab='leads'; return labLoad(); }
+  if(act==='pool-filter'){ LAB.pool=a.dataset.id; LAB.fav=false; LAB.ind=''; LAB.tab='leads'; labCloseSideM(); return labLoad(); }
   if(act==='pool-export') return labExportList('专题合集');
   if(act==='fav-export') return labExportList('收藏备注库');
   if(act==='fav'&&it) return labUpdate(it,{fav:!it.fav});
@@ -3256,6 +3391,19 @@ async function labLoad(attempt){
   attempt=attempt||0;
   const seq=++_labSeq;
   LAB.busy=true; LAB.err='';
+  /* V8.1.17：秒开——先把 localStorage 里的上次成功快照画出来（毫秒级），
+     网络数据随后到达再覆盖重绘；首次打开（无快照）仍走原加载流程 */
+  try{
+    if(!LAB.ov){ const _s=labSnapGet('ov'); if(_s&&_s.d) LAB.ov=_s.d; }
+    if(LAB.tab==='today'&&!LAB.today){ const _s=labSnapGet('today'); if(_s&&_s.d) LAB.today=_s.d; }
+    else if(LAB.tab==='leads'&&!((LAB.items||[]).length)){ const _s=labSnapGet('leads:'+labQueryStr()); if(_s&&_s.d){ LAB.items=_s.d.items||[]; LAB.total=_s.d.total||0; } }
+    else if(LAB.tab==='brief'&&LAB.reportSub!=='weekly'&&!LAB.brief){ const _s=labSnapGet('brief'); if(_s&&_s.d) LAB.brief=_s.d; }
+    else if((LAB.tab==='brief'&&LAB.reportSub==='weekly'||LAB.tab==='weekly')&&!LAB.weekly){ const _s=labSnapGet('weekly'); if(_s&&_s.d) LAB.weekly=_s.d; }
+    else if((LAB.tab==='radar'||LAB.tab==='rules')&&!(LAB.radar||{}).ov){ const _s=labSnapGet('radar'); if(_s&&_s.d) LAB.radar.ov=_s.d; }
+    if(LAB.ov||LAB.today||(LAB.items||[]).length||LAB.brief||LAB.weekly||(LAB.radar||{}).ov){
+      LAB.busy=false; labPaintSide(); labPaintBody(true); LAB.busy=true;
+    }
+  }catch(_e){}
   /* V8.1.1：首次打开超过 2.5 秒给出进度说明（建库/词库初始化 + 软件正抓源时会慢几秒），
      不再是「半天没反应」的白屏感；渲染完成后 .labLoading 节点被替换，此定时器自动失效 */
   setTimeout(()=>{
@@ -3296,7 +3444,7 @@ async function labLoad(attempt){
     }else if(LAB.tab==='radar'||LAB.tab==='rules'){
       const j=await labApi('/api/radar/overview');
       if(seq!==_labSeq) return;
-      if(j&&j.ok){ LAB.radar.ov=j; labSnapSet('radar',j); } else LAB.err=(j&&j.error)||'选题雷达加载失败';
+      if(j&&j.ok){ LAB.radar.ov=j; labSnapSet('radar',j); } else LAB.err=(j&&j.error)||'相关期刊加载失败';
       if(LAB.tab==='rules'){
         if(LAB.rules.sub==='over'&&!LAB.radar.jover){ /* 单刊补丁页无需额外请求，直接从配置读 */ }
       }else if(LAB.radar.sub==='items'){
@@ -3459,7 +3607,7 @@ async function labLoadBrief(day,llm){
   LAB.busy=false; labPaintBody(true);
 }
 async function labSummAndBrief(){
-  if(!((LAB.ov||{}).llmKey)) { toast('还没有配置 LLM Key（设置 → AI 研究台）'); return; }
+  if(!((LAB.ov||{}).llmKey)) { toast('还没有配置 LLM Key（设置 → AI 科研）'); return; }
   toast('正在用 AI 提炼核心信息…');
   try{ await labPost('/api/lab/summarize',{limit:8}); }catch(e){}
   labLoadBrief(LAB.day,false);
@@ -3593,21 +3741,26 @@ function labSnapModal(id){
 function labPaintSide(){
   const s=$('#labSide'); if(!s) return;
   const ov=LAB.ov||{}, st=ov.stats||{}, topics=ov.topics||[], pools=ov.pools||[];
-  /* V8.0.25 [28]：页签压到 6 个——今日 / 线索库 / 选题雷达 / 报告(晨报+周报合并) / 研究设置 / 帮助 */
-  const tabs=[['today','🏠','今日'],['leads','🔎','线索库'],['radar','🎯','选题雷达'],
-              ['brief','📑','报告'],['rules','⚙️','研究设置'],['help','❓','帮助']];
+  /* V8.0.25 [28]：页签压到 6 个——今日 / 线索库 / 相关期刊 / 报告(晨报+周报合并) / 研究设置 / 帮助
+     V8.1.20：用户反馈「研究设置」点了没反应且修不好 → 侧栏不再显示该项；
+     功能入口保留在「相关期刊」视图右上角的 ⚙ 刊库 按钮里（LAB.tab='rules' 路由仍在） */
+  const tabs=[['today','🏠','今日'],['leads','🔎','线索库'],['radar','🎯','相关期刊'],
+              ['brief','📑','主线议题/动态'],['help','❓','帮助'],
+              ['contact','✉️','联系作者定制科研策略']];
   let h='<div class="lh">科研工作台</div>';
   tabs.forEach(t=>{
     let cnt='';
     if(t[0]==='today') cnt=st.today?('<span class="cnt hot">+'+st.today+'</span>'):('<span class="cnt">'+(st.total||0)+'</span>');
     if(t[0]==='leads') cnt=st.today?('<span class="cnt hot">+'+st.today+'</span>'):('<span class="cnt">'+(st.total||0)+'</span>');
     if(t[0]==='radar'){ const rs=((LAB.radar.ov||{}).stats)||{}; cnt='<span class="cnt">'+(rs.week||0)+'</span>'; }
-    if(t[0]==='rules'){ const cf=((LAB.radar.ov||{}).config)||{}; cnt='<span class="cnt">'+(cf.journals||[]).length+'刊</span>'; }
-    h+=`<button data-lab="${t[0]}" class="${(LAB.tab===t[0]||(t[0]==='brief'&&(LAB.tab==='weekly')))?'on':''}" title="${t[0]==='rules'?'研究设置：研究方向 / 数据源与刊库 / 高级折叠':''}"><span class="ic">${t[1]}</span>${t[2]}${cnt}</button>`;
+    h+=`<button data-lab="${t[0]}" class="${(LAB.tab===t[0]||(t[0]==='brief'&&(LAB.tab==='weekly')))?'on':''}"><span class="ic">${t[1]}</span>${t[2]}${cnt}</button>`;
+    /* V8.1.19：相关期刊下面放「方向缺口」直达项（用户要求）
+       V8.1.22：报告命名直接改为「主线议题/动态」，去掉下方小字（用户要求） */
+    if(t[0]==='radar') h+=`<button data-act="lab-gap" class="${(LAB.tab==='radar'&&LAB.radar.sub==='gap')?'on':''}" title="方向缺口：变量对频次 × 情境稀缺度，找还没做够的选题组合"><span class="ic">🕳</span>方向缺口</button>`;
   });
   if(LAB.tab==='brief'){
     const rs=LAB.reportSub==='weekly'?'weekly':'daily';
-    h+='<div class="lh">报告</div>';
+    h+='<div class="lh">晨报 / 综述</div>';
     h+=`<button data-act="report-sub" data-id="daily" class="${rs==='daily'?'on':''}"><span class="ic">📄</span>每日晨报</button>`;
     h+=`<button data-act="report-sub" data-id="weekly" class="${rs==='weekly'?'on':''}"><span class="ic">📊</span>每周综述</button>`;
   }
@@ -3644,7 +3797,8 @@ function labPaintBody(keep){
   else if(LAB.tab==='radar') h=labBodyRadar();
   else if(LAB.tab==='rules') h=labBodyRules();
   else if(LAB.tab==='help') h=labBodyHelp();
-  else if(LAB.tab==='words') h=labBodyWords();   /* 兼容旧深链：已并入「研究设置 · A」 */
+  else if(LAB.tab==='contact') h=labBodyContact();
+  else if(LAB.tab==='words') h=labBodyWords();   /* 兼容旧深链：已并入「规则配置 · A」 */
   else h=labBodyToday();
   if(LAB.err) h='<div class="labTip labErr" style="border-color:#f0443855;background:#f0443810">⚠ <span>'+esc(LAB.err)+'</span>'
     +'<button class="mini" id="labRetryBtn" data-act="retry" style="margin-left:6px">重试</button>'
@@ -3760,7 +3914,7 @@ function labBodyToday(){
         ${(it.core_hits||[]).length?`<span class="tg">命中：${esc(it.core_hits.slice(0,2).join('、'))}</span>`:''}
         <span class="tg">相关度 ${it.score||0}</span>
       </div>
-    </div>`).join('') || '<div style="color:var(--sub);font-size:12px;padding:6px 0">近 3 天期刊库暂无入库文献（去「选题雷达 · 文献流」点「抓取最新期刊」）</div>';
+    </div>`).join('') || '<div style="color:var(--sub);font-size:12px;padding:6px 0">近 3 天期刊库暂无入库文献（去「相关期刊 · 文献流」点「抓取最新期刊」）</div>';
   const distRows=(t.dist||[]).map(x=>{
     const w=Math.min(100,(x.today||0)*25+6);
     return `<div style="display:flex;align-items:center;gap:8px;padding:3px 0">
@@ -3804,7 +3958,7 @@ function labBodyToday(){
       <div class="labPanelH" style="margin-top:4px"><b>📈 关注议题曲线</b><span class="spacer"></span>${curSelHtml}</div>
       ${cur?_todayCurveSvg(cur):'<div style="color:var(--sub);font-size:12px">还没有数据</div>'}
       ${cur?`<div class="hint" style="margin-top:6px">近 14 天入库条数 · 灰点 = 当日 0 条（媒体沉默，未被平滑掉） · 口径：按入库日计数，非发布日</div>
-      ${zeroDays?`<div class="hint" style="color:var(--sub)">近 14 天有 ${zeroDays} 天 0 条——若长期为 0，去「设置 → AI 研究台」开「定向检索」保底</div>`:''}`:''}
+      ${zeroDays?`<div class="hint" style="color:var(--sub)">近 14 天有 ${zeroDays} 天 0 条——若长期为 0，去「设置 → AI 科研」开「定向检索」保底</div>`:''}`:''}
     </div>
   </div>`;
 }
@@ -3988,7 +4142,7 @@ function labBodyWords(embed){
     ${topicCards||'<div class="labEmpty">还没有新闻词库分类，点「＋ 新建分类」开始</div>'}`;
 }
 
-/* ================= V8.0.18：选题雷达（期刊慢流） =================
+/* ================= V8.0.18：相关期刊（期刊慢流） =================
    新闻流盯「现实发生了什么」，期刊流盯「学界在问什么、哪里还空着」。
    规则（学术词库 / 三元组 / 期刊源）全部界面可编辑，保存前后端先校验，跑通才落盘。 */
 const RADAR_TIERS=['国际顶刊','国际领域权威','国际领域刊','国际权威','国内顶刊','国内权威','官方研究刊物','一般刊'];
@@ -4005,15 +4159,15 @@ function rdCur(){const c=rdCfg().categories||[];return c.find(x=>x.id===LAB.rada
 function rdReset(){LAB.radar.draft=null;LAB.radar.checks=null;LAB.radar.samples=null;LAB.radar.extract=null;LAB.radar.checksOk=null;}
 
 /* V8.0.19：「读」与「配」分成两个一级入口。
-   选题雷达 = 我只用来看的东西；规则配置 = 我要改的东西。 */
+   相关期刊 = 我只用来看的东西；规则配置 = 我要改的东西。 */
 function labBodyRadar(){
   const r=LAB.radar, cfg=rdCfg(), cats=cfg.categories||[];
-  if(!cats.length) return `<div class="labTop"><h2>选题雷达</h2></div><div class="labLoading">正在读取雷达配置…</div>`;
+  if(!cats.length) return `<div class="labTop"><h2>相关期刊</h2></div><div class="labLoading">正在读取雷达配置…</div>`;
   if(!r.cat||(!cats.find(c=>c.id===r.cat)&&!(r.draft&&r.draft.id===r.cat))) r.cat=cats[0].id;
   if(RD_CFG_SUBS.indexOf(r.sub)>=0) r.sub='items';        // 从配置页切回来时归位
   const st=(r.ov||{}).stats||{};
-  const subs=[['items','📚 文献流'],['digest','📅 周期速览'],['gap','🕳 缺口雷达'],['contrast','🔁 对照表'],['weekly','🗓 每周综述']];
-  let h=`<div class="labTop"><h2>选题雷达</h2>
+  const subs=[['items','📚 文献流'],['digest','📅 周期速览'],['gap','🕳 方向缺口'],['contrast','🔁 对照表'],['weekly','🗓 每周综述']];
+  let h=`<div class="labTop"><h2>相关期刊</h2>
     <span class="labStatLine" style="margin:0">规则 v${cfg.version||1} · 文献 ${st.total||0} 条 · 近 7 天 ${st.week||0} 条 · 上次抓取 ${esc((r.ov||{}).lastFetch||'—')}</span>
     <span class="spacer"></span>
     <button class="btn2 primary" data-act="radar-fetch">抓取最新期刊</button></div>
@@ -4036,13 +4190,14 @@ function labBodyRules(){
   /* V8.0.25 阶段7 [34]：设置页收敛——6 个页签 → 三段纵向卡片 A/B/C，页内 0 个 tab。
      必须保留的能力全部保留（词库编辑/单刊补丁/期刊源增删/三元组/调试台），只降级为折叠项。 */
   const r=LAB.radar, cfg=rdCfg(), cats=cfg.categories||[];
-  if(!cats.length) return `<div class="labTop"><h2>研究设置</h2></div><div class="labLoading">正在读取雷达配置…</div>`;
+  /* V8.1.19：即使分类还没到、只要有期刊就照常渲染 B 段——避免"点研究设置没反应/一直正在读取" */
+  if(!cats.length && !(cfg.journals||[]).length) return `<div class="labTop"><h2>规则配置</h2></div><div class="labLoading">正在读取雷达配置…</div>`;
   if(!r.cat||(!cats.find(c=>c.id===r.cat)&&!(r.draft&&r.draft.id===r.cat))) r.cat=cats[0].id;
   const cat=rdCur(), sub=LAB.rules.sub;
   const jsAll=cfg.journals||[];
   const needN=(()=>{const hl=((LAB.radar.ov||{}).journalHealth||[]);let n=0;jsAll.forEach(j=>{const hp=hl.find(x=>x.id===j.id)||{};if((hp.health==='失败'||hp.health==='降级'||!(j.issn||'').trim())&&j.enabled!==false)n++;});return n;})();
   let h=`<div class="labTop"><button class="btn2" data-act="lab-go-today">← 返回今日</button>
-    <h2 style="margin:0 8px">研究设置</h2>
+    <h2 style="margin:0 8px">规则配置</h2>
     <span class="labStatLine" style="margin:0">系统已自动配好${(cfg.updated||'')?(' · 上次校准 '+esc(String(cfg.updated).slice(5,16))):''}</span>
     <span class="spacer"></span></div>
     <div class="labTip">优先级（固定，从高到低）：<b>单刊屏蔽词 &gt; 全局排除词 &gt; 特例放行 &gt; 分类词库打分</b>。
@@ -4146,14 +4301,14 @@ function labBodyHelp(){
     <div style="font-size:12.5px;line-height:1.8;color:var(--text)">
       1. <b>今日</b>：每天打开第一眼。「今天必须知道的 3 条」是政策 / 数据发布，「可以写的一题」是当前最值得写的选题雏形，「出稿」一键生成晨报 / 周报。<br>
       2. <b>线索库</b>：新闻快流。每天约 5 条高相关线索（系统按你的研究方向自动筛），点 ⭐ 收藏、引文直接可贴进论文。<br>
-      3. <b>选题雷达</b>：文献慢流，按周看。缺口雷达找空白组合，文献流看最新论文；周期速览每周一页。<br>
+      3. <b>相关期刊</b>：文献慢流，按周看。方向缺口找空白组合，文献流看最新论文；周期速览每周一页。<br>
       4. <b>报告</b>：晨报（每日 ≤12 条，条条带新事实句）与周报（主线议题 + 零星动态）。<br>
-      5. <b>研究设置</b>：一般不用进。系统已按你的研究方向自动配好词表、阈值、期刊库；A 段改研究方向，B 段看刊库健康，C 段折叠的是高级项。
+      5. <b>规则配置</b>：一般不用进。系统已按你的研究方向自动配好词表、阈值、期刊库；A 段改研究方向，B 段看刊库健康，C 段折叠的是高级项。
     </div></div>
   <div class="labBox"><h3>术语表</h3>
     <div style="font-size:12.5px;line-height:1.8;color:var(--text)">
       <b>线索</b>：命中你研究词库的新闻（去重合并后）。<b>相关度</b>：规则分 0–100，越高越贴合研究方向。<br>
-      <b>变量对</b>：如「住房财富 ↔ 家庭消费」，缺口雷达在找「学界还没做够」的组合。<br>
+      <b>变量对</b>：如「住房财富 ↔ 家庭消费」，方向缺口在找「学界还没做够」的组合。<br>
       <b>双窗</b>：空白度只看近 12 月（越少越高）；证据厚度（n≥3 篇且 ≥2 刊）看近 6 年——6 年窗放大的是判据，不是抓取范围。<br>
       <b>五档</b>：🟢A 可写选题（≥A 线且证据厚）/ 🔵B 值得看 / 🟡C 备选 / ⚪D 潜在空白·待验证（分高但证据薄——薄样本降档不隐藏）/ ⚫E 不建议投入（折叠）。<br>
       <b>T1/T2</b>：来源层级。T1=部委官网原文，T2=主流财经原创，T3/T4=聚合 / 转载。<br>
@@ -4173,6 +4328,46 @@ function labBodyHelp(){
       <button class="mini" data-act="wizard-reopen">重新打开 3 步向导</button>
     </div></div>`;
 }
+
+/* ---------------- V8.1.19：联系作者定制科研策略 ----------------
+   用户填研究需求 → 一键生成一段可复制的"定制需求说明"，发给作者即可。
+   桌面/网页/APK 三端通用：只依赖本地输入 + copyText，不发网络请求。 */
+function labBodyContact(){
+  const d=LAB.contact||(LAB.contact={need:'',journal:'',content:'',title:'',deadline:'',extra:''});
+  const f=(k,label,ph,rows)=>`<div class="labField"><label>${label}</label>${
+    rows? `<textarea id="ct_${k}" rows="${rows}" placeholder="${ph}" style="width:100%;box-sizing:border-box">${esc(d[k]||'')}</textarea>`
+        : `<input type="text" id="ct_${k}" value="${esc(d[k]||'')}" placeholder="${ph}">`}</div>`;
+  return `<div class="labTop"><h2>联系作者 · 定制科研策略</h2>
+      <span class="labStatLine" style="margin:0">把你想要的研究策略说清楚，作者按需求帮你配</span></div>
+    <div class="labTip">下面填好后点「生成需求说明并复制」，把复制到的文字发给作者（微信 / 邮件均可）。
+      也可以只填其中几项——<b>研究需求</b>是必填，其余能填多少填多少，越具体越能配得准。</div>
+    <div class="labBox">
+      ${f('need','① 研究需求（必填 · 你想解决什么问题）','例：我想研究住房财富变化对家庭消费的影响，重点看城乡差异，数据想用 CFPS',3)}
+      ${f('title','② 目标题目 / 研究方向（可多个，一行一个）','例：住房财富 ↔ 家庭消费；养老预期 ↔ 储蓄率',2)}
+      ${f('journal','③ 目标期刊（想投哪些刊 / 什么层级）','例：国内顶刊（经济研究、管理世界），或 SSCI 一区')}
+      ${f('content','④ 目标内容（想要什么类型的产出）','例：可写的选题清单 + 文献缺口 + 每日政策线索',2)}
+      ${f('deadline','⑤ 时间要求','例：一个月内出第一版选题清单')}
+      ${f('extra','⑥ 其他补充（数据、方法、预算等）','例：只想要公开数据；希望带 Stata 代码',2)}
+      <div class="labActs" style="margin-top:10px">
+        <button class="btn2 primary" data-act="contact-build">生成需求说明并复制</button>
+        <button class="mini" data-act="contact-clear">清空</button>
+        <span id="ctMsg" style="font-size:12px;color:var(--sub);align-self:center"></span>
+      </div>
+    </div>
+    <div class="labBox"><h3>作者能帮你做什么</h3>
+      <div style="font-size:12.5px;line-height:1.85;color:var(--text)">
+        · <b>配词库 / 阈值</b>：按你的研究方向重做新闻词库、核心词与 6 分阈值，让线索库只进有用的；<br>
+        · <b>配期刊清单</b>：按目标期刊与层级，补 ISSN、修适配器、接 Crossref 按刊拉最新论文；<br>
+        · <b>做变量对 / 缺口规则</b>：从文献流里提炼"变量对 × 情境"组合，找学界还没做够的选题；<br>
+        · <b>定制晨报 / 周综述模板</b>：按你的分组口径重排出稿格式；<br>
+        · <b>加新闻源</b>：把你要的网站整理成可导入 JSON（设置 → 新闻源 → 🤖 让AI生成导入JSON）。
+      </div></div>`;
+}
+function labContactCollect(){
+  ['need','title','journal','content','deadline','extra'].forEach(k=>{
+    const el=document.getElementById('ct_'+k); if(el) LAB.contact[k]=el.value;
+  });
+}
 /* ---------------- V8.0.25 [23] 首启三步向导（60 秒，其余全自动） ---------------- */
 function labWizardView(){
   /* V8.0.26 [4]：一旦渲染就标记"已见过"，下次打开不再自动弹；
@@ -4182,7 +4377,7 @@ function labWizardView(){
   const ov=LAB.ov||{};
   const dir=(ov.settings||{}).researchName||'家庭金融与养老金融';
   return `<div class="labBox" id="labWizard" style="border:1px solid var(--blue,#2563eb)">
-    <h3>欢迎使用 AI 研究台 · 回答 3 个问题，其余系统自动配好</h3>
+    <h3>欢迎使用 AI 科研 · 回答 3 个问题，其余系统自动配好</h3>
     <div class="labField"><label>1 · 你研究什么方向？（一句话，可改）</label>
       <input type="text" id="wizDir" maxlength="30" value="${esc(dir)}"></div>
     <div class="labField"><label>2 · 你每天想看几条线索？</label>
@@ -4268,7 +4463,7 @@ async function radarLitAbs(doi, force){
   try{
     const j=await labApi('/api/lit/work?doi='+encodeURIComponent(doi)+(force?'&refresh=1':''));
     if(j&&j.state==='NO_MAILTO'){
-      toast('先去「设置 → AI 研究台 → A 组」填一个邮箱（Crossref / OpenAlex 礼貌池要求），不填这两家不会调用');
+      toast('先去「设置 → AI 科研 → A 组」填一个邮箱（Crossref / OpenAlex 礼貌池要求），不填这两家不会调用');
       return;
     }
     LAB.radar.lit=LAB.radar.lit||{};
@@ -4285,7 +4480,7 @@ async function radarLitFill(){
     if(j&&j.ok){
       toast('补全 '+j.filled+' 篇｜缺摘要 '+((j.abstract_missing||[]).length)+' 篇｜失败 '+((j.failed||[]).length)+' 篇');
       if(j.failed&&j.failed.length&&j.failed[0].state==='NO_MAILTO'){
-        toast('还没填文献元数据邮箱：设置 → AI 研究台 → A 组');
+        toast('还没填文献元数据邮箱：设置 → AI 科研 → A 组');
       }
     }else toast((j&&j.error)||'补全失败');
   }catch(e){ toast('补全失败：'+labErrMsg(e)); }
@@ -4719,7 +4914,7 @@ function radarPackView(){
   return h;
 }
 
-/* ---------------- 缺口雷达（V8.1.3：双窗 + 五档 + 体检条 + 本周Δ） ---------------- */
+/* ---------------- 方向缺口（V8.1.3：双窗 + 五档 + 体检条 + 本周Δ） ---------------- */
 function gapSub(x){
   if(!x.n) return '零证据';
   if((x.collide12||0)>=2||(x.srcN||0)>=4) return '赛道拥挤';
@@ -5121,10 +5316,23 @@ async function radarFetch(jids){
   }
   LAB.fetchReport.progress='子进程后台抓取中（逐本隔离，约 30~60 秒）…';
   labPaintBody(true);
+  const t0=Date.now();  /* V8.1.22：总超时兜底，绝不让界面永久转圈 */
   const t=setInterval(async()=>{
     try{
+      if(Date.now()-t0>12*60*1000){
+        clearInterval(t); LAB.radar.busy=false;
+        LAB.fetchReport={error:'抓取超过 12 分钟仍未完成，请稍后重试或点「只重试失败」',code:'TIMEOUT'};
+        labPaintBody(true); return;
+      }
       const s=await labApi('/api/job/'+jid);
-      if(s&&s.state==='running'&&s.progress){
+      radarFetch._fails=0;
+      /* V8.1.22：服务重启会丢失内存 job → not_found；之前分支全不命中导致永久转圈 */
+      if(s&&(s.error==='not_found'||s.state==='not_found')){
+        clearInterval(t); LAB.radar.busy=false;
+        LAB.fetchReport={error:'抓取任务已中断（服务重启），请重新点抓取',code:'JOB_LOST'};
+        labPaintBody(true); return;
+      }
+      if(s&&(s.state==='running'||s.state==='queued')&&s.progress){
         LAB.fetchReport.progress=s.progress; labPaintBody(true);
       }else if(s&&s.state==='done'){
         clearInterval(t);
@@ -5140,7 +5348,15 @@ async function radarFetch(jids){
         LAB.fetchReport={error:s.msg||'抓取任务失败',code:s.code||labErrCode(s.msg)||'UNKNOWN'};
         LAB.radar.busy=false; labPaintBody(true);
       }
-    }catch(e){ /* 轮询瞬断静默重试，最多由 job 超时兜底 */ }
+    }catch(e){
+      /* V8.1.22：连续 20 次（40 秒）取不到状态 → 明确报错，不再无限静默转圈 */
+      radarFetch._fails=(radarFetch._fails||0)+1;
+      if(radarFetch._fails>=20){
+        clearInterval(t); radarFetch._fails=0; LAB.radar.busy=false;
+        LAB.fetchReport={error:'无法读取抓取进度（服务无响应），请稍后重试',code:'POLL_FAIL'};
+        labPaintBody(true);
+      }
+    }
   },2000);
 }
 async function radarExtract(){
@@ -5170,7 +5386,7 @@ async function radarGapLoad(){
     labPaintBody();
   }catch(e){ toast('统计失败：'+labErrMsg(e)); }
 }
-/* V8.0.23：缺口雷达行动作 */
+/* V8.0.23：方向缺口行动作 */
 function nowMinLabel(){
   const d=new Date(), p=n=>(n<10?'0':'')+n;
   return (d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes());
@@ -5183,7 +5399,7 @@ async function gapAddPool(pair){
   try{
     const j=await labPost('/api/lab/pool/save',
       {name:('变量对：'+pair).slice(0,40),
-       desc:((x.draft||'')+'〔容量由缺口雷达带入，未核〕').slice(0,240),
+       desc:((x.draft||'')+'〔容量由方向缺口带入，未核〕').slice(0,240),
        auto:sides.join('\n')});
     if(j&&j.ok) toast('已加入专题池：'+pair+'（左侧「专题池」刷新后可见）');
     else toast('加入失败：'+((j&&j.error)||'未知错误'));
@@ -5452,33 +5668,151 @@ async function labStartupNotify(){
           const b=await labApi('/api/lab/brief?kind=daily&day='+encodeURIComponent(today));
           if(b&&b.ok&&b.notify) sent=labNativeNotify(b.notify);
         }catch(e){}
-        if(!sent) toast('📄 今天的科研简报已生成，点左侧「AI研究台」查看');
+        if(!sent) toast('📄 今天的科研简报已生成，点左侧「AI科研」查看');
         labMarkNotified(today);
       }
     }
   }catch(e){}
 }
 
+/* V8.1.26：个人数据对所有用户可见；全网数据仅作者可见，普通用户不请求也不渲染。
+   注意不能用 state.acct.admin —— 那是服务端单会话标记，公网上人人都是 true。 */
+function isAuthorEmail(){
+  const A=state.acct||{};
+  const em=((A.user&&A.user.email)||'').toLowerCase();
+  return !!(A.logged && em && em===String(FEEDBACK_ADMIN_EMAIL||'').toLowerCase());
+}
+/* 作者身份：桌面 EXE 天然是作者本机；网页/APK 需要「作者账号登录 + 本机已标记为作者设备」。
+   只靠账号登录不够——服务端是单会话，/api/auth/me 对所有访客都会返回作者身份。 */
+function isOwnerUser(){
+  if(window.__REBANG_DESKTOP__) return true;
+  if(!isAuthorEmail()) return false;
+  try{ return localStorage.getItem('hb_owner_ok')==='1'; }catch(e){ return false; }
+}
+/* V8.1.28：数据秒显——先把上次缓存的统计同步画出来（0 等待），再后台拉新数据覆盖。
+   缓存按 did + 作者身份分键，避免不同设备/普通用户看到作者的全网汇总。 */
+const DATA_CACHE_KEY=()=> 'hb_stats_cache_'+trackDid();
+function dataCacheGet(){
+  try{
+    const o=JSON.parse(localStorage.getItem(DATA_CACHE_KEY())||'null');
+    if(o&&o.j&&o.j.ok&&o.isOwner===isOwnerUser()) return o.j;
+  }catch(e){}
+  return null;
+}
+function dataCachePut(j,isOwner){
+  try{ localStorage.setItem(DATA_CACHE_KEY(),JSON.stringify({t:Date.now(),isOwner:isOwner,j:j})); }catch(e){}
+}
+function renderData(c){
+  const isOwner=isOwnerUser();
+  const cached=dataCacheGet();
+  /* 同步：先用缓存整页画出来，包括作者全网数据（缓存已按身份分键） */
+  if(cached){ dataPaint(c,cached,isOwner,true); }
+  else { c.innerHTML=`<div style="text-align:center;color:var(--sub);font-size:13px;padding:24px 0">正在汇总我的数据…</div>`; }
+  (async()=>{
+    let j=null;
+    try{
+      const headers=isOwner?{'X-Rebang-Stats':'rb-7d-stats-8126-owner'}:{};
+      const r=await fetch(TRACK_BASE+'/api/stats?did='+encodeURIComponent(trackDid())+'&_='+Date.now(),
+                          {headers,cache:'no-store'});
+      j=await r.json();
+    }catch(e){}
+    if(state.view!=='data') return;
+    if(!j||!j.ok){
+      if(!cached) c.innerHTML=`<div style="text-align:center;color:var(--sub);padding:30px">暂时读不到数据，稍后再试</div>`;
+      return;
+    }
+    dataCachePut(j,isOwner);
+    dataPaint(c,j,isOwner,false);
+  })();
+}
+function dataPaint(c,j,isOwner,isCached){
+  { const d=j.stats||{}, m=d.me||{};
+    const fmtDur=sec=>{ sec=+sec||0; const d=Math.floor(sec/86400),h=Math.floor(sec%86400/3600),mn=Math.floor(sec%3600/60);
+      return d?d+' 天 '+h+' 小时':(h?h+' 小时 '+mn+' 分':mn+' 分钟'); };
+    const num=n=>(+n||0).toLocaleString('zh-CN');
+    const card=(ic,val,lb)=>`<div style="background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 8px;text-align:center">
+      <div style="font-size:22px">${ic}</div><div style="font-size:22px;font-weight:800;color:var(--accent);margin:4px 0">${val}</div>
+      <div style="font-size:11.5px;color:var(--sub)">${lb}</div></div>`;
+    const list=(title,icon,arr)=>`<div style="background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px">
+      <div style="font-size:13px;font-weight:700;margin-bottom:8px">${icon} ${title}</div>
+      ${(arr&&arr.length)?arr.map((x,i)=>`<div style="display:flex;align-items:center;gap:10px;padding:5px 0;font-size:12.5px">
+        <span style="width:20px;height:20px;border-radius:6px;background:${i===0?'#f5a623':i===1?'#9aa7b3':'#c98a5b'};color:#fff;text-align:center;line-height:20px;font-weight:700">${i+1}</span>
+        <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(x.name)}</span>
+        <span style="color:var(--sub)">${num(x.n)} 次</span></div>`).join(''):
+        `<div style="font-size:12px;color:var(--sub);padding:8px 0">数据收集中，用得越多越准确</div>`}</div>`;
+    const personal=`
+      <div style="background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin-bottom:12px">
+        <div style="font-size:16px;font-weight:800">我的使用数据</div>
+        <div style="font-size:12px;color:var(--sub);margin-top:4px">每天首次打开计 1 天；三端按本机匿名编号分别累计</div>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:12px">
+        ${card('📅',num(m.days),'累计使用天数')}
+        ${card('🔥',num(m.streak),'连续使用天数')}
+        ${card('▶',num(m.opens),'软件打开次数')}
+        ${card('📰',num(m.src_opened),'累计点开新闻源')}
+        ${card('★',num(m.favs),'收藏数量')}
+        ${card('👁',num(m.views),'详细查看数')}
+      </div>
+      <div style="background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:12px;display:flex;align-items:center;gap:12px">
+        <div style="font-size:24px">🏅</div><div style="flex:1"><b>${esc(m.level||'萌新')}</b>
+        <div style="font-size:12px;color:var(--sub);margin-top:3px">活跃积分 ${num(m.score)}${m.next?' · 距「'+esc(m.next_level)+'」还差 '+num((+m.next||0)-(+m.score||0))+' 分':' · 已满级'}</div></div>
+        <div style="font-size:12px;color:var(--sub);text-align:right">使用时长<br><b style="color:var(--text)">${fmtDur(m.seconds)}</b></div>
+      </div>`;
+    const global=isOwner&&j.isAdmin?`
+      <div style="background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin:18px 0 12px">
+        <div style="font-size:16px;font-weight:800">全网数据</div>
+        <div style="font-size:12px;color:var(--sub);margin-top:4px">仅作者可见 · 匿名汇总，不记录收藏与浏览的具体内容</div>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:12px">
+        ${card('🌍',num(d.users),'全网使用人数')}
+        ${card('👥',num(d.accounts||0),'注册账号数')}
+        ${card('📊',num(d.week_users),'近 7 天活跃')}
+        ${card('⏱',fmtDur(d.total_seconds),'全网总使用时长')}
+      </div>
+      <div style="background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:12px">
+        <div style="font-size:13px;font-weight:700;margin-bottom:10px">🏅 我的排名</div>
+        <div style="display:flex;gap:10px">
+          <div style="flex:1;background:var(--panel2);border-radius:10px;padding:10px;text-align:center">
+            <div style="font-size:11px;color:var(--sub)">按浏览量</div>
+            <div style="font-size:20px;font-weight:800;color:var(--accent)">${d.rank_view!=null?'第 '+num(d.rank_view)+' 名':'—'}</div>
+            <div style="font-size:11px;color:var(--sub)">${d.my_views!=null?num(d.my_views)+' 次查看':'暂无数据'}</div></div>
+          <div style="flex:1;background:var(--panel2);border-radius:10px;padding:10px;text-align:center">
+            <div style="font-size:11px;color:var(--sub)">按打卡天数</div>
+            <div style="font-size:20px;font-weight:800;color:var(--accent)">${d.rank_day!=null?'第 '+num(d.rank_day)+' 名':'—'}</div>
+            <div style="font-size:11px;color:var(--sub)">${d.my_days!=null?num(d.my_days)+' 天':'暂无数据'}</div></div>
+        </div>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        ${list('常开分类 TOP3','🗂',d.top_cats)}
+        ${list('热门新闻源 TOP3','🔥',d.top_srcs)}
+      </div>`:'';
+    c.innerHTML=`<div class="data-wrap" style="max-width:760px;margin:0 auto;padding:6px 2px 30px">${personal}${global}</div>`
+      +(isCached?`<div style="text-align:center;color:var(--sub);font-size:11px;padding:2px 0 14px">显示的是上次缓存 · 正在更新</div>`:'');
+  }
+}
+
 function render(){
   const c=$('#content');
-  /* V8.1.0：AI 研究台是独立视图（与热榜完全隔离），提前返回，不参与热榜渲染 */
+  /* V8.1.0：AI 科研是独立视图（与热榜完全隔离），提前返回，不参与热榜渲染 */
   if(state.view==='lab'){
-    $('#viewTitle').textContent='AI 研究台';
-    $('#viewSub').textContent='科研线索 · 与热榜隔离';
+    $('#viewTitle').textContent='AI 科研';
+    $('#viewSub').textContent='科研线索';
     $('#navAll').classList.remove('on');
     $('#navFav').classList.remove('on');
     $('#navHist').classList.remove('on');
     $('#navLab').classList.add('on');
     $('#navExam').classList.remove('on');
+    $('#navData').classList.remove('on');
     ['#segLayout','#btnTts','#searchWrap','#btnFit','#btnRefresh'].forEach(sel=>{
       const n=$(sel); if(n) n.style.display='none';
     });
-    /* V8.1.1：AI 研究台是独立界面——顶部分类 tab 栏整条隐藏（手机上总误碰导致跳回热榜），
+    /* V8.1.1：AI 科研是独立界面——顶部分类 tab 栏整条隐藏（手机上总误碰导致跳回热榜），
        回到热榜时在下方恢复 */
     const _cr=$('#catRow'); if(_cr) _cr.style.display='none';
     const oldOps=$('#srcOps'); if(oldOps) oldOps.remove();
-    /* 切换视图前统一清理侧栏停靠面板，杜绝 AI研究台 / 职业考试面板叠加 */
+    /* 切换视图前统一清理侧栏停靠面板，杜绝 AI科研 / 职业考试面板叠加 */
     dockClearSide();
+    document.body.classList.remove('exam-dock');   /* V8.1.17：研究台不复用考试侧栏 */
     document.body.classList.add('lab-dock');
     c.classList.remove('list-mode');
     c.innerHTML='';
@@ -5494,6 +5828,7 @@ function render(){
     $('#navHist').classList.remove('on');
     $('#navLab').classList.remove('on');
     $('#navExam').classList.add('on');
+    $('#navData').classList.remove('on');
     ['#segLayout','#btnTts','#searchWrap','#btnFit','#btnRefresh'].forEach(sel=>{
       const n=$(sel); if(n) n.style.display='none';
     });
@@ -5502,11 +5837,30 @@ function render(){
     /* 与研究台共用「接管左侧栏」模式：新闻源分类/列表让位给考试分类面板 */
     dockClearSide();
     document.body.classList.add('lab-dock');
+    document.body.classList.add('exam-dock');   /* V8.1.17：手机/APK 也隐藏新闻源列表、显示考试分类 */
     c.classList.remove('list-mode');
     renderExam(c);
     return;
   }
+  /* V8.1.24：全网数据是独立视图，提前返回 */
+  if(state.view==='data'){
+    $('#viewTitle').textContent='数据';
+    $('#viewSub').textContent='个人使用记录 · 三端同步';
+    ['#navAll','#navFav','#navHist','#navLab','#navExam'].forEach(sel=>{const n=$(sel);if(n)n.classList.remove('on');});
+    const nd=$('#navData'); if(nd) nd.classList.add('on');
+    ['#segLayout','#btnTts','#searchWrap','#btnFit','#btnRefresh'].forEach(sel=>{const n=$(sel);if(n)n.style.display='none';});
+    const cr=$('#catRow'); if(cr) cr.style.display='none';
+    const oldOps=$('#srcOps'); if(oldOps) oldOps.remove();
+    dockClearSide();
+    document.body.classList.remove('exam-dock');
+    document.body.classList.add('lab-dock');
+    c.classList.remove('list-mode');
+    /* 只有首次进入或数据容器为空时才渲染，避免后台热榜刷新反复把数据页重置成「正在汇总」 */
+    if(!c.dataset.dataRendered){ c.dataset.dataRendered='1'; renderData(c); }
+    return;
+  }
   const agg=state.view==='all';
+  { const _cc=$('#content'); if(_cc && _cc.dataset.dataRendered) delete _cc.dataset.dataRendered; }
   const isTop=state.cat==='__top', isRegion=state.cat==='__region';
   const isWatch=isWatchCat(state.cat);
   // 标题
@@ -5538,14 +5892,16 @@ function render(){
   $('#navHist').classList.toggle('on',state.view==='hist');
   $('#navLab').classList.toggle('on',state.view==='lab');
   { const _nx=$('#navExam'); if(_nx) _nx.classList.toggle('on',state.view==='exam'); }
-  /* 从 AI 研究台回到热榜时，把顶栏控件恢复显示 */
+  { const _nx=$('#navData'); if(_nx) _nx.classList.toggle('on',state.view==='data'); }
+  /* 从 AI 科研回到热榜时，把顶栏控件恢复显示 */
   ['#segLayout','#btnTts','#searchWrap','#btnRefresh'].forEach(sel=>{
     const n=$(sel); if(n) n.style.display='';
   });
-  /* V8.1.1：恢复分类 tab 栏（AI 研究台里是隐藏的） */
+  /* V8.1.1：恢复分类 tab 栏（AI 科研里是隐藏的） */
   { const _cr=$('#catRow'); if(_cr) _cr.style.display=''; }
   /* V8.1.12：退出研究台/职业考试模式——统一摘掉所有停靠面板，恢复新闻源栏 */
   document.body.classList.remove('lab-dock');
+  document.body.classList.remove('exam-dock');   /* V8.1.17 */
   dockClearSide();
 
   /* V8.0.4：单源视图顶栏加「修改新闻源 / 更多」——不用回设置页翻列表 */
@@ -5693,12 +6049,12 @@ function render(){
     // 总览看板：每个源一个独立面板，固定大小、内部滚动铺满；每源默认 10 条；搜索关键词同样过滤看板条目
     const bc=Math.max(1,Math.min(50,parseInt(state.cfg.settings.boardCount,10)||10));
     const g=el('div','bgrid');
-    /* V8.0.9：没抓到的源也要显示成面板（带失败原因），否则用户根本不知道要修哪个 */
+    /* V8.1.22：没提取到题目的源不在总览看板显示（侧栏依旧显示，可点进去校对）；
+       仅在看板过滤，列表视图/单源视图不动，失败原因仍可在侧栏源名上看到 */
     const srcs=enabledInCat().filter(s=>{
       const d=state.data[s.id]||{};
       if(state.filter) return (d.items||[]).some(match);
-      /* V8.0.14：总览看板里「抓取失败且没内容」的源不再占面板（分类看板里仍显示，便于校对） */
-      if(d.error && !(d.items||[]).length && !state.loading.has(s.id) && state.cat==='全部') return false;
+      if(!(d.items||[]).length && !state.loading.has(s.id)) return false;
       return true;
     });
     g.innerHTML=srcs.map(s=>{
@@ -5722,8 +6078,13 @@ function render(){
         <div class="bfoot" data-sid="${esc(s.id)}" title="查看该源全部新闻">浏览更多 →</div>
       </section>`;
     }).join('');
+    if(!srcs.length){
+      /* V8.1.22：所有源都没抓到时给明确提示（侧栏仍可点单个源校对），不再白屏 */
+      g.innerHTML='<div class="empty" style="grid-column:1/-1"><div class="big">🗂</div>'
+        +'当前分类的源还没抓到内容<br><span style="font-size:12px;color:var(--sub)">可在左侧点单个源查看失败原因，或点右上角 ⟳ 刷新</span></div>';
+    }
     c.appendChild(g);
-    layoutBoard(g); bindBoardResize(g);
+    if(srcs.length){ layoutBoard(g); bindBoardResize(g); }
     /* V8.0.0 流畅度：整块看板只挂 2 个委托监听（原先每个条目单独绑定，120+ 面板 × 15 条要挂上千次） */
     g.onclick=e=>{
       /* V8.0.4：卡片右上角——✎ 就地修改新闻源（弹出校准界面），⋯ 更多（浏览器打开该站） */
@@ -6004,11 +6365,24 @@ function bind(root){
   });
 }
 
+/* V8.1.28：网页/APK 的收藏与浏览记录只存本机，服务端公共基线不再代存个人数据 */
+function localFavsGet(){ try{ return JSON.parse(localStorage.getItem('hb_favs_local')||'[]')||[]; }catch(e){ return []; } }
+function localFavsPut(v){ try{ localStorage.setItem('hb_favs_local',JSON.stringify(v||[])); }catch(e){} }
+function localHistGet(){ try{ return JSON.parse(localStorage.getItem('hb_hist_local')||'[]')||[]; }catch(e){ return []; } }
+function localHistPut(v){ try{ localStorage.setItem('hb_hist_local',JSON.stringify(v||[])); }catch(e){} }
 function toggleFav(it){
   const on=isFav(it);
+  if(!window.__REBANG_DESKTOP__){
+    const fav={title:it.title,url:it.url,img:it.img,src:it.srcName,heatText:it.heatText,ts:Date.now()/1000};
+    const key=x=>(x.url||'')+x.title;
+    state.favs=on?state.favs.filter(f=>key(f)!==key(fav)):state.favs.concat([fav]);
+    localFavsPut(state.favs);
+    if(!on) track('fav',state.favs.length);
+    toast(on?'已取消收藏':'已收藏 ★'); render(); return;
+  }
   api('/api/fav',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({action:on?'remove':'add',item:{title:it.title,url:it.url,img:it.img,src:it.srcName,heatText:it.heatText,ts:Date.now()/1000}})})
-    .then(r=>{ state.favs=r.favorites||[]; toast(on?'已取消收藏':'已收藏 ★'); render(); });
+    .then(r=>{ state.favs=r.favorites||[]; if(!on) track('fav',(r.favorites||[]).length); toast(on?'已取消收藏':'已收藏 ★'); render(); });
 }
 function share(it){
   const txt=`${it.title} ${it.url||''}`.trim();
@@ -6023,9 +6397,17 @@ function share(it){
 let histTimer=null, histBuf=[];
 function pushHistory(it){
   if(!it) return;
-  histBuf.push({title:it.title,url:it.url,srcName:it.srcName});
-  clearTimeout(histTimer);
-  histTimer=setTimeout(()=>{
+  track('view',''); if(it.srcName) track('src',it.srcName);
+    histBuf.push({title:it.title,url:it.url,srcName:it.srcName});
+    clearTimeout(histTimer);
+    if(!window.__REBANG_DESKTOP__){
+      histTimer=setTimeout(()=>{
+        state.hist=histBuf.concat(state.hist).slice(0,200);
+        localHistPut(state.hist); histBuf=[];
+      },600);
+      return;
+    }
+    histTimer=setTimeout(()=>{
     api('/api/history',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({items:histBuf})})
       .then(r=>{ state.hist=r.history||[]; }).catch(()=>{});
     histBuf=[];
@@ -6036,6 +6418,15 @@ function pushHistory(it){
 const sp=state.speak;
 /* 安卓 App 内用原生 TTS 桥（WebView 不带 speechSynthesis）；浏览器走 Web Speech */
 const hasNativeTts=()=>!!(window.RebangNative&&window.RebangNative.speak);
+/* V8.1.30：APK 本地小雅离线女声（sherpa-onnx 端侧合成）。就绪后小雅音色与智能模式优先走本地，
+   不联网、不依赖服务器；未就绪则沿用服务端合成。 */
+const hasXiaoya=()=>!!(window.RebangNative&&window.RebangNative.xiaoyaReady&&window.RebangNative.xiaoyaReady()===true);
+window._xiaoyaState=(ok,err)=>{
+  window._xiaoyaOk=!!ok;
+  /* 后台就绪时若正在朗读且音色=小雅/智能，可提示用户（不打断当前） */
+  const tmsg=document.getElementById('ttsEngMsg');
+  if(tmsg&&ok) tmsg.innerHTML='<span style="color:var(--ok,#16a34a)">✓ 小雅·离线女声已在本机就绪（APK 端侧合成，不联网）</span>';
+};
 function updateSpeakUI(){
   if(sp.i>=sp.list.length) return;
   const it=sp.list[sp.i];
@@ -6069,12 +6460,11 @@ function num2cn(n){
 }
 /* V8.0.10 朗读音色：auto=智能 / piper=小雅离线女声 / sapi=系统 / edge=在线 / web=浏览器 */
 const ttsEngineKey=()=>String(state.cfg.settings.ttsEngine||'auto');
-/* V8.0.12：拼「序号+标题」朗读文本和对应的服务端合成地址（供预取下一条） */
+/* V8.1.29：朗读只念标题，不再念「第X条」序号前缀（用户要求去掉总读第一条/第二条、只读1/2/3/4）。
+   总览板块模式每换一个新闻源时才念一次源名（_lead），其余只读标题；单独新闻源全读标题。 */
 function speakTextOf(it,idx){
   const lead=(it._board&&it._lead)?(it.srcName+'。'):'';
-  const num=it._board?it._no:idx;
-  /* V8.0.14：实测小雅读「一，二，三」这类孤立数字会读歪，读「第一条/第二条」完全正确 → 序号统一用「第X条」 */
-  return lead+'第'+num2cn(num)+'条，'+it.title;
+  return lead+it.title;
 }
 function speakUrlOf(text){
   return '/api/tts/audio?text='+encodeURIComponent(text)+'&rate='+ttsRate()+'&engine='+ttsEngineKey();
@@ -6084,6 +6474,12 @@ function speakText(text,url){
   const eng=ttsEngineKey();
   /* 浏览器语音：直接 Web Speech */
   if(eng==='web'){ webSpeak(text); return; }
+  /* V8.1.30：小雅音色 / 智能模式——APK 若已就绪本地小雅，优先端侧合成（不联网） */
+  if((eng==='piper'||eng==='auto') && hasXiaoya()){
+    let ok=false;
+    try{ ok=window.RebangNative.speakXiaoya(text, ttsRate())===true; }catch(e){}
+    if(ok){ sp._native=true; sp.cur=null; return; }
+  }
   /* 小雅·离线女声 / 在线女声：走服务端合成（桌面后端也支持本地播小雅，但 <audio> 统一路径更稳） */
   if(eng==='piper'||eng==='edge'){ onlineAudio(text); return; }
   /* 系统语音：安卓用原生桥，桌面用后端本机语音 */
@@ -6172,7 +6568,16 @@ function webSpeak(text){
 /* 组朗读队列：看板模式按面板顺序逐源朗读（每源前 10 条，读完一源再读下一源）；其余视图读当前列表 */
 function buildSpeakList(){
   const isBoard = state.layout==='board' && state.view==='all' && state.cat!=='__top' && state.cat!=='__region';
-  if(!isBoard) return currentList().filter(match);
+  if(!isBoard){
+    /* V8.1.29：单独新闻源界面朗读全部条目（不再被「每源条数」截断）；
+       看板/总览模式见下方——每条源只读前 10 条。 */
+    const s=state.cfg.sources.find(x=>x.id===state.view);
+    if(s && !isWatchCat(state.cat)){
+      const d=state.data[state.view]||{};
+      return (d.items||[]).filter(match).map((it,i)=>{it._i=i;it.srcName=it.srcName||s.name||'';return it;});
+    }
+    return currentList().filter(match);
+  }
   const out=[];
   enabledInCat().forEach(s=>{
     const d=state.data[s.id]||{};
@@ -6267,7 +6672,7 @@ function setS(k,v){ state.cfg.settings[k]=v; saveCfg(); applyLook(); renderModal
   // 全局每源条数：同步到所有源（单个源之后仍可在「新闻源」里单独改）并立即重新抓取生效
   if(k==='perSource'){ state.cfg.sources.forEach(s=>{ s.count=v; }); saveCfg(); refreshAll(true); } }
 
-const APP_VER='V8.1.15';
+const APP_VER='V8.1.30';
 /* V8.0.4：版本号单一来源——页面里所有 .ver 占位和标题栏都从 APP_VER 填充，
    以后只改这一处，标题/侧栏/关于页永远一致，不会再出现「还显示上一代版本」。 */
 function fillVer(){
@@ -6338,11 +6743,14 @@ function acctNick(u){ return (u&&(u.nickname||''))||(u&&(u.email||'').split('@')
 /* 登录成功后 / 启动已登录时：静默处理云端配置（不再弹任何确认对话框）
    · 本机全新安装（还没有本地配置）→ 直接静默恢复云端配置
    · 本机已有本地配置 → 一律保留本地、绝不覆盖；需要时到「设置→账号」点「从云端恢复」 */
-async function acctAskCloudCover(){
+async function acctAskCloudCover(force){
   if(!state.acct.logged||!state.acct.hasCloudCfg) return;
-  try{ if(sessionStorage.getItem('hb_cloud_asked')) return; }catch(e){}
+  if(!force){ try{ if(sessionStorage.getItem('hb_cloud_asked')) return; }catch(e){} }
   try{ sessionStorage.setItem('hb_cloud_asked','1'); }catch(e){}
-  if(!state.acct.fresh) return;
+  /* V8.1.24：用户主动登录时 force=true —— 必须用云端配置覆盖本机侧边栏，
+     保证同账号的分类/新闻源/顺序/隐藏清单一致（原先只认 fresh，导致网页/APK
+     登录后侧边栏跟 EXE 上传的不一致）。启动已登录则保持旧逻辑不动本机配置。 */
+  if(!force && !state.acct.fresh) return;
   await cloudRestore(true);
 }
 async function cloudRestore(quiet){
@@ -6353,15 +6761,26 @@ async function cloudRestore(quiet){
     const adc=adCached();
     const keepOpen=state.cfg.settings.openMode;      /* V8.0.2：窗口形式只听本机的 */
     state.cfg.settings=r.settings; state.cfg.sources=r.sources||state.cfg.sources;
+    /* V8.1.28：云端「自定义源」合并进基线，避免云端源清单覆盖公共基线 */
+    try{
+      const had={}; state.cfg.sources.forEach(s=>had[s.id]=1);
+      (r.custom_sources||[]).forEach(s=>{ if(s&&s.id&&!had[s.id]) state.cfg.sources.push(s); });
+    }catch(e){}
     if(keepOpen) state.cfg.settings.openMode=keepOpen;
     AD_KEYS.forEach(k=>{ if(adc[k]) state.cfg.settings[k]=adc[k]; });
     state.favs=r.favorites||state.favs;   /* 收藏随云端恢复；浏览记录不动 */
+    /* V8.1.28：网页/APK 云恢复结果只写本机 localStorage，绝不回写服务端 */
+    if(!window.__REBANG_DESKTOP__){ try{ saveCfg(); }catch(e){} }
     refreshCats(); applyLook(); renderCats(); renderSidebar(); render();
     if(!quiet) toast('已从云端恢复配置');
   }else if(!quiet){ toast('恢复失败：'+(r.error||'未知错误')); }
 }
 async function cloudPush(){
-  const r=await api('/api/cloud/push',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+  /* V8.1.28：公网网页/APK 的个人配置只在本机，上传时把本机 settings/sources/favorites
+     一并带上去（服务端只写账号云端，不写共享配置）；桌面 EXE 沿用本机 CFG 上传。 */
+  const body=window.__REBANG_DESKTOP__?'{}':JSON.stringify({
+    settings:state.cfg.settings||{}, sources:state.cfg.sources||[], favorites:state.favs||[]});
+  const r=await api('/api/cloud/push',{method:'POST',headers:{'Content-Type':'application/json'},body:body});
   toast(r.ok?'本地设置已上传云端':'上传失败：'+(r.error||'未知错误'));
 }
 async function acctSendCode(btn,email,purpose){
@@ -6391,18 +6810,18 @@ function acctEye(btn,inp){
    普通用户完全看不到这块内容，也就无从修改；作者改完发布到中心服务器，
    所有人下次打开软件自动同步到最新文案与样式。 */
 function adSetBlock(S){
-  if(!(state.acct && state.acct.admin)) return '';
+  if(!(isOwnerUser() && state.acct && state.acct.admin)) return '';
+  const items=adCfg().items;
   return `
       <div class="field" id="adSetBox"><div class="lb">推广位（推荐页）<span style="margin-left:6px;font-size:11px;padding:1px 6px;border-radius:6px;background:rgba(232,64,47,.1);color:#e8402f">仅作者可见</span>
-        <div class="hint">只有作者账号能改；点「发布到全网」后，所有用户的软件下次打开会自动更新成这里的内容</div></div>
+        <div class="hint">可添加任意多条推荐，每条都可带一个附加链接。点「发布到全网」后三端自动同步。</div></div>
         <div class="ctl">
           ${[['card','大卡片'],['banner','横幅'],['row','列表行']].map(([v,n])=>`<button class="pill ${(S.adStyle||'card')===v?'on':''}" data-k="adStyle" data-v="${v}">${n}</button>`).join('')}
         </div>
         <div style="margin-top:8px;display:grid;gap:6px">
           <input id="adWarm" class="url" style="max-width:none" placeholder="推荐语（温情话术）" value="${esc(S.adWarm||'')}" spellcheck="false">
-          <input id="adTitle" class="url" style="max-width:none" placeholder="推广标题" value="${esc(S.adTitle||'')}" spellcheck="false">
-          <input id="adDesc" class="url" style="max-width:none" placeholder="推广说明" value="${esc(S.adDesc||'')}" spellcheck="false">
-          <input id="adUrl" class="url" style="max-width:none" placeholder="点击跳转链接" value="${esc(S.adUrl||'')}" spellcheck="false">
+          <div id="adItems" style="display:grid;gap:8px"></div>
+          <button class="pill" id="adAddItem" style="justify-self:start">＋ 添加一条推荐</button>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
             <input id="adContact" class="url" style="max-width:220px" placeholder="联系方式，如 Q&V：460275097" value="${esc(S.adContact||'')}" spellcheck="false">
             <button class="pill" id="adSave">发布到全网</button><span id="adMsg" style="font-size:12px;opacity:.75"></span>
@@ -6414,37 +6833,60 @@ function adSetBlock(S){
 function bindAdBlock(B,S){
   const box=B.querySelector('#adSetBox');
   if(!box) return;
-  // 展示形式（大卡片 / 横幅 / 列表行）
   box.querySelectorAll('[data-k="adStyle"]').forEach(btn=>btn.onclick=()=>{
     S.adStyle=btn.dataset.v; saveCfg();
     box.querySelectorAll('[data-k="adStyle"]').forEach(x=>x.classList.toggle('on',x.dataset.v===S.adStyle));
     if(state.cat==='推广') render();
   });
+  const list=box.querySelector('#adItems');
+  let items=adCfg().items.map(x=>Object.assign({},x));
+  const draw=()=>{
+    list.innerHTML=items.map((it,i)=>`<div data-aditem="${i}" style="border:1px solid var(--line);border-radius:10px;padding:9px;display:grid;gap:6px">
+      <div style="display:flex;gap:6px;align-items:center"><b style="font-size:12px;flex:1">推荐 ${i+1}</b>
+        <input class="url" data-f="tag" style="max-width:120px" placeholder="标签" value="${esc(it.tag||'作者作品')}">
+        <button class="pill danger" data-del="${i}">删除</button></div>
+      <input class="url" data-f="title" style="max-width:none" placeholder="推广标题（必填）" value="${esc(it.title||'')}">
+      <input class="url" data-f="desc" style="max-width:none" placeholder="推广说明" value="${esc(it.desc||'')}">
+      <input class="url" data-f="url" style="max-width:none" placeholder="点击跳转链接（必填）" value="${esc(it.url||'')}">
+      <div style="display:flex;gap:6px"><input class="url" data-f="extraLabel" style="max-width:140px" placeholder="附加链接名称（可选）" value="${esc(it.extra&&it.extra.label||'')}">
+      <input class="url" data-f="extraUrl" style="max-width:none;flex:1" placeholder="附加链接地址（可选）" value="${esc(it.extra&&it.extra.url||'')}"></div>
+    </div>`).join('');
+    list.querySelectorAll('[data-aditem]').forEach(row=>{
+      const i=+row.dataset.aditem;
+      row.querySelectorAll('[data-f]').forEach(inp=>inp.oninput=()=>{
+        const f=inp.dataset.f;
+        if(f==='extraLabel'||f==='extraUrl'){
+          items[i].extra=items[i].extra||{label:'',url:''}; items[i].extra[f==='extraLabel'?'label':'url']=inp.value;
+        }else items[i][f]=inp.value;
+      });
+      const del=row.querySelector('[data-del]');
+      if(del) del.onclick=()=>{ items.splice(i,1); draw(); };
+    });
+  };
+  draw();
+  const add=box.querySelector('#adAddItem');
+  if(add) add.onclick=()=>{ if(items.length>=12){toast('最多 12 条推荐');return;} items.push({tag:'作者作品',title:'',desc:'',url:'',extra:null}); draw(); };
   const adSave=box.querySelector('#adSave');
   if(!adSave) return;
   adSave.onclick=async()=>{
-    const g=id=>{ const n=B.querySelector(id); return n?n.value.trim():''; };
-    const msg=B.querySelector('#adMsg');
-    S.adWarm=g('#adWarm')||'你的支持，是我一直更新下去的最大动力 ❤';
-    S.adWarmSub=S.adWarmSub||'';
-    S.adTitle=g('#adTitle')||'作者其他软件 · 美拍姿势库（安卓 APK）';
-    S.adDesc=g('#adDesc')||'1700+ 宫格图片，拒绝拍照尴尬，记录每一份美好。';
-    S.adUrl=g('#adUrl')||'https://pan.baidu.com/s/5gZ0hq4QQPHVSmFj_XYwnnA';
-    S.adContact=g('#adContact')||'Q&V：460275097';
+    const msg=box.querySelector('#adMsg');
+    const clean=items.map(x=>({tag:(x.tag||'作者作品').trim(),title:(x.title||'').trim(),desc:(x.desc||'').trim(),url:(x.url||'').trim(),
+      extra:(x.extra&&(x.extra.label||'').trim()&&(x.extra.url||'').trim())?{label:x.extra.label.trim(),url:x.extra.url.trim()}:null}))
+      .filter(x=>x.title&&x.url);
+    if(!clean.length){ toast('至少填写一条推荐的标题和链接'); if(msg)msg.textContent='请完善推荐内容'; return; }
+    S.adItems=clean;
+    S.adTitle=clean[0].title; S.adDesc=clean[0].desc; S.adUrl=clean[0].url;
+    S.adWarm=box.querySelector('#adWarm').value.trim();
+    S.adContact=box.querySelector('#adContact').value.trim();
     const ad={}; AD_KEYS.forEach(k=>{ ad[k]=S[k]||''; });
-    saveCfg();
-    adSave.disabled=true; if(msg) msg.textContent='正在发布…';
+    ad.adItems=clean;
+    saveCfg(); adSave.disabled=true; if(msg) msg.textContent='正在发布…';
     try{
-      const r=await api(adBase()+'/api/ad',{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({ad})});
+      const r=await api(adBase()+'/api/ad',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ad})});
       if(r&&r.ok){
         try{ localStorage.setItem('hb_ad_v1',JSON.stringify(ad)); }catch(e){}
-        toast('已发布到全网，其他人下次打开自动更新');
-        if(msg) msg.textContent='已发布 ✓';
-      }else{
-        const er=(r&&r.error)||'发布失败';
-        toast(er); if(msg) msg.textContent=er;
-      }
+        toast('已发布到全网，三端下次打开自动更新'); if(msg) msg.textContent='已发布 ✓';
+      }else{ const er=(r&&r.error)||'发布失败'; toast(er); if(msg) msg.textContent=er; }
     }catch(e){ toast('发布失败：'+(e.message||'网络问题')); if(msg) msg.textContent='发布失败'; }
     adSave.disabled=false;
     if(state.cat==='推广') render();
@@ -6655,6 +7097,64 @@ function renderModal(){ _renderModal(); fillVer(); }
 function _renderModal(){
   $('#mTabs').querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.t===state.tab));
   const B=$('#mBody'); B.innerHTML=''; const S=state.cfg.settings;
+
+  if(state.tab==='mine'){
+    B.innerHTML=`<div style="text-align:center;color:var(--sub);font-size:13px;padding:18px 0">正在读取你的使用数据…</div>`;
+    (async()=>{
+      let me=null, levels=[];
+      try{
+        const r=await api('/api/me',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({did:trackDid()})});
+        if(r&&r.ok) me=r.me;
+      }catch(e){}
+      try{ const l=await api('/api/levels'); if(l&&l.ok) levels=l.levels||[]; }catch(e){}
+      if(state.tab!=='mine') return;
+      if(!me){ B.innerHTML=`<div style="text-align:center;color:var(--sub);padding:24px">暂时读不到统计数据，稍后再来看看</div>`; return; }
+      const fmtT=sec=>{ sec=+sec||0; const h=Math.floor(sec/3600), m=Math.floor(sec%3600/60); return h?h+' 小时 '+m+' 分':m+' 分钟'; };
+      const cards=[
+        ['📅','累计使用',me.days+' 天'],
+        ['🔥','连续打卡',me.streak+' 天'],
+        ['🚀','打开次数',me.opens+' 次'],
+        ['👀','详细查看',me.views+' 次'],
+        ['⭐','收藏总数',me.favs+' 个'],
+        ['➕','新增源',me.src_added+' 个'],
+      ];
+      const pct=me.next? Math.min(100,Math.round((me.score-(levels.length?levels.find(x=>x.name===me.level)?.min||0:0))/Math.max(1,me.next-(levels.length?levels.find(x=>x.name===me.level)?.min||0:0))*100)):100;
+      const lvBadge=(name)=>`<span style="display:inline-block;padding:3px 12px;border-radius:20px;background:linear-gradient(135deg,var(--accent),var(--accent2));color:#fff;font-weight:700">${esc(name)}</span>`;
+      let html=`
+        <div style="text-align:center;padding:6px 0 14px">
+          <div style="font-size:12px;color:var(--sub);margin-bottom:6px">我的等级</div>
+          <div style="font-size:24px;margin-bottom:8px">${lvBadge(me.level)}</div>
+          <div style="font-size:13px">活跃积分 <b style="color:var(--accent);font-size:18px">${me.score}</b></div>
+          ${me.next!=null?`<div style="font-size:11.5px;color:var(--sub);margin-top:4px">再得 ${me.next-me.score} 分升级为「${esc(me.next_level)}」</div>
+          <div style="height:8px;background:var(--panel2);border-radius:6px;margin:10px auto 0;max-width:320px;overflow:hidden">
+            <div style="height:100%;width:${pct}%;background:linear-gradient(90deg,var(--accent),var(--accent2));border-radius:6px"></div></div>`:
+          `<div style="font-size:11.5px;color:var(--sub);margin-top:4px">已达最高等级，厉害！</div>`}
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:14px">
+          ${cards.map(c=>`<div style="background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 6px;text-align:center">
+            <div style="font-size:20px">${c[0]}</div>
+            <div style="font-size:15px;font-weight:700;color:var(--text);margin:3px 0">${c[2]}</div>
+            <div style="font-size:11px;color:var(--sub)">${c[1]}</div></div>`).join('')}
+        </div>
+        <div style="background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:12px">
+          <div style="font-size:13px;font-weight:700;margin-bottom:6px">⏱ 累计陪伴时长</div>
+          <div style="font-size:13px;color:var(--sub)">${fmtT(me.seconds)}　·　最长连续打卡 <b style="color:var(--text)">${me.max_streak}</b> 天</div>
+        </div>
+        <div style="background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px">
+          <div style="font-size:13px;font-weight:700;margin-bottom:8px">🏆 等级积分表</div>
+          <div style="font-size:11.5px;color:var(--sub);margin-bottom:8px">按使用天数、连续打卡、打开次数、查看与收藏综合计算；每天来看看，等级稳步升</div>
+          ${(levels.length?levels:[{min:0,name:'萌新'}]).map((x,i,arr)=>{
+            const hi=x.name===me.level;
+            return `<div style="display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:7px;${hi?'background:var(--panel2);border:1px solid var(--accent)':''}">
+              <span style="width:52px;font-weight:${hi?700:400};color:${hi?'var(--accent)':'var(--text)'}">${esc(x.name)}</span>
+              <span style="flex:1;height:6px;background:var(--panel2);border-radius:4px;overflow:hidden"><span style="display:block;height:100%;width:${Math.round((i+1)/arr.length*100)}%;background:var(--accent2)"></span></span>
+              <span style="font-size:11px;color:var(--sub);min-width:52px;text-align:right">${x.min} 分</span></div>`;
+          }).join('')}
+        </div>`;
+      B.innerHTML=html;
+    })();
+    return;
+  }
 
   if(state.tab==='general'){
     B.innerHTML=`
@@ -6940,6 +7440,18 @@ function _renderModal(){
   }
 
   if(state.tab==='cert'){
+    /* V8.1.22：证书修复是 Windows 本机证书库操作（PowerShell 装中级证书），网页版/APK 上不可用，
+       点「一键全部检测并安装」会在服务端挂起且进度永远 0/148 —— 这两端只显示说明，不渲染面板 */
+    const certDesktop = (location.protocol==='http:'||location.protocol==='https:')
+      ? /^(127\.0\.0\.1|localhost)$/i.test(location.hostname) : true;
+    if(!certDesktop){
+      B.innerHTML=`<div class="field"><div class="lb" style="font-size:14px">站点证书修复</div>
+        <div style="font-size:12.5px;color:var(--sub);line-height:1.9;padding:10px 2px">
+          证书修复需要操作<b>本机 Windows 证书库</b>，只在电脑客户端（EXE）里可用。<br>
+          网页版 / 手机版无需处理：<b>新闻采集已内置证书容错</b>，抓取出问题不会影响你正常看热榜。
+        </div></div>`;
+      return;
+    }
     B.innerHTML=`
       <div class="field" style="display:block;align-items:flex-start;padding-top:2px;border-bottom:0">
         <div class="lb" style="width:auto;font-size:14px">站点证书修复<div class="hint">抓取已内置证书容错，新闻采集不受影响；这里修的是浏览器等其它软件访问这些站点时的证书报错。下面列出检测到证书链异常的站点，可逐个处理，也可点「一键全部检测并安装」自动跑一遍（装入当前用户「中级证书颁发机构」，无需管理员权限）</div></div>
@@ -7028,7 +7540,8 @@ function _renderModal(){
           i++;
           certProg=`正在处理 ${i}/${hosts.length}：${h}`; paint();
           const b2=certBox.querySelector('#certAll');
-          if(b2){ b2.disabled=true; b2.textContent='批量处理中 '+(i-1)+'/'+hosts.length; }
+          /* V8.1.22：进度从 1/N 起算（之前 i-1 导致第一站时显示 0/N，用户以为卡死） */
+          if(b2){ b2.disabled=true; b2.textContent='批量处理中 '+i+'/'+hosts.length; }
           try{
             let r=await api('/api/cert/chain',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({host:h})});
             if(r&&r.items) certItems=r.items;
@@ -7334,8 +7847,10 @@ function _renderModal(){
         <input type="checkbox" id="ckAll"> 全选</label>
       <div style="display:flex;gap:6px;flex-wrap:wrap">
         <button class="mini" id="addSrc" title="新增一个自定义新闻源">＋ 新增新闻源</button>
+        <button class="mini" id="aiPromptSrc" title="复制一段提示词，发给 AI 智能体，让它把你想加的网站/名称整理成可直接导入的 JSON">🤖 让AI生成导入JSON</button>
         <button class="mini" id="expSrc">⬇ 导出源</button>
         <button class="mini" id="impSrc">⬆ 导入源</button>
+        <button class="mini" id="pasteSrc" title="把 AI 生成的 JSON 直接粘贴进来导入">📋 粘贴导入</button>
         <button class="mini danger" id="delSel">🗑 批量删除</button></div>
       <input type="file" id="impFile" accept=".json,application/json" class="hide">`;
     B.appendChild(bar);
@@ -7378,32 +7893,68 @@ function _renderModal(){
       setTimeout(()=>{ const b=$('#mBody')&&$('#mBody').querySelector('.addbox');
         if(b) b.scrollIntoView({block:'center',behavior:'smooth'}); },80);
     };
+    /* V8.1.19：一键复制「让 AI 生成可导入源 JSON」的提示词 */
+    bar.querySelector('#aiPromptSrc').onclick=()=>{
+      const prompt=`你是新闻源整理助手。我会给你一批「网站名称 + 网址」，请把它整理成「热榜助手」能直接导入的新闻源 JSON。
+
+【输出格式】只输出一个 JSON 数组，不要任何解释文字、不要 markdown 代码块。数组里每一项是一个对象，字段如下：
+- id：英文小写+数字的唯一标识，不能有空格和中文（例："my_finance_news"）。我给你的名称里若有中文，请用拼音或英文意译。
+- name：网站的中文显示名（用我给的原始名称）。
+- url：网站的列表页/首页网址（必须是能打开的热榜、新闻列表、文章列表页；不要给登录页、搜索结果空页、app 下载页）。保留我给的 https 原样。
+- cat：分类名，用逗号分隔，最多 4 个（例："财经,科技"）。从这些现有分类里挑最贴切的：综合、财经、科技、AI前沿、Skill榜、学术、国际、社会、体育、娱乐、游戏、汽车、房产、能源、医疗健康、教育、求职考试。不确定就填"综合"。
+- count：整数，抓取条数，默认 30。
+- parser：固定填 "auto"。
+- enabled：固定填 true。
+- note：一句话说明这个源是什么（20 字内）。
+- search：可选，站内搜索地址模板，用 {q} 代表关键词；没有就留空字符串 ""。
+
+【可接受的输入】我会用"名称 - 网址"或"名称：网址"一行一个的方式给你，也可能只给一堆网址。网址必须原样保留，不要改写、不要补全、不要编造。如果某个网址明显不是新闻列表页（比如是网盘、广告、域名售卖页），请跳过它并在 JSON 之前用一行注释说明，但注释不影响 JSON 本身。
+
+【一个完整的正确例子】
+[
+  {"id":"caixin_finance","name":"财新网·财经","url":"https://www.caixin.com/","cat":"财经","count":30,"parser":"auto","enabled":true,"note":"财新财经新闻","search":""},
+  {"id":"36kr_tech","name":"36氪·科技","url":"https://36kr.com/","cat":"科技,AI前沿","count":30,"parser":"auto","enabled":true,"note":"科技创投资讯","search":"https://36kr.com/search/articles/{q}"}
+]
+
+现在，以下是我要你整理成上面格式 JSON 的网站名称和网址：`;
+      copyText(prompt);
+      toast('已复制提示词：把它和你要加的网站名称+网址一起发给 AI，让它生成 JSON 后点「导入源」粘贴');
+    };
+    /* V8.1.19：导入逻辑抽成函数，文件导入 / AI粘贴导入 共用；解析前先剥离 AI 可能加的 ```json 代码块与注释 */
+    const applyImportJSON=(text)=>{
+      try{
+        let t=String(text||'').trim();
+        t=t.replace(/^```(?:json)?\s*/i,'').replace(/```\s*$/,'');
+        t=t.replace(/^[ \t]*\/\/.*$/gm,'');   // 去掉 // 注释行（AI 提示词允许它对个别网址加说明）
+        const raw=JSON.parse(t);
+        const list=Array.isArray(raw)?raw:(raw.sources||[]);
+        if(!Array.isArray(list)||!list.length) throw new Error('内容里没有源数据');
+        let over=0, added=0;
+        list.forEach(item=>{
+          if(!item||!item.url) return;
+          const s={id:item.id||('u'+Date.now().toString(36)+Math.random().toString(36).slice(2,6)),
+            name:item.name||'导入源', url:item.url, parser:item.parser||'auto',
+            sel:item.sel||{}, count:parseInt(item.count,10)||30,
+            enabled:item.enabled!==false, note:item.note||'导入源', search:item.search||'',
+            cat:(splitCat(item.cat).slice(0,4).join(',')||'综合')};
+          const i=state.cfg.sources.findIndex(x=>x.id===s.id);
+          if(i>=0){ state.cfg.sources[i]=s; over++; } else { state.cfg.sources.push(s); added++; track('src_add',''); }
+        });
+        saveCfg(); renderModal(); renderSidebar();
+        loadSources(state.cfg.sources.slice(-added), true);
+        render();
+        toast(`导入完成：新增 ${added} 个，覆盖 ${over} 个`);
+      }catch(err){ toast('导入失败：'+err.message); }
+    };
     bar.querySelector('#impSrc').onclick=()=>bar.querySelector('#impFile').click();
+    bar.querySelector('#pasteSrc').onclick=()=>{
+      const t=window.prompt('把 AI 生成的新闻源 JSON 粘贴到这里（可带 ```json 代码块）：');
+      if(t&&t.trim()) applyImportJSON(t);
+    };
     bar.querySelector('#impFile').onchange=e=>{
       const file=e.target.files[0]; if(!file) return;
       const fr=new FileReader();
-      fr.onload=()=>{
-        try{
-          const raw=JSON.parse(fr.result);
-          const list=Array.isArray(raw)?raw:(raw.sources||[]);
-          if(!Array.isArray(list)||!list.length) throw new Error('文件里没有源数据');
-          let over=0, added=0;
-          list.forEach(item=>{
-            if(!item||!item.url) return;
-            const s={id:item.id||('u'+Date.now().toString(36)+Math.random().toString(36).slice(2,6)),
-              name:item.name||'导入源', url:item.url, parser:item.parser||'auto',
-              sel:item.sel||{}, count:parseInt(item.count,10)||30,
-              enabled:item.enabled!==false, note:item.note||'导入源', search:item.search||'',
-              cat:(splitCat(item.cat).slice(0,4).join(',')||'综合')};
-            const i=state.cfg.sources.findIndex(x=>x.id===s.id);
-            if(i>=0){ state.cfg.sources[i]=s; over++; } else { state.cfg.sources.push(s); added++; }
-          });
-          saveCfg(); renderModal(); renderSidebar();
-          loadSources(state.cfg.sources.slice(-added), true);
-          render();
-          toast(`导入完成：新增 ${added} 个，覆盖 ${over} 个`);
-        }catch(err){ toast('导入失败：'+err.message); }
-      };
+      fr.onload=()=>applyImportJSON(fr.result);
       fr.readAsText(file,'utf-8');
       e.target.value='';
     };
@@ -7760,7 +8311,7 @@ function _renderModal(){
         if(!em.value.trim()||!pw.value){ toast('请填写邮箱和密码'); return; }
         const r=await api('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},
           body:JSON.stringify({email:em.value.trim(),password:pw.value})});
-        if(r.ok){ toast('登录成功'); await acctRefresh(); acctAskCloudCover(); renderModal(); }
+        if(r.ok){ toast('登录成功'); await acctRefresh(); acctAskCloudCover(true); renderModal(); }
         else toast(r.error||'登录失败');
       };
       B.querySelector('#lgGo').onclick=doLogin;
@@ -7807,7 +8358,13 @@ function _renderModal(){
         const r=await api('/api/auth/register',{method:'POST',headers:{'Content-Type':'application/json'},
           body:JSON.stringify({email:em.value.trim(),code:code.value.trim(),vid:A._vid||'',
                                password:p1.value,nickname:nk})});
-        if(r.ok){ toast('注册成功，已自动登录'); await acctRefresh(); acctAskCloudCover(); renderModal(); }
+        if(r.ok){ toast('注册成功，已自动登录'); await acctRefresh();
+          try{ const uid=(state.acct.user&&(state.acct.user.sub||state.acct.user.email))||'';
+            if(uid){ let h=0; for(let i=0;i<uid.length;i++) h=(h*31+uid.charCodeAt(i))>>>0;
+              fetch(TRACK_BASE+'/api/register-track',{method:'POST',headers:{'Content-Type':'application/json'},
+                body:JSON.stringify({uid:'u'+h, did:trackDid()}),keepalive:true}).catch(()=>{}); }
+          }catch(e){}
+          acctAskCloudCover(); renderModal(); }
         else toast(r.error||'注册失败');
       };
     }
@@ -7843,7 +8400,7 @@ function _renderModal(){
       };
     }
     /* V7.9.4：推广位只在作者（管理员）登录后出现在「账号」页；未登录 / 普通账号一律不渲染 */
-    if(A.logged && A.admin){ B.insertAdjacentHTML('beforeend', adSetBlock(S)); bindAdBlock(B,S); }
+    if(isOwnerUser() && A.admin){ B.insertAdjacentHTML('beforeend', adSetBlock(S)); bindAdBlock(B,S); }
   }
   /* ---------------- V8.1：我的关注 ---------------- */
   if(state.tab==='watch'){
@@ -7863,7 +8420,12 @@ function _renderModal(){
       <div style="font-size:12.5px;color:var(--sub);line-height:1.9;margin-bottom:10px">
         建「我的关注」清单：按关键词权重从<b>已抓到的标题</b>里自动过滤+置顶。
         清单建好后左侧分类条会出现 ⭐ 页签，点它只看命中内容；命中的标题会标出权重与命中词。
-        每天早上还会按清单自动生成「每日晨报」（在「AI 研究台」页签里配置与查看）。
+        每天早上还会按清单自动生成「每日晨报」（在「AI 科研」页签里配置与查看）。
+      </div>
+      <div style="background:var(--panel,#f7f7f9);border-left:3px solid var(--blue);border-radius:8px;padding:9px 12px;font-size:12.5px;line-height:1.9;margin-bottom:12px">
+        <b>关键词怎么填（3 步）：</b><br>
+        ① 点下面蓝色「＋ 添加关键词」按钮 → ② 在出现的输入框里打字（例如「房贷利率」，一行一个词，权重默认 3）→ ③ 点上方「保存清单」。
+        懒得想词的话，直接点右侧的研究模板可一次导入 10 个词。
       </div>
       <div class="field"><div class="lb">关注清单（可建多个，各自独立）</div>
         <div class="ctl" style="flex-wrap:wrap">
@@ -7885,7 +8447,7 @@ function _renderModal(){
         <div class="ctl" style="flex-wrap:wrap" id="wlCats">
           ${catsOnly().map(c=>`<button class="pill ${E.cats.indexOf(c)>=0?'on':''}" data-wcat="${esc(c)}" style="font-size:11.5px;padding:3px 10px">${esc(c)}</button>`).join('')}
         </div></div>
-      <div class="field"><div class="lb">关键词权重表<div class="hint">标题包含关键词即命中；权重 1~9，命中多条取总和，权重越高排得越靠前</div></div>
+      <div class="field"><div class="lb">关键词权重表<div class="hint">标题包含关键词即命中；权重 1~9，命中多条取总和，权重越高排得越靠前。<b>填完记得点上方「保存清单」才生效</b></div></div>
         <div id="wlKws" style="display:flex;flex-direction:column;gap:6px;margin-bottom:8px">
           ${E.kws.map((kw,i)=>`
           <div style="display:flex;align-items:center;gap:6px">
@@ -7895,10 +8457,10 @@ function _renderModal(){
               ${[1,2,3,4,5,6,7,8,9].map(w=>`<option value="${w}" ${(+kw.w||1)===w?'selected':''}>权重 ${w}</option>`).join('')}
             </select>
             <button class="mini" data-wdel="${i}" title="删除这一行" style="padding:3px 8px">✕</button>
-          </div>`).join('')||'<div style="font-size:12px;color:var(--sub)">还没有关键词，点下面「＋ 添加关键词」或导入模板。</div>'}
+          </div>`).join('')||'<div style="padding:14px;border:1px dashed var(--line,#ddd);border-radius:8px;font-size:12.5px;color:var(--sub);line-height:1.8"><b style="color:var(--text,#222)">这里还没有关键词</b><br>点下面的蓝色「＋ 添加关键词」按钮，会出现输入框供你填写；或点右侧的研究模板一键导入。</div>'}
         </div>
         <div class="ctl" style="flex-wrap:wrap">
-          <button class="pill" id="wlKwAdd">＋ 添加关键词</button>
+          <button class="pill primary" id="wlKwAdd">＋ 添加关键词</button>
           <span style="font-size:11px;color:var(--sub);align-self:center;margin-left:4px">快捷导入研究模板：</span>
           ${Object.keys(WL_TPL).map(t=>`<button class="pill" data-wtpl="${esc(t)}" style="font-size:11.5px;padding:3px 10px">${esc(t)}</button>`).join('')}
         </div></div>
@@ -7955,7 +8517,7 @@ function _renderModal(){
     function saveWl(){
       E.name=(E.name||'').trim().slice(0,24)||'我的关注';
       E.kws=E.kws.filter(x=>x.k&&String(x.k).trim());
-      if(!E.kws.length){ state._wlEdit=E; renderModal(); toast('至少要有一个关键词'); return false; }
+      if(!E.kws.length){ state._wlEdit=E; renderModal(); toast('请点「＋ 添加关键词」填写至少一个词，或点研究模板导入'); return false; }
       const arr=watchAllLists().slice();
       const i=arr.findIndex(x=>x.id===E.id);
       if(i>=0) arr[i]=JSON.parse(JSON.stringify(E)); else arr.push(JSON.parse(JSON.stringify(E)));
@@ -7979,6 +8541,11 @@ function _renderModal(){
     };
     const pv=B.querySelector('#wlPreview');
     if(pv) pv.onclick=()=>{
+      if(!(E.kws||[]).filter(x=>x.k&&String(x.k).trim()).length){
+        const msg=B.querySelector('#wlMsg');
+        if(msg) msg.innerHTML='<span style="color:#e04438">还没填关键词：点上面「＋ 添加关键词」输入，或点研究模板导入</span>';
+        return;
+      }
       let total=0;
       watchScopeSources(E).forEach(s=>{
         const d=state.data[s.id]||{};
@@ -7990,22 +8557,18 @@ function _renderModal(){
     return;
   }
 
-  /* ---------------- V8.1：AI 研究台 ---------------- */
+  /* ---------------- V8.1：AI 科研 ---------------- */
   if(state.tab==='ai'){
     const S2=state.cfg.settings;
     const dir0=String(S2.researchDir||'');
     B.innerHTML=`
       <div style="font-size:12.5px;color:var(--sub);line-height:1.9;margin-bottom:10px">
-        左侧导航的 <b>「AI 研究台」</b> 是独立于热榜的科研工作区，里面分四块：
+        左侧导航的 <b>「AI 科研」</b> 是独立于热榜的科研工作区，里面分四块：
         <b>每日晨报</b>（按 5 个研究方向分组，12 条以内，可点原文）、<b>每周综述</b>（主线议题 + 可选 AI 选题提示）、
         <b>线索库</b>（打分入池、去重合并、专题池、收藏备注）、<b>新闻词库</b>（系统按你的研究方向自动配词、阈值按“每天几条”自动校准 + 全局排除词）。
         每建一个新闻词库分类，左侧「我的研究分类」就会多一个分类。LLM 可选：不填 Key，前三块照常工作。
       </div>
-      <div class="field"><div class="lb">科研线索库（AI 研究台）<div class="hint">与热榜物理隔离：热榜的杂新闻不会进线索池；线索只按你的研究方向入库</div></div>
-        <div class="ctl" style="flex-wrap:wrap;gap:8px;align-items:center">
-          <button class="pill" id="aiOpenLab">打开 AI 研究台</button>
-          <button class="pill" id="aiLabMine">立即匹配</button>
-        </div>
+      <div class="field"><div class="lb">科研线索库（AI 科研）<div class="hint">热榜的杂新闻不会进线索池；线索只按你的研究方向入库。点左侧「AI科研」进入工作台。</div></div>
         <div class="ctl" style="flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px">
           <span style="flex:0 0 88px;font-size:12.5px;color:var(--text)">后台自动匹配</span>
           <button class="pill ${S2.labEnabled!==false?'on':''}" data-k="labEnabled" data-v="1">开启（推荐）</button>
@@ -8021,7 +8584,7 @@ function _renderModal(){
             </select> 个核心词</span>
         </div>
         <div class="hint" style="margin-top:6px">热榜里几乎不会出现「家庭金融」这类学术词，只靠缓存挖掘晨报会长期空白；开启后按词库核心词定向检索新闻，命中同样过清洗、排除词、6 分阈值才入池。</div></div>
-      <div class="field"><div class="lb">期刊库通道<div class="hint">把「经济期刊」分类下的国内外期刊也接进线索库（与选题雷达同一份期刊清单）</div></div>
+      <div class="field"><div class="lb">期刊库通道<div class="hint">把「经济期刊」分类下的国内外期刊也接进线索库（与相关期刊同一份期刊清单）</div></div>
         <div class="ctl" style="flex-wrap:wrap;gap:8px;align-items:center">
           <span style="flex:0 0 88px;font-size:12.5px;color:var(--text)">期刊接入</span>
           <button class="pill ${S2.labJournals!==false?'on':''}" data-k="labJournals" data-v="1">开启（推荐）</button>
@@ -8034,7 +8597,7 @@ function _renderModal(){
           </select>
           <span style="font-size:11.5px;color:var(--sub)">上次抓取：${esc(String(S2.labJournalLast||'—'))}${S2.labJournalStat?('｜'+esc(S2.labJournalStat)):''}</span>
         </div>
-        <div class="hint" style="margin-top:6px">新刊目录一周才更新一次，日推只是天天看同一批标题；周推结果在「选题雷达 · 周期速览」按主题看。</div></div>
+        <div class="hint" style="margin-top:6px">新刊目录一周才更新一次，日推只是天天看同一批标题；周推结果在「相关期刊 · 周期速览」按主题看。</div></div>
       <div class="field"><div class="lb">每日科研简报<div class="hint">到点自动生成（软件开着即可）；打开软件时如果当天简报已生成，会轻提醒一次</div></div>
         <div class="ctl" style="flex-wrap:wrap;gap:8px;align-items:center">
           <span style="flex:0 0 88px;font-size:12.5px;color:var(--text)">生成时间</span>
@@ -8164,8 +8727,10 @@ function _renderModal(){
           <button class="pill" id="aiRunM">立即生成今日晨报</button>
           <button class="pill" id="aiRunW">立即生成本周综述</button>
           <span id="aiRunMsg" style="font-size:12px;color:var(--sub)"></span></div></div>
-      <div class="field"><div class="lb">历史报告<div class="hint">「查看」在弹窗/新页面里打开；「打开」用系统默认程序（仅桌面版）</div></div>
-        <div id="aiReports" style="font-size:12.5px"><span style="color:var(--sub)">加载中…</span></div></div>
+      <div class="field" style="margin:0"><details class="setGrp" id="grpReports"><summary style="cursor:pointer;font-size:13px">📂 历史报告（点开查看 / 删除）<span style="font-size:11px;color:var(--sub);font-weight:400" id="aiReportsN"></span></summary>
+        <div style="font-size:11.5px;color:var(--sub);margin:4px 0 6px">「查看」在弹窗/新页面里打开；「打开」用系统默认程序（仅桌面版）。默认折叠，避免报告多时刷屏。</div>
+        <div id="aiReports" style="font-size:12.5px"><span style="color:var(--sub)">加载中…</span></div>
+      </details></div>
       <div class="field"><div class="lb">研究工作台目录<div class="hint">日报 / 周报 / 线索库 都存这里，目录里有 README 说明字段含义；改路径后点别处即保存</div></div>
         <div class="ctl"><input id="aiDir" class="url" style="flex:1;min-width:220px;font-size:12px" value="${esc(dir0)}" placeholder="留空 = 默认在软件数据目录下「研究工作台」" spellcheck="false">
           <button class="pill" id="aiDirOpen">打开目录</button>
@@ -8179,15 +8744,7 @@ function _renderModal(){
           · <b>隐私</b>：发送范围见 E 组（默认只发标题+摘要）；不想上传就不填 Key，纯本地规则照常工作。
         </div></details>
     `;
-    /* V8.1.0：科研线索库设置 */
-    const _ol=B.querySelector('#aiOpenLab');
-    if(_ol) _ol.onclick=()=>{ closeModal(); state.view='lab'; LAB.tab='leads'; render(); };
-    const _lm=B.querySelector('#aiLabMine');
-    if(_lm) _lm.onclick=async()=>{
-      _lm.textContent='匹配中…';
-      closeModal();          /* V8.0.27：复用线索库的 job 版 labMine（后台子进程，完成自动提示） */
-      await labMine();
-    };
+    /* V8.1.0：科研线索库设置（V8.1.19：打开/立即匹配两按钮按用户要求从设置页移除，入口改到左侧「AI科研」） */
     const _lt=B.querySelector('#aiLabTime');
     if(_lt) _lt.onchange=()=>{ if(/^\d{1,2}:\d{2}$/.test(_lt.value)) setS('labBriefTime', _lt.value); };
     /* 定时任务 UI */
@@ -8239,21 +8796,41 @@ function _renderModal(){
         api('/api/reports/list?kind=morning'), api('/api/reports/list?kind=weekly')
       ]).then(([m,w])=>{
         const box=B.querySelector('#aiReports'); if(!box) return;
-        const row=(r,kind)=>`<div style="display:flex;align-items:center;gap:8px;padding:4px 0;border-bottom:1px dashed var(--line,#eee)">
-          <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.file)}</span>
+        const mi=((m&&m.items)||[]), wi=((w&&w.items)||[]);
+        const total=mi.length+wi.length;
+        const cnt=B.querySelector('#aiReportsN'); if(cnt) cnt.textContent=total?('（'+total+' 份）'):'';
+        const row=(r,kind)=>`<div style="display:flex;align-items:center;gap:6px;padding:4px 0;border-bottom:1px dashed var(--line,#eee)">
+          <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(r.file)}">${esc(r.file)}</span>
           <button class="mini" data-view="${encodeURIComponent(r.path||'')}" data-kind="${kind}">查看</button>
-          <button class="mini" data-open="${encodeURIComponent(r.path||'')}" data-kind="${kind}">打开</button></div>`;
-        const secs=[['📰 晨报',m],['📊 周综述',w]].map(([t,r])=>{
-          const its=(r&&r.items)||[];
-          return '<div style="margin:4px 0 10px"><b style="font-size:12.5px">'+t+'</b>'+
-            (its.length?its.map(x=>row(x,r.dir&&r.dir.indexOf('周')>=0?'weekly':'morning')).join(''):'<div style="color:var(--sub);font-size:12px">还没有生成过</div>')+'</div>';
-        }).join('');
-        box.innerHTML=secs;
+          <button class="mini" data-open="${encodeURIComponent(r.path||'')}" data-kind="${kind}" title="用系统默认程序打开（仅桌面版）">打开</button>
+          <button class="mini danger" data-del="${encodeURIComponent(r.path||'')}" data-kind="${kind}" title="删除这份报告">✕</button></div>`;
+        const mdir=((m&&m.dir)||''), wdir=((w&&w.dir)||'');
+        const sec=(t,r,kind)=>'<div style="margin:4px 0 10px"><div style="display:flex;align-items:center;gap:8px"><b style="font-size:12.5px">'+t+'</b>'+
+          (r.length?`<button class="mini danger" data-delall="${kind}">全删</button>`:'')+'</div>'+
+          (r.length?r.map(x=>row(x,kind)).join(''):'<div style="color:var(--sub);font-size:12px">还没有生成过</div>')+'</div>';
+        box.innerHTML=sec('📰 晨报',mi,'morning')+sec('📊 周综述',wi,'weekly');
         box.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{
           openReportOverlay(decodeURIComponent(b.dataset.view), b.dataset.kind==='weekly'?'周综述':'晨报');
         });
         box.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>{
           api('/api/reports/open?path='+b.dataset.open).then(r=>{ if(!r.ok) toast(r.error||'打不开'); });
+        });
+        /* V8.1.19：单条删除 / 全删 */
+        const doDel=(paths,kind,all)=>{
+          api('/api/reports/del',{method:'POST',headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({paths:paths,kind:kind,all:!!all})}).then(r=>{
+            toast(r.ok?('已删除 '+(r.deleted||0)+' 份'):(r.error||'删除失败'));
+            loadReports();
+          }).catch(()=>toast('删除失败：服务无响应'));
+        };
+        box.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{
+          const p=decodeURIComponent(b.dataset.del);
+          if(!confirm('确定删除这份报告？删除后不可恢复。')) return;
+          doDel([p],b.dataset.kind,false);
+        });
+        box.querySelectorAll('[data-delall]').forEach(b=>b.onclick=()=>{
+          if(!confirm('确定删除该分类下全部报告？删除后不可恢复。')) return;
+          doDel([],b.dataset.delall,true);
         });
       }).catch(()=>{
         const box=B.querySelector('#aiReports');
@@ -8562,7 +9139,7 @@ function _renderModal(){
         · ${k('外观')}：主题、配色、字号、字体、背景图；<br>
         · ${k('新闻源')}：搜索框（输一个字就能筛源）、开关、条数、改地址、${k('校对提取规则')}、分类管理、新增源；<br>
         · ${k('我的关注')}：多清单关键词权重过滤（详见下方「我的关注」章节）；<br>
-        · ${k('AI 研究台')}：晨报/周综述定时任务、LLM 接口配置（详见下方「AI 研究台」章节）；<br>
+        · ${k('AI 科研')}：晨报/周综述定时任务、LLM 接口配置（详见下方「AI 科研」章节）；<br>
         · ${k('账号')}：登录 / 注册 / 找回密码，云端同步（可选）；<br>
         · ${k('建议')}：提交使用建议；<br>
         · ${k('关于')}：版本、更新下载、打赏。`)}
@@ -8600,20 +9177,20 @@ function _renderModal(){
         · ${k('模板')}：内置 家庭金融 / 养老金融 / 住房财富 / 宏观政策 四套研究模板，一键导入再微调；<br>
         · ${k('使用')}：保存后顶部/侧栏出现 ⭐ 页签，点它即可；命中的标题会标出「⚡权重 · 命中词」，关键词在标题里高亮；<br>
         · ${k('多个清单')}：最多 20 个，每个清单独立页签；也可拖动排序、在 设置 → 我的关注 里停用/删除。`)}
-      ${sec('🔬','AI 研究台：给科研用的线索库（重点）',`左侧导航 ${k('AI研究台')} 是独立于热榜的科研工作区，脏数据进不来：<br>
+      ${sec('🔬','AI 科研：给科研用的线索库（重点）',`左侧导航 ${k('AI科研')} 是独立于热榜的科研工作区，脏数据进不来：<br>
         · ${k('每日晨报')}：晚间（默认 20:00）自动生成，按 5 个研究方向分组、只留 12 条以内，每条一句核心信息 + 原文链接；<br>
         · ${k('每周综述')}：按主题聚合本周线索，给出「本周主线议题」，配了 Key 还能附 AI 选题提示；<br>
         · ${k('线索库')}：所有达到阈值的线索（去重合并后）按主题分组；支持只看重点、按指标筛（储蓄率/住房资产占比/参保率…）、专题池、收藏备注、库内检索、链接巡检；<br>
         · ${k('新闻词库')}：内置 5 套方向词库（家庭金融 / 行为金融 / 养老金融 / 住房财富 / 养老保障），词表由系统生成与回放，可自己改词、加分类；<br>
         · ${k('排除词')}：楼盘、开盘、房企、土拍、城投等 24 个词直接拦截（企业端新闻不是家庭金融研究）；特例：同时含「住房财富/房产财富效应」与「房价」时放行；<br>
         · ${k('去重')}：同一事件多家媒体转发自动合并，卡片上「同题 N 源」可展开看全部来源与日期，重复的不再刷屏；<br>
-        · ${k('定向检索')}：热榜里几乎没有「家庭金融」「住房财富效应」这类词，所以每次匹配会额外按你词库里的强核心词去新闻检索一轮（默认每个方向 3 个词），命中的标题同样要过清洗、排除词、去重、6 分阈值才进池；这一项可在 设置 → AI 研究台 或线索库工具栏一键开关；<br>
+        · ${k('定向检索')}：热榜里几乎没有「家庭金融」「住房财富效应」这类词，所以每次匹配会额外按你词库里的强核心词去新闻检索一轮（默认每个方向 3 个词），命中的标题同样要过清洗、排除词、去重、6 分阈值才进池；这一项可在 设置 → AI 科研 或线索库工具栏一键开关；<br>
         · ${k('分类从哪来')}：在「规则配置 · 新闻词库」每建一个分类，左侧「我的研究分类」自动多一项，点它只看这个方向；<br>
-        · ${k('推送')}：软件开着时到点生成简报，打开软件若当天简报已生成会轻提醒一次；不想提醒可在 设置 → AI 研究台 关掉；<br>
+        · ${k('推送')}：软件开着时到点生成简报，打开软件若当天简报已生成会轻提醒一次；不想提醒可在 设置 → AI 科研 关掉；<br>
         · ${k('已读/未读')}：卡片标题前的小圆点是「未读」，点过标题或「原文」后变绿勾；工具栏「未读」可只看没看过的；<br>
         · ${k('期刊检索')}：除新闻检索外，还会按「家庭经济 / 行为经济 / 养老金融 / 住房财富 / 养老保障体系」在 SciEngine 期刊库检索论文（标题或关键词命中才收）；<br>
         · ${k('分类颜色')}：左侧每个研究分类、每个专题都有自己的彩色方块，颜色用完自动循环，方便一眼区分；<br>
-        · ${k('选题雷达（新增）')}：AI 研究台里的「期刊慢流」，与新闻快流物理隔离。含 <b>文献流</b>（题目/刊名等级/三元组/DOI）、<b>学术词库</b>（5 个主题 × 中英核心词/拓展词，阈值自动校准）、<b>变量对规则</b>（变量对 × 数据源/方法 × 情境样本）、<b>期刊源</b>（26 本推荐刊：JMCB、RIW、JEI、财贸经济、统计研究、经济学动态、JEPS、JBF、JBEE、JEBO、JPEF、社会保障研究、社会保障评论、保险研究、人口研究、JHE、REE、RSUE、Review of Finance、数量经济技术经济研究、JPopE、Demography、SSB、中国人口科学、劳动经济研究、J Health Econ）、<b>缺口雷达</b>（变量对频次 × 情境稀缺度）、<b>对照表</b>（同一议题的学界概念 vs 现实政策）、<b>调试台</b>、<b>周速览</b>；<br>
+        · ${k('相关期刊（新增）')}：AI 科研里的「期刊慢流」，与新闻快流物理隔离。含 <b>文献流</b>（题目/刊名等级/三元组/DOI）、<b>学术词库</b>（5 个主题 × 中英核心词/拓展词，阈值自动校准）、<b>变量对规则</b>（变量对 × 数据源/方法 × 情境样本）、<b>期刊源</b>（26 本推荐刊：JMCB、RIW、JEI、财贸经济、统计研究、经济学动态、JEPS、JBF、JBEE、JEBO、JPEF、社会保障研究、社会保障评论、保险研究、人口研究、JHE、REE、RSUE、Review of Finance、数量经济技术经济研究、JPopE、Demography、SSB、中国人口科学、劳动经济研究、J Health Econ）、<b>方向缺口</b>（变量对频次 × 情境稀缺度）、<b>对照表</b>（同一议题的学界概念 vs 现实政策）、<b>调试台</b>、<b>周速览</b>；<br>
         · ${k('雷达规则必须先验证')}：词库/正则改完点「验证并保存」，后端会逐条编译正则、拦截嵌套量词、用 5 条样例真跑一遍打分；全部通过才写盘，不通过就保持原规则，不会把匹配跑卡；每次保存留 8 个历史版本可回滚；<br>
         · ${k('自建雷达分类')}：「学术词库」里点「＋ 新建分类目标」，写自己的主题词和正则，验证通过后即生效（未来可给不同科研方向各建一套）；<br>
         · ${k('数据位置')}：研究工作台/科研线索库/lab.db（SQLite，与热榜缓存物理隔离），日报/周报另存 HTML；雷达规则存同目录 radar.json（可备份）。`)}
@@ -8651,7 +9228,7 @@ function _renderModal(){
         <div style="height:1px;background:var(--line);margin:16px 0 12px"></div>
         <b>🌐 网页版（手机 / 平板 / 任意电脑都能用）</b>
         <div style="font-size:12.5px;color:var(--sub);margin:6px 0 8px">点一下地址即自动复制并跳转，可直接分享给朋友</div>
-        <div class="ad-qv" id="webAddr" style="display:inline-block;margin-bottom:10px">https://rebang-web.app.workbuddy.host/?sharecode=2SURQEZFNL</div>
+        <div class="ad-qv" id="webAddr" style="display:inline-block;margin-bottom:10px">https://rebang.nvd.de5.net/</div>
         <div style="height:1px;background:var(--line);margin:16px 0 12px"></div>
         <b>⬇ 软件更新</b>
         <div style="font-size:12.5px;color:var(--sub);margin:6px 0 8px">最新版本请在以下网盘下载（蓝奏云会自动复制提取码并打开浏览器）</div>
@@ -8749,7 +9326,7 @@ function openRadarTitles(){
       <b style="font-size:14.5px">📁 期刊题目缓存 <span id="rtMeta" style="font-weight:400;font-size:12px;color:var(--sub)">读取中…</span></b>
       <button class="mini" id="rtX" style="padding:2px 10px">✕ 关闭</button></div>
     <div style="overflow:auto;padding:12px 16px;font-size:12.5px;line-height:1.7">
-      <div style="color:var(--sub);margin-bottom:8px">选题雷达从期刊抓到的<b>所有题目</b>（含未通过打分阈值、未入池的）都会自动存到下面的本机目录，一行一条 JSON，方便你以后拿题目做别的分析。</div>
+      <div style="color:var(--sub);margin-bottom:8px">相关期刊从期刊抓到的<b>所有题目</b>（含未通过打分阈值、未入池的）都会自动存到下面的本机目录，一行一条 JSON，方便你以后拿题目做别的分析。</div>
       <div id="rtStat" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px"></div>
       <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
         <input id="rtDir" class="url" spellcheck="false" style="flex:1 1 100%;min-width:0;font-size:12px" value="读取中…">
@@ -8935,6 +9512,7 @@ $('#navLab').onclick=()=>{ state.view='lab'; renderSidebar(); render(); };
 $('#navExam').onclick=()=>{ state.view='exam'; renderSidebar(); render(); };
 $('#navFav').onclick=()=>{ state.view='fav'; renderSidebar(); render(); };
 $('#navHist').onclick=()=>{ state.view='hist'; renderSidebar(); render(); };
+$('#navData').onclick=()=>{ state.view='data'; track('cat','数据'); renderSidebar(); render(); };
 $('#btnRefresh').onclick=()=>refreshAll(true);
 
 document.addEventListener('keydown',e=>{
@@ -9005,6 +9583,17 @@ function isMobileUA(){
   const ua=navigator.userAgent||'';
   return /Android|iPhone|iPod|iPad|Mobile|HarmonyOS|OpenHarmony/i.test(ua);
 }
+/* V8.1.19：网页版按浏览器 UA 精确识别 Android / iPhone，给 body 打标记。
+   这两类在浏览器里打开网页版时，走和 APK 一致的手机排版（body.rb-m）。
+   APK 壳（WebView）有自己的 shell.js/css，另行处理，不在本函数职责内。 */
+function uaKind(){
+  const ua=navigator.userAgent||'';
+  if(/Android|HarmonyOS|OpenHarmony/i.test(ua)) return 'android';
+  if(/iPhone|iPod/i.test(ua)) return 'iphone';
+  if(/iPad/i.test(ua)) return 'ipad';
+  if(/Mobile/i.test(ua)) return 'mobile';
+  return '';
+}
 function openSideM(){ const sb=$('#sidebar'); if(sb) sb.classList.add('open'); document.body.classList.add('rbSide'); }
 function closeSideM(){ const sb=$('#sidebar'); if(sb) sb.classList.remove('open'); document.body.classList.remove('rbSide'); }
 function toggleSideM(){ document.body.classList.contains('rbSide')?closeSideM():openSideM(); }
@@ -9027,6 +9616,10 @@ function initMobileView(){
   if(isApkShell()) return;
   if(!isMobileUA()) return;
   document.body.classList.add('rb-m');
+  /* V8.1.19：记录 UA 类别（android / iphone / ipad / mobile），便于按机型微调；
+     Android、iPhone 明确要求与 APK 类似排版，统一走上面的 rb-m。 */
+  const _uk=uaKind();
+  if(_uk) document.body.classList.add('ua-'+_uk);
   const tb=document.querySelector('.topbar'); if(!tb) return;
   /* 1) 视图切换只留图标 */
   const seg=$('#segLayout');
@@ -9079,6 +9672,28 @@ function initMobileView(){
 }
 initMobileView();
 
+/* V8.1.21：网页版秒开——先用上次保存的配置/新闻快照把首屏画出来（0 网络等待），
+   真实配置返回后再重绘。打开过一次的设备，第二次进来直接秒显示。 */
+try{
+  const _bs=JSON.parse(localStorage.getItem('hb_cfg_snap')||'null');
+  if(_bs&&_bs.cfg&&_bs.cfg.settings){
+    state.cfg=_bs.cfg;
+    if(!window.__REBANG_DESKTOP__){
+      const _ls=localSourcesGet(); if(_ls) state.cfg.sources=_ls;
+      state.favs=localFavsGet(); state.hist=localHistGet();
+    }else{ state.favs=_bs.cfg.favorites||[]; state.hist=_bs.cfg.history||[]; }
+    refreshCats(); applyLook(); renderCats(); renderSidebar(); render();
+    const _ns=loadSnap();
+    if(_ns&&_ns.d){
+      Object.keys(_ns.d).forEach(k=>{
+        const cur=state.data[k]||{};
+        if(!(cur.items||[]).length && _ns.d[k]&&(_ns.d[k].items||[]).length) state.data[k]=_ns.d[k];
+      });
+      document.documentElement.setAttribute('data-snap','1');
+    }
+  }
+}catch(_e){}
+
 api('/api/config').then(cfg=>{
   /* M9.2：页面被缓存（APK 的 WebView / 浏览器旧标签）时，服务端版本更高就强制刷新一次。
      之前用户遇到的「侧边栏没隐藏分类、设置里只有 13 个分类、综合源数暴涨」都是旧页面造成的。 */
@@ -9091,7 +9706,32 @@ api('/api/config').then(cfg=>{
       location.replace(_u); return;
     }
   }catch(e){}
-  state.cfg=cfg; state.favs=cfg.favorites||[]; state.hist=cfg.history||[];
+  state.cfg=cfg;
+  /* V8.1.28：网页/APK 的个人数据只在本机；公共基线不再替谁存收藏/浏览记录/源清单。 */
+  if(!window.__REBANG_DESKTOP__){
+    /* 一次性迁移：旧版被共享配置污染的本机分类/隐藏/源清单，回到公共基线；
+       以后用户自己的改动才写本机 localStorage，互不影响。 */
+    try{
+      if(!localStorage.getItem('hb_v128_isolate')){
+        localStorage.setItem('hb_v128_isolate','1');
+        localStorage.removeItem('hb_src_local');
+        /* 老版本收藏/记录存在共享配置里，迁移时各端各自拷一份到本机（之后互不写回） */
+        if(!localStorage.getItem('hb_favs_local') && (cfg.favorites||[]).length) localFavsPut(cfg.favorites);
+        if(!localStorage.getItem('hb_hist_local') && (cfg.history||[]).length) localHistPut(cfg.history);
+        const _old=JSON.parse(localStorage.getItem('hb_cfg_local')||'null');
+        if(_old&&typeof _old==='object'){
+          _old.cats=(cfg.settings.cats||[]).slice();
+          _old.hideCats=(cfg.settings.hideCats||[]).slice();
+          _old.unhideCats=(cfg.settings.unhideCats||[]).slice();
+          localStorage.setItem('hb_cfg_local',JSON.stringify(_old));
+        }
+      }
+    }catch(e){}
+    state.favs=localFavsGet(); state.hist=localHistGet();
+    const _lsrc=localSourcesGet(); if(_lsrc) state.cfg.sources=_lsrc;
+  }else{
+    state.favs=cfg.favorites||[]; state.hist=cfg.history||[];
+  }
   /* V7.9.3：本机设置习惯优先（网页版/云端实例重启后服务端配置可能回默认，本地这份兜住）
      V8.0.1 修正：本机那份是旧版留下的（比如 hideCats 还是空的/旧的 15 个）时，会把服务端
      迁移好的「默认隐藏 17 分类」覆盖掉 —— 表现就是侧边栏又冒出那 17 个分类。
@@ -9116,6 +9756,19 @@ api('/api/config').then(cfg=>{
       state._hideFix=true;
     }
   }catch(e){}
+  /* V8.1.28：网页/APK 的「初次打开」直接使用服务端公共基线（= 作者 EXE 的 404 源/270 启用/
+     8 个已隐藏分类 + 35 个分类顺序），不再用前端旧常量 FIRST_OPEN_HIDDEN 顶掉基线。
+     用户之后任何改源/隐藏/排序只写本机 localStorage，不会再写共享服务端。 */
+  try{
+    const _isDesktop=!!window.__REBANG_DESKTOP__;
+    if(!_isDesktop && !localStorage.getItem('hb_cfg_local')){
+      const st=state.cfg.settings||{};
+      st.cats=(Array.isArray(cfg.settings.cats)&&cfg.settings.cats.length)?cfg.settings.cats.slice():DEFAULT_CAT_ORDER.slice();
+      st.hideCats=Array.isArray(cfg.settings.hideCats)?cfg.settings.hideCats.slice():FIRST_OPEN_HIDDEN.slice();
+      st.unhideCats=Array.isArray(cfg.settings.unhideCats)?cfg.settings.unhideCats.slice()
+        :DEFAULT_CAT_ORDER.filter(c=>FIRST_OPEN_HIDDEN.indexOf(c)<0);
+    }
+  }catch(e){}
   /* V8.0.0：exe / 网页版「初次打开」默认值（APK 壳不套用这批默认，保持原样）
      判据：本机没保存过设置（hb_cfg_local 不存在）+ 不在 APK 里（RebangNative 是 APK 注入的接口） */
   try{
@@ -9131,6 +9784,8 @@ api('/api/config').then(cfg=>{
       });
     }
   }catch(e){}
+  /* V8.1.21：把合并后的最终配置落一份快照（含隐藏分类/本机习惯），供下次打开秒渲染首屏 */
+  try{ localStorage.setItem('hb_cfg_snap',JSON.stringify({t:Date.now(),cfg:state.cfg})); }catch(e){}
   refreshCats();   // V6.2 分类以用户配置为准
   if(state._hideFix){ state._hideFix=false; try{ saveCfg(); }catch(e){} }   // V8.0.1：把合并后的隐藏清单写回
   /* V8.0.8：在线翻译引擎（谷歌/百度/有道）已移除，只保留本机离线模型；不再回填在线密钥 */
@@ -9186,6 +9841,8 @@ api('/api/config').then(cfg=>{
       setTimeout(()=>toast('第一次用？右上角 ⚙ 设置 → 使用指导 有完整说明'),1400);
     }
   }catch(e){}
+  /* 页面与服务都就绪后再记一次「打开」，避免脚本过早请求被浏览器丢弃。 */
+  setTimeout(()=>track('open',''),50);
   /* M8.0：启动时恢复登录状态（refresh_token 自动续期）；已登录且云端有配置 → 询问是否覆盖本地 */
   acctRefresh().then(()=>acctAskCloudCover());
   /* V7.9.4：推广位内容以作者发布为准（桌面版也走中心服务器，作者改一次全员更新） */

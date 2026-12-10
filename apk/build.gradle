@@ -1,0 +1,29 @@
+// 热榜助手 安卓版 · WebView 壳构建脚本（纯 Java，无第三方依赖，无需 AndroidX）
+// Android Studio 用法：新建 No Activity / Empty Views Activity 工程（包名 com.qidu.rebang），
+// 用本文件覆盖 app/build.gradle，把 index.html 放进 app/src/main/assets/，
+// MainActivity.java、AndroidManifest.xml 覆盖对应文件，直接 Build APK 即可。
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.qidu.rebang'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.qidu.rebang"
+        minSdk 23
+        targetSdk 34
+        versionCode 80130
+        versionName "8.1.30"
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}

@@ -19,6 +19,21 @@
 
 ---
 
+## 📷 界面预览
+
+| 总览看板（V8.1.30 清爽信息流） | GitHub 技能周上升榜 |
+| --- | --- |
+| ![总览看板](screenshots/01-home.png) | ![GitHub 技能周上升榜](screenshots/02-github-skills.png) |
+
+| 职业考试模块 | AI 科研页 |
+| --- | --- |
+| ![职业考试模块](screenshots/03-career-exam.png) | ![AI 科研页](screenshots/04-ai-research.png) |
+
+### 科研线索库 · 缺口方向分析
+![缺口方向分析](screenshots/05-gap-analysis.png)
+
+---
+
 ## ✨ 功能特性
 
 ### 📰 热榜聚合

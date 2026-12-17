@@ -34,6 +34,13 @@ if os.path.isdir(_mdir):
 # M8.1.8：彩色图标随包携带（任务栏/托盘用），避免 --app 窗口回退成默认地球图标
 _icon_datas = [(os.path.join(SPECPATH, f), ".") for f in
                ("icon-192.png", "icon-512.png", "icon.ico") if os.path.exists(os.path.join(SPECPATH, f))]
+_seed_datas = [(os.path.join(SPECPATH, f), ".") for f in
+               ("seed_topics_v4.json", "topic_bank_v4.1.json", "gap.csv") if os.path.exists(os.path.join(SPECPATH, f))]
+
+# V5.3：预置素材包（用户下载的 11 份 md）随 EXE 打包，便于浏览/下载
+_pack_dir = os.path.join(SPECPATH, "material_packs")
+_pack_datas = [(os.path.join(_pack_dir, f), "material_packs")
+               for f in os.listdir(_pack_dir) if f.lower().endswith(".md")] if os.path.isdir(_pack_dir) else []
 
 # V8.1.28：下载中心已移除，不再打包 yt-dlp / FFmpeg / download_service。
 
@@ -41,8 +48,8 @@ a = Analysis(
     ['app2.py', 'ui_embed.py'],
     pathex=[p for p in os.environ.get("PYTHONPATH", "").split(os.pathsep) if p],
     binaries=_sp_libs + _sh_libs,
-    datas=_sh_datas + _icon_datas,
-    hiddenimports=["ctranslate2", "sentencepiece", "numpy", "sherpa_onnx"],
+    datas=_sh_datas + _icon_datas + _seed_datas + _pack_datas,
+    hiddenimports=["ctranslate2", "sentencepiece", "numpy", "sherpa_onnx", "lab_v31", "lab_v41", "lab_v50", "lab_v52", "lab_v53", "nsfc", "litmeta", "research_scope"],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
@@ -62,7 +69,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name='热榜助手V8.1.30',
+    name='热榜助手V8.1.41',
     icon='ic_launcher.ico',   # M8.1：与 APK 端同源图标
     version='version_info.txt',   # V8.0.4：exe 属性里的版本号
     debug=False,

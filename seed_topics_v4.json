@@ -1,0 +1,276 @@
+{
+  "schema": "rebang.seed_topics/v4",
+  "generated_at": "2026-12-16",
+  "note": "v4.0 人工种子选题。anchors 均为待核实(to_verify)，不得直接标 cert_reality=1；data_status=apply 表示字段/年份需按当年问卷与申请通道核对。导入用 upsert，seed_version 相同且用户已人工修改(human_edited=1)的行不得覆盖。",
+  "topics": [
+    {
+      "seed_id": "T1-ltc-bed-supply",
+      "title": "长期护理保险支付扩围是否拉动了养老护理服务供给——基于试点城市的多期DID",
+      "research_question": "长护险试点降低了失能家庭的支付约束，是否进而引致试点城市养老机构床位、护理人员与入住率上升？供给响应在不同财政能力与老龄化程度城市间是否异质？",
+      "var_a": "长期护理保险扩围",
+      "var_b": "养老机构床位与护理人员供给",
+      "iv": "长护险试点城市×政策后（支付端政策冲击）",
+      "dv": "养老机构床位数、护理人员数、入住率（供给端）",
+      "direction_hint": "policy_to_supply",
+      "cat_primary": "rc_sec",
+      "cat_rule": "outcome",
+      "identification": "多期DID+事件研究；CSDID/异质性稳健估计处理交错试点；PSM-DID、排除同期养老服务补贴/医养结合政策、安慰剂（随机试点城市与时间）；城市层面聚类。",
+      "mechanism": "支付能力→失能老人护理需求货币化→机构入住率上升→社会资本进入与护理员招聘；检验护理员工资/机构数量中介。",
+      "data": [
+        {"name": "CHARLS", "use": "失能/ADL、护理方式、参保与家庭支付，匹配城市", "status": "apply", "field_hint": "ADL/IADL、医疗与护理支出、医疗保险模块；城市标识需申请受限数据"},
+        {"name": "中国民政统计年鉴/民政事业发展统计公报", "use": "城市养老机构数、床位数、入住率", "status": "public_yearbook", "field_hint": "按地级市录入，注意行政区划调整"},
+        {"name": "医保局/人社局政策文件", "use": "试点城市名单与启动时间", "status": "to_verify", "field_hint": "2016年首批15城、2020年扩围名单，以官网原文与文号为准"}
+      ],
+      "anchors_to_verify": [
+        {"subject": "长期护理保险制度试点指导意见", "level_hint": "A1", "need": "发文机关、文号、发布日期、gov.cn原文URL、试点城市名单与生效月"},
+        {"subject": "长期护理保险扩围指导意见", "level_hint": "A1", "need": "同上，扩围城市与时间"}
+      ],
+      "derivatives": {
+        "core": ["长期护理保险", "长护险", "护理保险", "长期照护保险"],
+        "outcome": ["养老机构床位", "养老服务供给", "护理人员", "护理员", "入住率", "医养结合"],
+        "mechanism": ["失能", "ADL", "护理需求", "支付能力", "养老产业进入"],
+        "method": ["双重差分", "多期DID", "渐进DID", "事件研究", "PSM-DID", "DID"],
+        "data": ["CHARLS", "民政统计年鉴", "试点城市"],
+        "en": ["long-term care insurance", "nursing home beds", "elderly care supply", "caregiver", "difference-in-differences", "China pilot"]
+      },
+      "contribution": "把长护险研究从需求侧参保/健康效应推进到供给侧响应，回答‘有钱是否买得到服务’，对扩围与护理员政策有直接含义。",
+      "risks": "城市级床位数据年份/口径不全；试点非随机（自选择）；同期政策叠加；CHARLS无机构供给，需城市匹配。",
+      "initial_certs": {"vacuum": 0, "reality": 0, "data": 0, "mech": 0},
+      "suggested_tier_if_data_confirmed": "yellow"
+    },
+    {
+      "seed_id": "T2-retire-delay-grandchild-female-labor",
+      "title": "延迟退休、隔代照料与女性劳动供给：政策落地前的预期与照料安排",
+      "research_question": "退休年龄预期变化是否改变中老年父母的隔代照料时间与育龄女性劳动参与？在政策后微观数据尚未形成前，可识别的是预期效应与政策前行为调整。",
+      "var_a": "渐进式延迟退休年龄",
+      "var_b": "隔代照料与女性劳动供给",
+      "iv": "出生队列/性别对应的退休年龄暴露（政策规则）",
+      "dv": "隔代照料时长、女性（儿媳/女儿）劳动参与与工时",
+      "direction_hint": "policy_to_care_labor",
+      "cat_primary": "rc_sec",
+      "cat_rule": "outcome",
+      "identification": "政策规则形成的队列临界可做RDD/事件模拟；政策前用退休年龄预期、已退休状态做固定效应/IV；政策后DID需等CHARLS/CFPS新波次，当前不得宣称已识别政策后效应。",
+      "mechanism": "老人退休时间→隔代照料可得性→女性照护约束→劳动供给；或反向：女性劳动参与倒逼老人延迟退休/购买托育。",
+      "data": [
+        {"name": "CHARLS", "use": "退休、劳动、隔代照料、健康", "status": "apply", "field_hint": "照料孙辈时间、劳动与退休模块；注意最新波次年份"},
+        {"name": "CFPS", "use": "家庭关系、女性就业、照料时间", "status": "apply", "field_hint": "时间利用与家庭经济模块"}
+      ],
+      "anchors_to_verify": [
+        {"subject": "渐进式延迟法定退休年龄决定", "level_hint": "A1", "need": "2024年9月全国人大常委会决定原文、2025-01-01施行、分阶段对照表URL"}
+      ],
+      "derivatives": {
+        "core": ["延迟退休", "渐进式延迟退休", "法定退休年龄", "退休年龄改革"],
+        "outcome": ["隔代照料", "孙辈照料", "女性劳动供给", "女性就业", "劳动参与", "工时"],
+        "mechanism": ["照料约束", "代际支持", "托育", "退休预期"],
+        "method": ["断点回归", "RDD", "双重差分", "队列DID", "工具变量"],
+        "data": ["CHARLS", "CFPS"],
+        "en": ["retirement age", "delayed retirement", "grandchild care", "female labor supply", "intergenerational time transfer", "China"]
+      },
+      "contribution": "把延迟退休的就业讨论从‘老年人—青年岗位替代’扩展到家庭内部照料再配置，提供性别与代际视角。",
+      "risks": "关键硬约束：政策2025年才施行，公开微观数据暂无政策后观测，任何‘政策效应’结论都不成立；只能做预期/模拟/政策前因果，或标注等待新数据。",
+      "initial_certs": {"vacuum": 0, "reality": 0, "data": 0, "mech": 0},
+      "suggested_tier_if_data_confirmed": "yellow",
+      "data_window_warning": "政策后窗口不足，data 证最多为 apply 且结论类型限定为预期效应"
+    },
+    {
+      "seed_id": "T3-social-security-collection-consumption",
+      "title": "社保缴费征管收紧如何影响家庭消费与储蓄——基于征收体制划转节奏的证据",
+      "research_question": "社保费税务征收/基数规范化带来的实际缴费负担变化，是否压低可支配收入与消费、提高预防性储蓄？社保权益预期是否缓冲该效应？",
+      "var_a": "社保缴费基数与实际征管强度",
+      "var_b": "家庭消费率与储蓄率",
+      "iv": "地区社保征收划转/征管强化节奏 × 家庭初始缴费合规度",
+      "dv": "家庭消费支出、储蓄率、耐用品消费",
+      "direction_hint": "contribution_to_consumption",
+      "cat_primary": "rc_sec",
+      "cat_rule": "outcome",
+      "identification": "多期DID（划转时点）叠加处理强度（政策前实际缴费率/基数合规缺口）；家庭固定效应、城市聚类；用政策‘稳定征收’口径做意图处理与实际处理区分；稳健性排除减税降费与疫情补贴。",
+      "mechanism": "可支配收入下降；预防性储蓄/社保权益预期变化；信贷约束异质性。扩展：缴费负担→生育与子女教育支出（代际流动）。",
+      "data": [
+        {"name": "CHFS", "use": "收入、消费、社保缴费、储蓄与负债", "status": "apply", "field_hint": "收入与社会保障模块、消费支出模块；核对各年问卷是否有个人缴费金额"},
+        {"name": "CFPS", "use": "消费与就业、社保参与", "status": "apply", "field_hint": "消费分项、工作与社保模块"},
+        {"name": "地方税务/人社划转文件", "use": "城市划转时间", "status": "to_verify", "field_hint": "省级公告与过渡期安排"}
+      ],
+      "anchors_to_verify": [
+        {"subject": "国税地税征管体制改革（社保费交由税务部门统一征收）", "level_hint": "A1", "need": "2018年改革方案与各地落地时间、‘稳定征收’要求原文URL"}
+      ],
+      "derivatives": {
+        "core": ["社保缴费基数", "社会保险费", "税务征收", "征管强度", "缴费率"],
+        "outcome": ["家庭消费", "消费率", "居民储蓄", "预防性储蓄", "可支配收入"],
+        "mechanism": ["流动性约束", "社保权益预期", "减税降费"],
+        "method": ["双重差分", "强度DID", "固定效应", "事件研究"],
+        "data": ["CHFS", "CFPS"],
+        "en": ["social insurance contribution", "tax collection enforcement", "household consumption", "precautionary saving", "China"]
+      },
+      "contribution": "区分‘法定费率’与‘实际征管负担’，评估社保征管规范化的家庭需求侧代价与分配效应。",
+      "risks": "多地明确不集中清缴，实际处理强度弱，仅用政策时点会得到近似零结果；必须构造实际缴费强度；缴费金额变量缺失年份需说明。",
+      "initial_certs": {"vacuum": 0, "reality": 0, "data": 0, "mech": 0},
+      "suggested_tier_if_data_confirmed": "yellow"
+    },
+    {
+      "seed_id": "T4-apr-disclosure-consumer-credit",
+      "title": "贷款年化利率明示政策能否纠正利率幻觉并改善消费信贷选择",
+      "research_question": "强制以年化利率展示贷款成本后，消费者对消费贷/分期/网贷的选择、比价与逾期风险是否变化？效应是否集中于低金融素养群体？",
+      "var_a": "贷款年化利率明示政策",
+      "var_b": "消费信贷选择与过度负债",
+      "iv": "信息披露政策暴露（时间×机构执行差异）/ 调查实验中的披露版式随机",
+      "dv": "信贷产品选择、实际利率成本、分期/网贷使用、逾期与债务压力",
+      "direction_hint": "disclosure_to_borrowing",
+      "cat_primary": "rc_beh",
+      "cat_rule": "outcome",
+      "identification": "若有政策前后微观面板：DID/事件研究；公开数据若缺政策后信贷细节，因果识别弱，应降级为相关性+机制检验，并补充预注册调查实验（vignette随机展示日利率/月费率/APR），实验需自建样本。",
+      "mechanism": "信息显著性→利率可比性→利率幻觉/ shrouded fee 下降；金融素养与数字渠道调节。",
+      "data": [
+        {"name": "CHFS", "use": "消费信贷、信用卡、网贷与逾期", "status": "apply", "field_hint": "消费信贷与支付习惯模块，核对2021年后波次是否覆盖APR感知"},
+        {"name": "自建调查实验", "use": "随机披露版式与模拟借贷选择", "status": "selfbuild", "field_hint": "需伦理审查、样本量与预注册"}
+      ],
+      "anchors_to_verify": [
+        {"subject": "中国人民银行关于贷款产品明示年化利率的公告", "level_hint": "A1", "need": "发文机关、公告文号、发布日、pbc.gov.cn原文URL、适用产品范围与实施日"}
+      ],
+      "derivatives": {
+        "core": ["年化利率", "明示年化利率", "APR", "利率披露", "日利率", "分期手续费"],
+        "outcome": ["消费信贷", "信用卡分期", "网络贷款", "过度负债", "逾期", "债务压力"],
+        "mechanism": ["金融素养", "利率幻觉", "信息披露", "有限注意力", "消费者保护"],
+        "method": ["双重差分", "调查实验", "随机对照", "RCT", "中介效应"],
+        "data": ["CHFS", "问卷实验"],
+        "en": ["annual percentage rate", "APR disclosure", "consumer credit", "interest rate illusion", "financial literacy", "China"]
+      },
+      "contribution": "为金融消费者信息披露监管提供行为机制证据，区分‘披露无效’与‘披露形式不显著’。",
+      "risks": "微观数据可能无法识别政策暴露与实际APR；不得把截面相关写成政策因果；实验外推效度有限。",
+      "initial_certs": {"vacuum": 0, "reality": 0, "data": 0, "mech": 0},
+      "suggested_tier_if_data_confirmed": "yellow"
+    },
+    {
+      "seed_id": "T5-affordable-housing-price-wealth",
+      "title": "保障性租赁住房与保交楼推进对城市房价预期和家庭住房财富的影响",
+      "research_question": "保障房供给与保交楼政策如何改变商品房价格/租金预期与已购房家庭的住房财富感知、消费与加杠杆行为？",
+      "var_a": "保障性租赁住房建设与保交楼政策",
+      "var_b": "地方住房价格与家庭住房财富",
+      "iv": "城市保障房筹集/保交楼项目落地强度 × 时间",
+      "dv": "房价、租金、家庭房产净值、消费与按揭",
+      "direction_hint": "housing_policy_to_price_wealth",
+      "cat_primary": "rc_hou",
+      "cat_rule": "outcome",
+      "identification": "城市面板多期DID/事件研究；用住房供给弹性与土地指标作IV；区分保障房对商品房的分流效应与保交楼的预期修复效应；控制土地财政、限购与房贷利率政策。",
+      "mechanism": "供给分流（租户/购房需求）、预期与信心、交付风险溢价、财富效应与抵押品渠道。",
+      "data": [
+        {"name": "CHFS", "use": "房产套数、市值、负债、消费", "status": "apply", "field_hint": "住房资产与负债模块；城市匹配受限数据"},
+        {"name": "城市房价/租金", "use": "新房二手房价格、租金指数", "status": "public_or_scrape", "field_hint": "统计局70城、住建部门或第三方，注明来源与口径"},
+        {"name": "保障房与保交楼清单", "use": "筹集套数、项目与交付时间", "status": "to_verify", "field_hint": "住建部及地方政府公报、项目清单"}
+      ],
+      "anchors_to_verify": [
+        {"subject": "保障性租赁住房相关政策意见", "level_hint": "A1", "need": "国务院/国办文件、文号日期URL、筹集目标"},
+        {"subject": "保交楼专项借款/城市政府责任相关部署", "level_hint": "A2", "need": "住建部/央行/金融监管总局公开表述与落地时间"}
+      ],
+      "derivatives": {
+        "core": ["保障性租赁住房", "保租房", "配售型保障房", "保障房建设", "保交楼", "城中村改造"],
+        "outcome": ["住房价格", "房价预期", "租金", "住房财富", "房产净值", "居民消费"],
+        "mechanism": ["供给分流", "交付风险", "财富效应", "抵押品渠道", "土地财政"],
+        "method": ["双重差分", "事件研究", "工具变量", "住房供给弹性"],
+        "data": ["CHFS", "70城房价", "住建公报"],
+        "en": ["affordable rental housing", "pre-sold home delivery", "house prices", "housing wealth", "China"]
+      },
+      "contribution": "把保障房的民生供给效应与商品房市场的财富效应放在同一框架，回应‘保障房是否冲击房价’的政策争论。",
+      "risks": "城市级保障房实际开工/交付数据不全且口径多变；房价指数与家庭市值存在测量误差；同期需求侧政策密集，需干净控制。说明：房地产类新闻在此对属于合法现实证据，不得被楼盘/房企排除词误杀（pair级豁免）。",
+      "initial_certs": {"vacuum": 0, "reality": 0, "data": 0, "mech": 0},
+      "suggested_tier_if_data_confirmed": "yellow"
+    },
+    {
+      "seed_id": "T6-health-shock-risk-asset",
+      "title": "健康冲击、医疗支出风险与老年家庭风险资产配置——基于CHARLS的事件研究",
+      "research_question": "外生健康冲击是否通过医疗支出与预期寿命渠道降低老年家庭风险金融资产配置、提高预防性储蓄与商业健康险购买？",
+      "var_a": "家庭成员健康冲击",
+      "var_b": "老年家庭金融资产配置",
+      "iv": "突发住院/新发重症（卒中、骨折、癌症等）事件；可选外生健康冲击IV",
+      "dv": "风险资产占金融资产比重、储蓄、商业保险、民间借贷",
+      "direction_hint": "health_to_portfolio",
+      "cat_primary": "rc_beh",
+      "cat_rule": "outcome",
+      "identification": "家庭固定效应+事件研究（冲击前后多期）；用突发疾病降低反向因果；PSM/熵平衡对照；检验医疗支出与预期寿命中介；区分医保覆盖异质性。",
+      "mechanism": "医疗支出不确定性、风险偏好变化、预期寿命与遗赠动机、保险赔付。",
+      "data": [
+        {"name": "CHARLS", "use": "健康、住院、医疗支出、保险、资产", "status": "apply", "field_hint": "健康状况/病史、医疗服务利用、医疗保险、家庭资产模块；面板个体ID"}
+      ],
+      "anchors_to_verify": [],
+      "derivatives": {
+        "core": ["健康冲击", "住院", "慢性病", "失能", "医疗支出", "大病风险"],
+        "outcome": ["风险金融资产", "资产配置", "预防性储蓄", "商业健康保险", "家庭金融"],
+        "mechanism": ["不确定性", "预期寿命", "遗赠动机", "医保报销", "流动性"],
+        "method": ["事件研究", "固定效应", "双重差分", "倾向得分", "工具变量"],
+        "data": ["CHARLS"],
+        "en": ["health shock", "medical expenditure", "household portfolio choice", "risky assets", "precautionary saving", "China"]
+      },
+      "contribution": "在统一生命周期组合框架下识别健康风险的金融后果，为医保与商业健康险发展提供家庭金融证据。",
+      "risks": "健康冲击仍有一定内生性（基础健康/行为）；资产变量缺失与顶部编码；城乡医保整合同期政策需控制。数据成熟度最高，建议作为首批成稿题。",
+      "initial_certs": {"vacuum": 0, "reality": 0, "data": 0, "mech": 0},
+      "suggested_tier_if_data_confirmed": "green_candidate"
+    },
+    {
+      "seed_id": "T7-private-pension-saving",
+      "title": "个人养老金制度全面推开是否改变家庭养老储蓄与资产配置——税优激励与试点扩散的证据",
+      "research_question": "税优额度、边际税率与试点扩围如何影响个人养老金开户缴费、养老金融产品选择与家庭其他储蓄？是否存在‘开户不缴费’与储蓄搬家？",
+      "var_a": "个人养老金制度（税优与试点扩围）",
+      "var_b": "家庭养老储蓄与金融资产配置",
+      "iv": "试点城市×时间；边际税率/税优额度形成的激励断点",
+      "dv": "开户、缴费、养老理财/基金/保险配置、家庭储蓄率",
+      "direction_hint": "pension_policy_to_saving",
+      "cat_primary": "rc_pen",
+      "cat_rule": "outcome",
+      "identification": "试点期DID；税优kink处的bunching/RDD；全面推开后用税率异质性做连续DID；区分新增储蓄与账户间搬家需资产负债全口径。",
+      "mechanism": "税收套利、流动性约束、金融素养与默认选项、产品供给与渠道。",
+      "data": [
+        {"name": "CHFS", "use": "储蓄、金融资产、养老金参与", "status": "apply", "field_hint": "核对是否含个人养老金账户/缴费模块及样本量"},
+        {"name": "公开宏观数据", "use": "开户/缴费人数、产品规模", "status": "public", "field_hint": "人社部/券商基金年报，仅宏观不能做家庭因果"},
+        {"name": "机构合作或自建调查", "use": "账户行为微观数据", "status": "selfbuild", "field_hint": "若CHFS样本不足，需合作数据或问卷实验"}
+      ],
+      "anchors_to_verify": [
+        {"subject": "个人养老金实施办法与36个试点城市", "level_hint": "A1", "need": "2022年文件、文号、日期、URL与试点名单"},
+        {"subject": "个人养老金全面实施通知", "level_hint": "A1", "need": "2024年12月全面推开的部门通知原文URL与生效日"}
+      ],
+      "derivatives": {
+        "core": ["个人养老金", "第三支柱", "税延养老", "养老金账户", "养老理财", "养老目标基金"],
+        "outcome": ["养老储蓄", "家庭储蓄", "资产配置", "缴费率", "开户率"],
+        "mechanism": ["税收优惠", "边际税率", "流动性约束", "金融素养", "默认投资选项"],
+        "method": ["双重差分", "断点回归", "bunching", "聚束分析"],
+        "data": ["CHFS", "人社部统计"],
+        "en": ["private pension", "third pillar", "tax incentive", "retirement saving", "household portfolio", "China"]
+      },
+      "contribution": "区分税优的真实新增储蓄效应与账户搬家效应，评估第三支柱‘开户热缴费冷’的成因。",
+      "risks": "微观缴费数据公开度低、政策后年份短；税优对中低收入激励有限，需解释低参与不是非理性；不得用宏观开户数替代家庭证据。",
+      "initial_certs": {"vacuum": 0, "reality": 0, "data": 0, "mech": 0},
+      "suggested_tier_if_data_confirmed": "yellow"
+    },
+    {
+      "seed_id": "T8-mortgage-rate-prepayment-consumption",
+      "title": "存量房贷利率调整、提前还贷与家庭消费——基于贷款负担异质性的事件研究",
+      "research_question": "存量房贷利率下调通过减轻月供与财富/流动性约束，是否提振消费或改变提前还贷与风险资产配置？哪些家庭仍选择提前还贷？",
+      "var_a": "存量房贷利率调整",
+      "var_b": "家庭消费、提前还贷与资产配置",
+      "iv": "政策调整幅度×家庭原贷款利率/重定价节奏",
+      "dv": "消费支出、提前还款、储蓄、风险资产与新增信贷",
+      "direction_hint": "mortgage_relief_to_consumption",
+      "cat_primary": "rc_hou",
+      "cat_rule": "outcome",
+      "identification": "利用调整幅度与贷款合同差异的连续DID/事件研究；流动性约束（LTV、收入、月供收入比）异质性；控制提前还贷潮与理财收益率；若缺贷款利率细节需自建调查。",
+      "mechanism": "月供现金流、实际利息负担、房贷与理财利差、预防性储蓄与消费信心。",
+      "data": [
+        {"name": "CHFS", "use": "房贷余额、利率、月供、提前还款、消费", "status": "apply", "field_hint": "住房贷款与消费模块，核对利率与提前还款字段年份"},
+        {"name": "自建问卷/银行合作数据", "use": "重定价与提前还贷行为", "status": "selfbuild", "field_hint": "若公开数据无利率调整标识"}
+      ],
+      "anchors_to_verify": [
+        {"subject": "存量首套住房贷款利率调整政策", "level_hint": "A1", "need": "2023年金融管理部门通知/发布会原文URL、调整范围与平均幅度；2024年后续调整同样核实"}
+      ],
+      "derivatives": {
+        "core": ["存量房贷利率", "房贷利率下调", "提前还贷", "提前还款", "按揭贷款", "重定价"],
+        "outcome": ["居民消费", "储蓄", "家庭负债", "风险资产", "流动性约束"],
+        "mechanism": ["月供", "利息负担", "利差", "资产负债表修复", "预防性储蓄"],
+        "method": ["事件研究", "连续DID", "双重差分", "异质性分析"],
+        "data": ["CHFS", "银行数据"],
+        "en": ["mortgage rate adjustment", "prepayment", "household consumption", "debt service", "China"]
+      },
+      "contribution": "把‘提前还贷潮’从舆论现象转为家庭资产负债表选择，量化房贷减负的消费与资产配置效应。",
+      "risks": "CHFS可能缺少贷款合同利率与政策调整标识；提前还贷存在自选择；需区分利率下调与房价预期/收入预期共同冲击。",
+      "initial_certs": {"vacuum": 0, "reality": 0, "data": 0, "mech": 0},
+      "suggested_tier_if_data_confirmed": "yellow"
+    }
+  ]
+}

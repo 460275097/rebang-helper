@@ -32,8 +32,57 @@ from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+# V3.1：AI科研板块双通道+三证——独立模块（只增表/路由，不动 radar_items/journals 与热榜任何逻辑）
+try:
+    import lab_v31 as _LABV31
+except Exception as _e:
+    _LABV31 = None
+    print("lab_v31 模块加载失败: %r" % (_e,))
+
+# V4.1：AI科研选题质量/衍生收缩导出/自定义开题——只增路由，不改 v3.1 逻辑
+try:
+    import lab_v41 as _LABV41
+except Exception as _e:
+    _LABV41 = None
+    print("lab_v41 模块加载失败: %r" % (_e,))
+
+# V5.0：好题工坊落地/侧栏计数/真数据管线/素材包——只增路由，不改 v3.1/v4.1 逻辑
+try:
+    import lab_v50 as _LABV50
+except Exception as _e:
+    _LABV50 = None
+    print("lab_v50 模块加载失败: %r" % (_e,))
+
+# V5.2：第二轮迭代（证据链/论证卡/候选题全表/自拟入口/刷新分级）——只增路由，不改既有模块
+try:
+    import lab_v52 as _LABV52
+except Exception as _e:
+    _LABV52 = None
+    print("lab_v52 模块加载失败: %r" % (_e,))
+
+# V5.3：素材包回归 / 来源状态 / 研究比较矩阵 / 分类计数审计——只增路由
+try:
+    import lab_v53 as _LABV53
+except Exception as _e:
+    _LABV53 = None
+    print("lab_v53 模块加载失败: %r" % (_e,))
+
+# V8.1.37：国家自然科学基金委 kd.nsfc.cn 检索接入（五分类衍生词→基金/论文→缺口方向）——只增路由
+try:
+    import nsfc as _NSFC
+except Exception as _e:
+    _NSFC = None
+    print("nsfc 模块加载失败: %r" % (_e,))
+
+# V8.1.38：Crossref / OpenAlex 七类学术实体（works/authors/sources/institutions/publishers/funders/topics）
+try:
+    import litmeta as _LITMETA
+except Exception as _e:
+    _LITMETA = None
+    print("litmeta 模块加载失败: %r" % (_e,))
+
 APP_NAME = "热榜助手"
-APP_VER = "8.1.30"
+APP_VER = "8.1.41"
 PRESET_VER = "8.1.20"   # 内置源清单版本：变化时启动会把内置源的新地址/说明同步进用户已有配置（V8.1.20：删 AO3 同人 / Epic 喜加一 / 国务院文件，新智元换文章列表页——老配置自动迁移）
 AUTHOR = "七度"
 # 安装包下载页（云托管静态页，手机浏览器可直接下载 exe/apk）
@@ -9443,6 +9492,20 @@ def _lab_init():
               created TEXT);
             CREATE INDEX IF NOT EXISTS idx_snap_item ON snapshots(item_id);
             """)
+            # V8.1.38：lab_v41 会先建一套「候选题 topics」表（无 ord/core/ext），
+            # 而主程序这里还要写旧词库列；全新库必须先补列，否则报
+            # "table topics has no column named ord"。幂等，不影响线上已有库。
+            for _sql in ("ALTER TABLE topics ADD COLUMN ord INTEGER DEFAULT 0",
+                         "ALTER TABLE topics ADD COLUMN thr INTEGER DEFAULT 6",
+                         "ALTER TABLE topics ADD COLUMN enabled INTEGER DEFAULT 1",
+                         "ALTER TABLE topics ADD COLUMN builtin INTEGER DEFAULT 0",
+                         "ALTER TABLE topics ADD COLUMN core TEXT DEFAULT '[]'",
+                         "ALTER TABLE topics ADD COLUMN ext TEXT DEFAULT '[]'",
+                         "ALTER TABLE topics ADD COLUMN name TEXT DEFAULT ''"):
+                try:
+                    c.execute(_sql)
+                except Exception:
+                    pass
             # V8.0.17：已读标记（老库补列，老线索一律视为未读，方便用户第一次过一遍）
             try:
                 c.execute("ALTER TABLE leads ADD COLUMN read INTEGER DEFAULT 0")
@@ -10891,8 +10954,11 @@ def lab_today():
         curve_rows = c.execute(
             "SELECT topic, day, COUNT(*) n FROM leads WHERE day>=? GROUP BY topic, day",
             (d14,)).fetchall()
+        pending_rows = c.execute(
+            "SELECT topic, COUNT(*) n FROM leads WHERE COALESCE(pool,'')='' GROUP BY topic").fetchall()
     finally:
         c.close()
+    pending_by_topic = {r["topic"]: int(r["n"]) for r in pending_rows}
     pol, papers = [], []
     for r in rows:
         d = _lab_row_out(r, names)
@@ -10920,7 +10986,9 @@ def lab_today():
     for t in lab_topic_list(False):
         bt = (st.get("byTopic") or {}).get(t["id"]) or {}
         dist.append({"id": t["id"], "name": t["name"],
-                     "today": int(bt.get("today") or 0), "total": int(bt.get("total") or 0)})
+                     "today": int(bt.get("today") or 0), "total": int(bt.get("total") or 0),
+                     "pending": pending_by_topic.get(t["id"], 0)})
+    dist.sort(key=lambda x: (-x["pending"], -x["today"], x["name"]))
     days = [_lab_day_shift(today, -i) for i in range(13, -1, -1)]
     curve = {}
     for r in curve_rows:
@@ -11599,7 +11667,7 @@ def _radar_default_cfg():
         _j["cats"] = ["rc_fam"]
         journals.append(_j)
     cat = {
-        "id": "rc_fam", "name": "家庭金融·养老（默认）", "nameEn": "Household Finance & Pensions",
+        "id": "rc_fam", "name": "家庭金融与养老金融", "nameEn": "Household Finance & Pensions",
         "enabled": True, "created": now, "threshold": 6, "threshold_en": 8,
         "themes": themes,
         "hard_zh": _words(_RADAR_HARD_ZH), "hard_en": _words(_RADAR_HARD_EN),
@@ -11629,6 +11697,9 @@ def _radar_load():
         cfg = _radar_default_cfg()
         _radar_write(cfg)
         return cfg
+    for _c in cfg.get("categories") or []:
+        if str(_c.get("id") or "") == "rc_fam":
+            _c["name"] = "家庭金融与养老金融"
     # 补齐后加的期刊（软件升级后旧配置也能看到新刊）
     have = {j.get("id") for j in (cfg.get("journals") or [])}
     cats = [c.get("id") for c in cfg.get("categories") or []]
@@ -12795,9 +12866,31 @@ def _lit_score100(r):
     return max(0, min(100, int(s)))
 
 
+def _rd_theme_label(name):
+    """把内部主题 id 显示成贴合功能的中文名；不影响数据库原始值。"""
+    m = {"rc_fam": "家庭金融与养老金融", "family_finance": "家庭金融",
+         "behavioral": "行为经济学与行为金融学", "pension": "养老保障体系",
+         "housing": "住房财富与跨期配置", "finance": "家庭金融与家庭储蓄"}
+    s = str(name or "")
+    return m.get(s, s or "未分类")
+
+
 def radar_items(cid="", days=0, theme="", limit=120, q=""):
     _radar_init()
     c = _lab_conn()
+
+    def _jlist(v):
+        """兼容旧数据：themes/hits 早期被写成纯文本，统一按字符串数组读出。"""
+        if not v:
+            return []
+        try:
+            x = json.loads(v)
+            if isinstance(x, list):
+                return x
+            return [x] if x else []
+        except Exception:
+            return [str(v)]
+
     try:
         where, args = [], []
         if cid:
@@ -12815,18 +12908,15 @@ def radar_items(cid="", days=0, theme="", limit=120, q=""):
         rows = c.execute(sql, args).fetchall()
         out = []
         for r in rows:
-            try:
-                themes = json.loads(r["themes"] or "[]")
-            except Exception:
-                themes = []
+            themes = _jlist(r["themes"])
             if theme and theme not in (themes or []):
                 continue
             out.append({"id": r["id"], "cat": r["cat"], "jid": r["jid"],
                         "journal": r["journal"], "tier": r["tier"], "lang": r["lang"],
                         "title": r["title"], "url": r["url"], "doi": r["doi"], "pub": r["pub"],
                         "score": _lit_score100(r), "scoreRaw": r["score"],
-                        "theme": (themes or [""])[0],
-                        "hits": json.loads(r["hits"] or "[]"), "vpair": r["vpair"],
+                        "theme": _rd_theme_label((themes or [""])[0]),
+                        "hits": _jlist(r["hits"]), "vpair": r["vpair"],
                         "vtype": (r["vtype"] if "vtype" in r.keys() else "") or "",
                         "evidence": r["evidence"], "method": r["method"],
                         "context": r["context"], "created": r["created"]})
@@ -13225,7 +13315,8 @@ def _works_init():
         c.execute("CREATE INDEX IF NOT EXISTS ix_works_journal ON works(journal)")
         c.execute("CREATE INDEX IF NOT EXISTS ix_works_fetched ON works(fetched_at)")
         for sql in ("ALTER TABLE radar_items ADD COLUMN vtype TEXT DEFAULT ''",
-                    "ALTER TABLE radar_items ADD COLUMN abs_cached TEXT DEFAULT ''"):
+                    "ALTER TABLE radar_items ADD COLUMN abs_cached TEXT DEFAULT ''",
+                    "ALTER TABLE works ADD COLUMN entities TEXT DEFAULT ''"):
             try:
                 c.execute(sql)
             except Exception:
@@ -13293,6 +13384,7 @@ def _work_row_out(r):
             "abs_src": r["abs_src"] or "none", "cited": r["cited"],
             "cited_src": r["cited_src"] or "", "oa_status": r["oa_status"] or "",
             "oa_url": r["oa_url"] or "", "topics": _j(r["topics"], []),
+            "entities": _j(r["entities"] if "entities" in r.keys() else "", {}),
             "keywords": _j(r["keywords"], []), "ref_count": r["ref_count"] or 0,
             "fetched_at": r["fetched_at"] or "", "err": _j(r["err"], []),
             "cached": True}
@@ -13304,6 +13396,82 @@ def _work_fresh(fetched_at, days):
         return (time.time() - d0) < max(1, int(days)) * 86400
     except Exception:
         return False
+
+
+def _extract_work_entities(m, w, out):
+    """从 Crossref / OpenAlex 原始响应抽取七类实体；只保留真实返回字段。"""
+    m, w = m or {}, w or {}
+    src = ((w.get("primary_location") or {}).get("source") or {})
+    authors, institutions, funders, publishers, sources = [], [], [], [], []
+    for a in (m.get("author") or []):
+        if isinstance(a, dict):
+            nm = " ".join([str(a.get("given") or ""), str(a.get("family") or "")]).strip()
+            if nm:
+                authors.append({"name": nm, "orcid": a.get("ORCID") or "", "institutions": [], "src": "Crossref"})
+    for a in (w.get("authorships") or []):
+        if not isinstance(a, dict):
+            continue
+        au = a.get("author") or {}
+        nm = str(au.get("display_name") or "")
+        insts = []
+        for ins in (a.get("institutions") or []):
+            rec = {"name": str(ins.get("display_name") or ""), "id": ins.get("id") or "",
+                   "country": ins.get("country_code") or ""}
+            if rec["name"]:
+                institutions.append(rec)
+                insts.append(rec["name"])
+        if nm:
+            authors.append({"name": nm, "orcid": au.get("orcid") or "", "openalex": au.get("id") or "",
+                            "institutions": insts, "src": "OpenAlex"})
+    for f in (m.get("funder") or []):
+        if isinstance(f, dict) and f.get("name"):
+            funders.append({"name": str(f.get("name")), "id": f.get("DOI") or "",
+                            "award": ";".join(str(x) for x in (f.get("award") or []) if x), "src": "Crossref"})
+    for g in (w.get("grants") or []):
+        if not isinstance(g, dict):
+            continue
+        f = g.get("funder") or {}
+        if f.get("display_name"):
+            funders.append({"name": str(f.get("display_name")), "id": f.get("id") or "",
+                            "award": str(g.get("award") or ""), "src": "OpenAlex"})
+    if m.get("publisher"):
+        publishers.append({"name": str(m.get("publisher")), "src": "Crossref"})
+    host = src.get("host_organization_name") or ((src.get("host_organization") or {}).get("display_name") or "")
+    if host:
+        publishers.append({"name": str(host), "src": "OpenAlex"})
+    if src:
+        sources.append({"name": src.get("display_name") or str(out.get("journal") or "待核"),
+                        "id": src.get("id") or "", "issn_l": src.get("issn_l") or "",
+                        "publisher": str(host or ""), "type": src.get("type") or ""})
+    topics = []
+    for t in (w.get("topics") or []):
+        topics.append({"name": t.get("display_name") or "",
+                       "subfield": ((t.get("subfield") or {}).get("display_name") or ""),
+                       "field": ((t.get("field") or {}).get("display_name") or "")})
+    if not topics:
+        topics = [{"name": x} for x in (out.get("topics") or [])]
+
+    def uniq(items, key="name", cap=30):
+        seen, res = set(), []
+        for x in items or []:
+            k = str(x.get(key) or "").strip()
+            if not k or k.lower() in seen:
+                continue
+            seen.add(k.lower()); res.append(x)
+            if len(res) >= cap:
+                break
+        return res
+
+    return {
+        "works": [{"title": out.get("title") or "待核", "doi": out.get("doi") or "",
+                   "year": str(w.get("publication_year") or "")[:10],
+                   "journal": out.get("journal") or "待核",
+                   "cited": out.get("cited") if out.get("cited") is not None else "—",
+                   "type": w.get("type") or ""}],
+        "authors": uniq(authors), "sources": uniq(sources, cap=12),
+        "institutions": uniq(institutions), "publishers": uniq(publishers, cap=12),
+        "funders": uniq(funders), "topics": uniq(topics, cap=12),
+    }
 
 
 def fetch_work(doi, refresh=False):
@@ -13327,6 +13495,7 @@ def fetch_work(doi, refresh=False):
     _q = ("?mailto=" + urllib.parse.quote(mt)) if mt else ""
     out = {"doi": doi, "ok": False, "err": [], "authors": [], "topics": [], "keywords": [],
            "anonymous": (not mt)}
+    m, w = {}, {}
     try:
         m = _lit_get("https://api.crossref.org/works/%s%s"
                      % (urllib.parse.quote(doi, safe="/:().;"), _q))["message"]
@@ -13383,6 +13552,12 @@ def fetch_work(doi, refresh=False):
     if out.get("cited") is None and out.get("crossref_cited") is not None:
         out["cited"] = out["crossref_cited"]
         out["cited_src"] = "crossref"
+    # V8.1.38：works/authors/sources/institutions/publishers/funders/topics 七类实体
+    try:
+        out["entities"] = _extract_work_entities(m, w, out)
+    except Exception as e:
+        out["entities"] = {}
+        out["err"].append("entities:%s" % str(e)[:60])
     out["ok"] = bool(out.get("crossref_ok") or out.get("openalex_ok"))
     out["state"] = "OK" if out["ok"] else ("FETCH_FAIL" if out["err"] else "NOT_FOUND")
     # ---- 落缓存 ----
@@ -13390,8 +13565,8 @@ def fetch_work(doi, refresh=False):
         c = _lab_conn()
         c.execute(
             "INSERT OR REPLACE INTO works(doi,title,journal,volume,issue,page,authors,abstract,"
-            "abs_src,cited,cited_src,oa_status,oa_url,topics,keywords,ref_count,raw,fetched_at,err)"
-            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "abs_src,cited,cited_src,oa_status,oa_url,topics,keywords,ref_count,entities,raw,fetched_at,err)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (doi, out.get("title") or "", out.get("journal") or "", out.get("volume") or "",
              out.get("issue") or "", out.get("page") or "",
              json.dumps(out.get("authors") or [], ensure_ascii=False),
@@ -13401,6 +13576,7 @@ def fetch_work(doi, refresh=False):
              json.dumps(out.get("topics") or [], ensure_ascii=False),
              json.dumps(out.get("keywords") or [], ensure_ascii=False),
              int(out.get("ref_count") or 0),
+             json.dumps(out.get("entities") or {}, ensure_ascii=False),
              json.dumps(out, ensure_ascii=False)[:200000],
              time.strftime("%Y-%m-%d %H:%M:%S"),
              json.dumps(out.get("err") or [], ensure_ascii=False)))
@@ -13868,6 +14044,8 @@ def lab_repair():
 def radar_digest(kind="weekly", cid="", days=None):
     """周度文献速览 / 月度前沿小结 / 季度选题地图 / 投稿地图。"""
     kind = (kind or "weekly").lower()
+    if kind not in ("weekly", "monthly", "quarterly", "submit"):
+        kind = "weekly"
     themes = _rd_theme_names(cid)
     if kind == "weekly":
         rows = radar_items(cid, int(days or 7), limit=400)
@@ -15246,10 +15424,13 @@ def ro_cached(key, ttl, fn, *args, **kw):
     if compute:
         try:
             val = fn(*args, **kw)
-        finally:
+        except Exception:
             with _RO_LK:
                 _RO_BUSY[key] = False
-                _RO_CACHE[key] = (time.time(), val)
+            raise
+        with _RO_LK:
+            _RO_CACHE[key] = (time.time(), val)
+            _RO_BUSY[key] = False
         return val
     # 别人在算：等它落缓存（最多 4s），等不到就自己算兜底
     for _ in range(400):
@@ -15265,10 +15446,13 @@ def ro_cached(key, ttl, fn, *args, **kw):
     if compute:
         try:
             val = fn(*args, **kw)
-        finally:
+        except Exception:
             with _RO_LK:
                 _RO_BUSY[key] = False
-                _RO_CACHE[key] = (time.time(), val)
+            raise
+        with _RO_LK:
+            _RO_CACHE[key] = (time.time(), val)
+            _RO_BUSY[key] = False
         return val
     return fn(*args, **kw)
 
@@ -15732,6 +15916,62 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         p = urllib.parse.urlparse(self.path)
         path, qs = p.path, urllib.parse.parse_qs(p.query)
+        # V3.1：AI科研双通道 API（独立模块，先于其他路由；只处理 /api/labv31/*）
+        if path.startswith("/api/labv31/") and _LABV31:
+            try:
+                q = {k: (v[0] if v else "") for k, v in qs.items()}
+                self._json(_LABV31.dispatch(path, q, {}))
+            except Exception as _e:
+                self._json({"error": str(_e)[:200]})
+            return
+        # V4.1：好题工坊（选题质量/衍生收缩/自定义开题），只处理 /api/labv41/*
+        if path.startswith("/api/labv41/") and _LABV41:
+            try:
+                q = {k: (v[0] if v else "") for k, v in qs.items()}
+                self._json(_LABV41.dispatch(path, q, {}))
+            except Exception as _e:
+                self._json({"error": str(_e)[:200]})
+            return
+        # V5.0：好题工坊落地/侧栏计数/真数据管线/素材包
+        if path.startswith("/api/labv50/") and _LABV50:
+            try:
+                q = {k: (v[0] if v else "") for k, v in qs.items()}
+                self._json(_LABV50.dispatch(path, q, {}))
+            except Exception as _e:
+                self._json({"error": str(_e)[:200]})
+            return
+        # V5.2：第二轮迭代 API（GET）
+        if path.startswith("/api/labv52/") and _LABV52:
+            try:
+                q = {k: (v[0] if v else "") for k, v in qs.items()}
+                self._json(_LABV52.dispatch(path, q, {}))
+            except Exception as _e:
+                self._json({"error": str(_e)[:200]})
+            return
+        # V5.3：素材包 / 来源状态 / 比较矩阵 / 分类计数（GET）
+        if path.startswith("/api/labv53/") and _LABV53:
+            try:
+                q = {k: (v[0] if v else "") for k, v in qs.items()}
+                self._json(_LABV53.dispatch(path, q, {}))
+            except Exception as _e:
+                self._json({"error": str(_e)[:200]})
+            return
+        # V8.1.37：国家自然科学基金委检索（GET）
+        if path.startswith("/api/nsfc/") and _NSFC:
+            try:
+                q = {k: (v[0] if v else "") for k, v in qs.items()}
+                self._json(_NSFC.dispatch(path, q, {}))
+            except Exception as _e:
+                self._json({"error": str(_e)[:200]})
+            return
+        # V8.1.38：Crossref / OpenAlex 学术实体（GET）
+        if path.startswith("/api/litmeta/") and _LITMETA:
+            try:
+                q = {k: (v[0] if v else "") for k, v in qs.items()}
+                self._json(_LITMETA.dispatch(path, q, {}))
+            except Exception as _e:
+                self._json({"error": str(_e)[:200]})
+            return
         try:
             if path in ("/", "/index.html"):
                 # V8.1.16：no-cache + ETag/304——页面没变时只回 304 空体，
@@ -16434,6 +16674,62 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads((self.rfile.read(n) if n else b"{}").decode("utf-8") or "{}")
         except Exception:
             body = {}
+        # V3.1：AI科研双通道 API（POST）
+        if p.path.startswith("/api/labv31/") and _LABV31:
+            try:
+                q = {k: (v[0] if v else "") for k, v in qs.items()}
+                self._json(_LABV31.dispatch(p.path, q, body))
+            except Exception as _e:
+                self._json({"error": str(_e)[:200]})
+            return
+        # V4.1：好题工坊 API（POST）
+        if p.path.startswith("/api/labv41/") and _LABV41:
+            try:
+                q = {k: (v[0] if v else "") for k, v in qs.items()}
+                self._json(_LABV41.dispatch(p.path, q, body))
+            except Exception as _e:
+                self._json({"error": str(_e)[:200]})
+            return
+        # V5.0：好题工坊落地 API（POST）
+        if p.path.startswith("/api/labv50/") and _LABV50:
+            try:
+                q = {k: (v[0] if v else "") for k, v in qs.items()}
+                self._json(_LABV50.dispatch(p.path, q, body))
+            except Exception as _e:
+                self._json({"error": str(_e)[:200]})
+            return
+        # V5.2：第二轮迭代 API（POST）
+        if p.path.startswith("/api/labv52/") and _LABV52:
+            try:
+                q = {k: (v[0] if v else "") for k, v in qs.items()}
+                self._json(_LABV52.dispatch(p.path, q, body))
+            except Exception as _e:
+                self._json({"error": str(_e)[:200]})
+            return
+        # V5.3：素材包 / 来源状态（POST）
+        if p.path.startswith("/api/labv53/") and _LABV53:
+            try:
+                q = {k: (v[0] if v else "") for k, v in qs.items()}
+                self._json(_LABV53.dispatch(p.path, q, body))
+            except Exception as _e:
+                self._json({"error": str(_e)[:200]})
+            return
+        # V8.1.37：国家自然科学基金委检索（POST，如触发批量抓取）
+        if p.path.startswith("/api/nsfc/") and _NSFC:
+            try:
+                q = {k: (v[0] if v else "") for k, v in qs.items()}
+                self._json(_NSFC.dispatch(p.path, q, body))
+            except Exception as _e:
+                self._json({"error": str(_e)[:200]})
+            return
+        # V8.1.38：Crossref / OpenAlex 学术实体（POST）
+        if p.path.startswith("/api/litmeta/") and _LITMETA:
+            try:
+                q = {k: (v[0] if v else "") for k, v in qs.items()}
+                self._json(_LITMETA.dispatch(p.path, q, body))
+            except Exception as _e:
+                self._json({"error": str(_e)[:200]})
+            return
         try:
             # ---------------- V8.1.24：使用统计埋点 ----------------
             if p.path == "/api/track":
@@ -18473,6 +18769,44 @@ def main():
     log("==== 启动 V%s (pid=%s frozen=%s) ====" % (APP_VER, os.getpid(),
                                                 bool(getattr(sys, "frozen", False))))
     titles_ensure_readme()          # V8.0.5：题目缓存目录 + 给 AI 的数据说明
+    # V3.1：AI科研双通道模块初始化（幂等建表 + 行数守卫；失败不阻塞主程序）
+    if _LABV31:
+        try:
+            _LABV31.init(lab_db_path(), research_dir(), log_fn=log)
+            _LABV31.startup_guard()
+            _LABV31._backup_db("boot")
+        except Exception as _e:
+            log("lab_v31 初始化失败（不影响其他板块）: %r" % (_e,))
+    if _LABV41:
+        try:
+            _LABV41.init(lab_db_path(), research_dir(), log_fn=log)
+        except Exception as _e:
+            log("lab_v41 初始化失败（不影响其他板块）: %r" % (_e,))
+    if _LABV50:
+        try:
+            _LABV50.init(lab_db_path(), research_dir(), log_fn=log)
+        except Exception as _e:
+            log("lab_v50 初始化失败（不影响其他板块）: %r" % (_e,))
+    if _LABV52:
+        try:
+            _LABV52.init(lab_db_path(), research_dir(), log_fn=log)
+        except Exception as _e:
+            log("lab_v52 初始化失败（不影响其他板块）: %r" % (_e,))
+    if _LABV53:
+        try:
+            _LABV53.init(lab_db_path(), research_dir(), log_fn=log)
+        except Exception as _e:
+            log("lab_v53 初始化失败（不影响其他板块）: %r" % (_e,))
+    if _NSFC:
+        try:
+            _NSFC.init(lab_db_path(), research_dir(), log_fn=log)
+        except Exception as _e:
+            log("nsfc 初始化失败（不影响其他板块）: %r" % (_e,))
+    if _LITMETA:
+        try:
+            _LITMETA.init(lab_db_path(), log_fn=log, fetch_work_fn=fetch_work)
+        except Exception as _e:
+            log("litmeta 初始化失败（不影响其他板块）: %r" % (_e,))
     # V8.1.8：清掉上次残留的「用户主动退出」哨兵，避免本次启动被 supervisor 误判为退出
     try:
         _qf = os.path.join(data_dir(), "quit.sentinel")

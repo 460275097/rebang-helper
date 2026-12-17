@@ -11,6 +11,17 @@ body {
   touch-action: manipulation;
 }
 
+/* V8.1.40：APK 壳不挂 body.rb-m，单列 grid 下侧栏宽度拖拽条会独占一行
+   把 main 整体下推（收藏页/空态页出现近半屏空白），壳层直接隐藏它。 */
+.side-resizer { display: none !important; }
+.app { grid-template-columns: 1fr !important; }
+/* 侧栏展开时压住顶栏与 Tab，保证导航按键可点、不被遮罩吞掉 */
+.topbar, #rbTabs { position: relative; z-index: 1; }
+body.rbSide .topbar, body.rbSide #rbTabs { z-index: 1; }
+/* 提示条避开右下悬浮栏；侧栏展开时隐藏，避免遮挡侧栏按键 */
+.toast { bottom: calc(66px + env(safe-area-inset-bottom, 0px)) !important; right: 10px !important; max-width: 86vw !important; }
+body.rbSide .toast { opacity: 0 !important; pointer-events: none !important; }
+
 /* 纵向滚动条：右侧留一条细的（原来被全局抹掉了，看板看着像不能滚） */
 ::-webkit-scrollbar { width: 0; height: 0; }
 #content::-webkit-scrollbar { width: 4px; }

@@ -82,9 +82,9 @@ public class MainActivity extends Activity {
     /** 网页版入口（与电脑端同一套页面，服务端渲染数据）
      *  V8.1.21：主通道走 Cloudflare HTTPS 域名（国内手机直连美国 IP 常被干扰，不开代理会白屏）；
      *  主通道打不开时自动切 HTTP 直连 IP 兜底，两条通道都写死在此，无代理也能出内容。 */
-    public static final String WEB_URL = "https://rebang.nvd.de5.net/?v=8130";
-    public static final String WEB_URL_FALLBACK = "http://198.44.11.254/?v=8130";
-    public static final String APP_VER = "8.1.30";
+    public static final String WEB_URL = "https://rebang.nvd.de5.net/?v=8141";
+    public static final String WEB_URL_FALLBACK = "http://198.44.11.254/?v=8141";
+    public static final String APP_VER = "8.1.41";
 
     private static final int REQ_FILE = 1001;
 

@@ -69,7 +69,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name='热榜助手V8.1.41',
+    name='热榜助手V8.1.42',
     icon='ic_launcher.ico',   # M8.1：与 APK 端同源图标
     version='version_info.txt',   # V8.0.4：exe 属性里的版本号
     debug=False,

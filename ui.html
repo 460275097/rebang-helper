@@ -583,8 +583,11 @@ body.rb-m.ua-iphone input,body.rb-m.ua-iphone textarea,body.rb-m.ua-iphone selec
 body.rb-m.ua-android .content{padding-bottom:calc(84px + env(safe-area-inset-bottom,0px))}
 body.rb-m .app{height:100vh;height:100dvh;grid-template-columns:1fr}
 body.rb-m .side-resizer{display:none!important}
-/* V8.1.40：手机端（含 APK/浏览器 UA）侧栏打开时，确保主内容顶栏与分类 tab 不被侧栏/遮罩覆盖遮挡 */
-body.rb-m #rbSideMask{z-index:120}
+/* V8.1.42：修复手机端侧栏「变暗灰且点不了」——
+   旧规则把遮罩提到 z-index:120，却让侧栏停在 60，遮罩整块盖住侧栏，点哪都在点遮罩（=关闭）。
+   正确层级：侧栏 > 遮罩 > 顶栏/tab。侧栏抬到 130，遮罩回落到 55。 */
+body.rb-m #rbSideMask{z-index:55}
+body.rb-m .sidebar,body.rb-m.sidebar{z-index:130}
 body.rbSide .topbar,body.rbSide #rbTabs{z-index:1}
 body.rb-m .topbar{gap:6px;padding:8px 10px;position:relative}
 body.rb-m .tb-title{font-size:15px;max-width:none;flex:1 1 auto;min-width:0}
@@ -1971,13 +1974,59 @@ const SRC_HOME = {
   v2ex:'https://www.v2ex.com/?tab=hot',
   yicai:'https://www.yicai.com/'
 };
+/* V8.1.42：Crossref 期刊源点「⋯」应打开「该期刊官网」，不是 Crossref 官网。
+   旧版 srcHomeUrl 对 api.crossref.org 粗暴剥掉 api. 前缀 → crossref.org，导致所有期刊都跳同一个站。
+   这里按 ISSN（Crossref 抓取地址里含 ISSN）映射到期刊真实官网；键为去掉连字符的小写 ISSN。 */
+const JOURNAL_HOME = {
+  // 医学顶刊
+  '00284793':'https://www.nejm.org/', '01406736':'https://www.thelancet.com/',
+  '00987484':'https://jamanetwork.com/journals/jama', '1546170X':'https://www.nature.com/nm/',
+  '26663791':'https://www.cell.com/cell-reports-medicine', '00034819':'https://www.acpjournals.org/journal/aim',
+  '00097322':'https://www.ahajournals.org/journal/circ', '00165085':'https://www.gastrojournal.org/',
+  '00064971':'https://ashpublications.org/blood',
+  // 运动科学（国际）
+  '03635465':'https://journals.sagepub.com/home/ajsm', '01959131':'https://journals.lww.com/acsm-msse/pages/default.aspx',
+  '01121642':'https://link.springer.com/journal/40279', '19381344':'https://www.jospt.org/',
+  '09422056':'https://link.springer.com/journal/145', '1050642X':'https://journals.sagepub.com/home/cjs',
+  '10626050':'https://journals.sagepub.com/home/jat', '03063674':'https://bjsm.bmj.com/',
+  '14402440':'https://www.sciencedirect.com/journal/journal-of-science-and-medicine-in-sport',
+  '1466853X':'https://www.sciencedirect.com/journal/physical-therapy-in-sport',
+  // 运动科学（新增 25 源）
+  '20952546':'https://www.sciencedirect.com/journal/journal-of-sport-and-health-science',
+  '26663376':'https://www.sciencedirect.com/journal/sports-medicine-and-health-science',
+  '20966709':'https://www.sciencedirect.com/journal/sportscience-and-engineering',
+  '01906011':'https://www.jospt.org/', '00319023':'https://journals.lww.com/physr/pages/default.aspx',
+  '10566716':'https://journals.sagepub.com/home/jsr', '00039993':'https://www.archives-pmr.org/',
+  '02692155':'https://journals.sagepub.com/home/clr', '09057188':'https://onlinelibrary.wiley.com/journal/16000838',
+  '20521847':'https://bmcsportsci.biomedcentral.com/', '09638288':'https://www.tandfonline.com/toc/tdis20/current',
+  '1543267X':'https://journals.sagepub.com/home/jpa',
+  // 经济期刊
+  '00028282':'https://www.aeaweb.org/journals/aer', '00335533':'https://academic.oup.com/qje',
+  '00223808':'https://www.journals.uchicago.edu/toc/jpe/current', '14680262':'https://onlinelibrary.wiley.com/journal/14680262',
+  '1467937X':'https://academic.oup.com/restud', '14657368':'https://academic.oup.com/rfs',
+  '0304405X':'https://www.sciencedirect.com/journal/journal-of-financial-economics',
+  '00472727':'https://www.sciencedirect.com/journal/journal-of-public-economics',
+  '03043878':'https://www.sciencedirect.com/journal/journal-of-development-economics'
+};
 /* 把抓取地址换算成「人能看的官网地址」：接口/订阅地址回退到站点根 */
 function srcHomeUrl(s){
   if(!s) return '';
   const k=String(s.id||'').toLowerCase();
   if(SRC_HOME[k]) return SRC_HOME[k];
-  const raw=s.home||s.url||'';
+  /* V8.1.42：显式 home 字段（若配置里有）优先 */
+  if(s.home) return s.home;
+  const raw=s.url||'';
   if(!raw) return '';
+  /* Crossref 抓取源：按 ISSN 找该期刊官网，绝不返回 crossref.org */
+  if(/api\.crossref\.org/i.test(raw)){
+    const m=String(raw).match(/(?:journals\/|issn[:%]?\s*)([0-9]{4}-?[0-9]{3}[0-9Xx])/i)
+         || String(raw).match(/\b([0-9]{4}-[0-9]{3}[0-9Xx])\b/i);
+    if(m){
+      const issn=m[1].replace(/-/g,'').toUpperCase();
+      if(JOURNAL_HOME[issn]) return JOURNAL_HOME[issn];
+    }
+    return 'https://search.crossref.org/';   // 未知 ISSN 给检索入口，不再误导成 Crossref 官网
+  }
   try{
     const o=new URL(raw, location.href);
     if(/^api\./i.test(o.hostname)) return o.protocol+'//'+o.hostname.replace(/^api\./i,'')+'/';
@@ -2297,10 +2346,9 @@ function isEnTitle(t){
   const cjk=(t.match(/[\u3400-\u9fff\uf900-\ufaff]/g)||[]).length;
   return cjk===0 || (cjk/t.length)<0.15;   /* 中文占比高就不算英文标题 */
 }
-/* V8.1.1 修正：默认不翻译标题——只有用户在菜单栏翻译按钮里明确点过「开启」（titleTrans===true）
-   才自动翻。旧逻辑 titleTrans!==false 会把「未设置」当成开启，导致老配置/本机副本缺这个键时
-   一打开软件就自动翻译。 */
-function titleTrOn(){ return (state.cfg.settings||{}).titleTrans===true; }
+/* V8.1.42：按用户要求「默认翻译」——英文标题下方默认显示中文译文，上方保留英文原文。
+   只有用户明确点过「关闭」（titleTrans===false）才停翻；未设置/老配置缺键一律视为开启。 */
+function titleTrOn(){ return (state.cfg.settings||{}).titleTrans!==false; }
 /* V8.0.13：标题疑似被源站反爬混淆（??、+++、===、单字重复）→ 不翻、不套译文，避免一串标题
    共用同一句译文（翻译缓存按标题做 key，混淆标题会撞 key） */
 function isGarbledTitle(t){
@@ -2392,7 +2440,7 @@ function tTrHTML(it){
   const z=fixRep(tCache()[t]||'');
   const h=tHash(t);
   _tIndex[h]=t;
-  const inner=z?`${esc(z)}<span class="tr-tag">【(机翻)】</span>`:'';
+  const inner=z?`${esc(z)}<span class="tr-tag">（机翻）</span>`:'';
   return `<span class="zh-tr" data-ttr="${h}">${inner}</span>`;
 }
 /* 渲染后收集当前屏未翻译的英文标题：排队（不丢），批量交给后端（缓存 → 离线模型 → 在线），
@@ -2442,7 +2490,7 @@ async function runTQueue(){
           const z=c2[t]; if(!z) return;
           const h=tHash(t);
           document.querySelectorAll('[data-ttr="'+h+'"]').forEach(el=>{
-            el.innerHTML=esc(z)+'<span class="tr-tag">【(机翻)】</span>';
+            el.innerHTML=esc(z)+'<span class="tr-tag">（机翻）</span>';
           });
         });
       }
@@ -2547,7 +2595,7 @@ async function llmTrBatch(texts){
 function toggleTrPop(){
   const old=$('#trPop'); if(old){ old.remove(); return; }
   const S=(state.cfg.settings||{});
-  const on=S.titleTrans===true;   /* V8.1.1：显式开启才算开（默认不翻译） */
+  const on=S.titleTrans!==false;  /* V8.1.42：默认翻译，只有显式关闭才算关 */
   const isAnd=!!(window.RebangNative&&RebangNative.mlStatus);
   const offModel=S.offModel||(isAnd?'mlkit':'argos');
   const pop=document.createElement('div'); pop.id='trPop';
@@ -2618,7 +2666,7 @@ function toggleTrPop(){
         actEl.innerHTML='<span style="color:#0e9f6e">✓ 已安装</span> · '+(st.engine||'')+'，'+(st.size?Math.round(st.size/1048576)+'MB':'')
           +(st.runtime===false?'<br><span style="color:#e04438">运行库缺失，请重装软件</span>':'');
         /* V8.0.9：模型刚下好（或面板打开时已装好）→ 直接开始翻当前页，不用用户再点别的 */
-        if(S.titleTrans===true && !window._trAutoKick){
+        if(S.titleTrans!==false && !window._trAutoKick){
           window._trAutoKick=1;
           setTimeout(()=>{ try{ collectTitleTr(currentList()); }catch(e){} },80);
         }
@@ -4001,6 +4049,13 @@ function labModal(html){
     d.innerHTML=`<div style="width:min(680px,94vw);max-height:86vh;overflow:auto;background:var(--bg,#fff);border-radius:14px;box-shadow:0 18px 60px rgba(0,0,0,.35)" id="rbLabModalCard"></div>`;
     document.body.appendChild(d);
     d.addEventListener('click',e=>{ if(e.target===d) labModalClose(); });
+    /* V8.1.42：弹窗内的「精读卡/浏览/来源状态」按钮此前全部无反应——
+       根因是 labClick/labChange/labKey 只绑在 #labRoot 与侧栏上，而这个弹层挂在 body 下，
+       事件冒泡到 document 就断掉。这里补挂同一套委托，三端一致。 */
+    const card=d.querySelector('#rbLabModalCard');
+    card.addEventListener('click', labClick);
+    card.addEventListener('change', labChange);
+    card.addEventListener('keydown', labKey);
   }
   d.querySelector('#rbLabModalCard').innerHTML=html;
   const cb=d.querySelector('[data-mclose]'); if(cb) cb.onclick=labModalClose;
@@ -8075,7 +8130,7 @@ function setS(k,v){ state.cfg.settings[k]=v; saveCfg(); applyLook(); renderModal
   // 全局每源条数：同步到所有源（单个源之后仍可在「新闻源」里单独改）并立即重新抓取生效
   if(k==='perSource'){ state.cfg.sources.forEach(s=>{ s.count=v; }); saveCfg(); refreshAll(true); } }
 
-const APP_VER='V8.1.41';
+const APP_VER='V8.1.42';
 /* V8.0.4：版本号单一来源——页面里所有 .ver 占位和标题栏都从 APP_VER 填充，
    以后只改这一处，标题/侧栏/关于页永远一致，不会再出现「还显示上一代版本」。 */
 function fillVer(){
@@ -11170,6 +11225,15 @@ api('/api/config').then(cfg=>{
       state._hideFix=true;
     }
   }catch(e){}
+  /* V8.1.42：一次性迁移——V8.1.1 曾把 titleTrans 默认写成 false，老配置因此一直不翻译。
+     按用户「默认翻译」要求，仅首次升级时把未显式关闭过的 false 恢复为 true，
+     用标记确保只迁一次；之后用户主动点「关闭」写入的 false 会被尊重。 */
+  try{
+    if(!localStorage.getItem('hb_tr_default_on_8142')){
+      if(state.cfg.settings && state.cfg.settings.titleTrans===false) state.cfg.settings.titleTrans=true;
+      localStorage.setItem('hb_tr_default_on_8142','1');
+    }
+  }catch(e){}
   /* V8.1.28：网页/APK 的「初次打开」直接使用服务端公共基线（= 作者 EXE 的 404 源/270 启用/
      8 个已隐藏分类 + 35 个分类顺序），不再用前端旧常量 FIRST_OPEN_HIDDEN 顶掉基线。
      用户之后任何改源/隐藏/排序只写本机 localStorage，不会再写共享服务端。 */
@@ -11190,7 +11254,7 @@ api('/api/config').then(cfg=>{
     if(!_isApk && !localStorage.getItem('hb_cfg_local')){
       Object.assign(state.cfg.settings,{
         boardCols:4, boardRows:2,   // 看板 4 列 2 行
-        translate:'off', titleTrans:false,            // 翻译默认关闭
+        translate:'off', titleTrans:true,             // V8.1.42：按用户要求默认翻译（英文标题下方显示中文）
         perSource:20, boardCount:15,                 // 每源 20 / 看板每源 15
         notifySec:0,                                 // 抓取失败提示条默认关闭
         showOnlyOk:false, startupCheck:true,         // V8.0.8：只显示可用源默认关闭（否则隐藏了就在侧栏找不到源）/ 启动自动检测默认开启

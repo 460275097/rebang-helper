@@ -4,7 +4,7 @@
 
 免费 · 无广告 · 不登录即可使用。Windows 桌面端、安卓端、网页端三端功能一致、版本统一。
 
-> 当前版本 **V8.1.41**（2026-12-17） · 作者 **七度**
+> 当前版本 **V8.1.42**（2026-12-18） · 作者 **七度**
 
 ---
 
@@ -13,7 +13,7 @@
 | 平台 | 入口 |
 | --- | --- |
 | 🌐 网页版（手机浏览器可直接打开，可添加到主屏幕） | <https://rebang.nvd.de5.net/?sharecode=2SURQEZFNL> |
-| 🤖 安卓 App | <https://rebang.nvd.de5.net/dl809/> 下载 `rebang-helper-8.1.41.apk` |
+| 🤖 安卓 App | <https://rebang.nvd.de5.net/dl809/> 下载 `rebang-helper-8.1.42.apk` |
 | 🖥️ Windows 绿色单文件 | <https://rebang.nvd.de5.net/dl809/> 或 [Releases](https://github.com/460275097/rebang-helper/releases) |
 | 📦 网盘备用通道 | 百度网盘 `https://pan.baidu.com/s/1SxP7FeB85dEaFKwT7SqHQw?pwd=2640` · 夸克网盘 `https://pan.quark.cn/s/94df9d49591f` |
 
@@ -112,7 +112,7 @@ rebang/
 ├── seed_topics_v4.json / topic_bank_v4.1.json / gap.csv  # 候选题与缺口数据
 ├── apk/                    # 安卓 WebView 原生壳（MainActivity + shell.css/js + 离线 TTS）
 ├── build_all.py / build_apk.py / bump.py  # 构建与版本管理
-└── 热榜助手V8.1.41.spec    # PyInstaller 单文件打包配置
+└── 热榜助手V8.1.42.spec    # PyInstaller 单文件打包配置
 ```
 
 ---
@@ -134,7 +134,7 @@ python -c "import build_all; build_all.embed_ui()"
 python sync_webapp.py
 
 # 3. Windows 单文件 EXE
-PYTHONPATH="路径/_pylibs;路径/rebang" python -m PyInstaller --noconfirm --clean 热榜助手V8.1.41.spec
+PYTHONPATH="路径/_pylibs;路径/rebang" python -m PyInstaller --noconfirm --clean 热榜助手V8.1.42.spec
 
 # 4. Android APK
 python build_apk.py
@@ -146,6 +146,7 @@ python build_apk.py
 
 ## 更新日志（近期）
 
+- **V8.1.42** — 修复与源扩充：新闻源卡片按钮按 ISSN 正确跳转各自官网（此前 Crossref 期刊全跳 crossref.org）；AI 科研弹窗「精读卡/浏览/来源状态」按钮恢复响应；英文标题默认翻译（上英下中，中文标「（机翻）」，可开关恢复英文）；修复安卓/iPhone 与 APK 端侧栏被遮罩盖住点不了；新增 25 个运动科学源（含体育科学、中国运动医学、JSHS、BJSM、Physical Therapy 等），归入「运动科学」分类。
 - **V8.1.41** — AI 科研板块 11 项集中改造：分类改名与真实题录计数、方向缺口按钮结果反馈、国自然五类入库明细、39 候选题 / 11 变量显示、七类学术实体入口、好题工坊与开题卡去重、相关期刊常展开、AI 板块独立离线翻译、导入说明、设置页服务器下载地址。
 - **V8.1.40** — 修复手机 APK / 浏览器 UA 排版：移动端单列布局下侧栏拖拽条独占一行导致的主内容下移与按键遮挡。
 - **V8.1.39** — 接口 / 链接 / 功能巡检：修复只读缓存异常掩盖真实错误、国自然同步资料库字段格式、文献流与四种周期速览报错。

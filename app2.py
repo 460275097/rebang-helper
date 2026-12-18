@@ -82,7 +82,7 @@ except Exception as _e:
     print("litmeta 模块加载失败: %r" % (_e,))
 
 APP_NAME = "热榜助手"
-APP_VER = "8.1.41"
+APP_VER = "8.1.42"
 PRESET_VER = "8.1.20"   # 内置源清单版本：变化时启动会把内置源的新地址/说明同步进用户已有配置（V8.1.20：删 AO3 同人 / Epic 喜加一 / 国务院文件，新智元换文章列表页——老配置自动迁移）
 AUTHOR = "七度"
 # 安装包下载页（云托管静态页，手机浏览器可直接下载 exe/apk）
@@ -945,6 +945,7 @@ for _sid, _nm, _issn, _cat in _JOURNALS:
     DEFAULT_SOURCES.append(S(
         _sid, _nm, CROSSREF_API % _issn, "crossref", count=20,
         note="最新论文 · Crossref 元数据（付费墙站也能取到标题）", cat=_cat))
+
 
 # RSS / API 类（实测可抓，默认开启）
 DEFAULT_SOURCES += [
@@ -2231,6 +2232,36 @@ if _BAKED_SOURCES_819:
             _s["url"] = "https://aiera.com.cn/asi-articles.html"
             _s["note"] = "新智元·文章列表页"
     _SRC_BY_ID = {s["id"]: s for s in DEFAULT_SOURCES}
+
+# V8.1.42：烘焙清单加载后再追加运动科学新增源（确保覆盖 DEFAULT_SOURCES 后仍生效）
+# V8.1.42：按用户要求新增 25 个运动科学源（21 新增 + 4 已存在跳过）。
+# 16 个 crossref 源走公开元数据；网页源走 auto 兜底；全部归入「运动科学」。
+_SPORTS_EXTRA = [
+    S("tykx", "体育科学", "https://tykx.xml-journal.net/", "auto", count=20, note="中国体育科学学会会刊，体育学最高刊，当期目录带DOI · ISSN 1000-677X", cat="运动科学"),
+    S("zgty", "中国体育科技", "https://zgty.cbpt.cnki.net/WKH/WebPublication/index.aspx?mid=zgty", "auto", count=20, note="总局体科所主办，运动训练与运动医学 · ISSN 1002-9826 · 须完整路径，根路径为空壳", cat="运动科学"),
+    S("shty", "上海体育大学学报", "https://shtyxyxb.xml-journal.net/", "auto", count=20, note="上海体育大学主办，体育人文与运动科学 · ISSN 2097-3799", cat="运动科学"),
+    S("bsu", "北京体育大学学报", "https://journal.bsu.edu.cn/", "auto", count=20, note="北京体育大学学术期刊社聚合页", cat="运动科学"),
+    S("ydyx", "中国运动医学杂志", "https://ydyx.cbpt.cnki.net/WKD/WebPublication/index.aspx?mid=YDYX", "auto", count=20, note="运动创伤/运动康复/医务监督/队医园地 · ISSN 1000-6710 · WKD版实测41KB真内容", cat="运动科学,运动康复"),
+    S("ciss", "国家体育总局体育科学研究所", "https://www.ciss.cn/", "auto", count=20, note="科研与政策动态，非期刊", cat="运动科学"),
+    S("sus_qk", "上海体育大学期刊中心", "https://qkzx.sus.edu.cn/", "auto", count=20, note="含《中国体育教练员》等三刊入口", cat="运动科学,运动康复"),
+    S("jshs", "JSHS 运动与健康科学", "https://api.crossref.org/works?filter=issn:2095-2546&sort=published&order=desc&rows=20&select=title,container-title,DOI,published,author", "crossref", count=20, note="中国主办SCI Q1，运动医学与健康 · ISSN 2095-2546", cat="运动科学,运动康复"),
+    S("smhs", "SMHS 运动医学与健康科学", "https://api.crossref.org/works?filter=issn:2666-3376&sort=published&order=desc&rows=20&select=title,container-title,DOI,published,author", "crossref", count=20, note="成都体院主办，运动康复与慢病运动干预 · ISSN 2666-3376", cat="运动科学,运动康复"),
+    S("ssej", "SSEJ 体育运动科学", "https://api.crossref.org/works?filter=issn:2096-6709&sort=published&order=desc&rows=20&select=title,container-title,DOI,published,author", "crossref", count=20, note="北体大主办英文刊，CSCD核心 · ISSN 2096-6709", cat="运动科学"),
+    S("bjsm", "BJSM 英国运动医学杂志", "https://api.crossref.org/works?filter=issn:0306-3674&sort=published&order=desc&rows=20&select=title,container-title,DOI,published,author", "crossref", count=20, note="运动医学与运动损伤国际顶刊 · ISSN 0306-3674", cat="运动科学,运动康复"),
+    S("spmed", "Sports Medicine", "https://api.crossref.org/works?filter=issn:0112-1642&sort=published&order=desc&rows=20&select=title,container-title,DOI,published,author", "crossref", count=20, note="运动医学综述强刊 · ISSN 0112-1642", cat="运动科学,运动康复"),
+    S("ptj", "Physical Therapy", "https://api.crossref.org/works?filter=issn:0031-9023&sort=published&order=desc&rows=20&select=title,container-title,DOI,published,author", "crossref", count=20, note="物理治疗权威刊 · ISSN 0031-9023", cat="运动科学,运动康复"),
+    S("ptsp", "Physical Therapy in Sport", "https://api.crossref.org/works?filter=issn:1466-853X&sort=published&order=desc&rows=20&select=title,container-title,DOI,published,author", "crossref", count=20, note="运动物理治疗 · ISSN 1466-853X", cat="运动科学,运动康复"),
+    S("jsr", "Journal of Sport Rehabilitation", "https://api.crossref.org/works?filter=issn:1056-6716&sort=published&order=desc&rows=20&select=title,container-title,DOI,published,author", "crossref", count=20, note="运动康复专刊 · ISSN 1056-6716", cat="运动科学,运动康复"),
+    S("apmr", "Archives of Physical Medicine and Rehabilitation", "https://api.crossref.org/works?filter=issn:0003-9993&sort=published&order=desc&rows=20&select=title,container-title,DOI,published,author", "crossref", count=20, note="物理医学与康复 · ISSN 0003-9993", cat="运动科学,运动康复"),
+    S("clinrehab", "Clinical Rehabilitation", "https://api.crossref.org/works?filter=issn:0269-2155&sort=published&order=desc&rows=20&select=title,container-title,DOI,published,author", "crossref", count=20, note="临床康复 · ISSN 0269-2155", cat="运动科学,运动康复"),
+    S("scandj", "Scand J Med Sci Sports", "https://api.crossref.org/works?filter=issn:0905-7188&sort=published&order=desc&rows=20&select=title,container-title,DOI,published,author", "crossref", count=20, note="北欧运动医学 · ISSN 0905-7188", cat="运动科学,运动康复"),
+    S("bmcsr", "BMC Sports Sci Med Rehabil", "https://api.crossref.org/works?filter=issn:2052-1847&sort=published&order=desc&rows=20&select=title,container-title,DOI,published,author", "crossref", count=20, note="开放获取运动科学康复 · ISSN 2052-1847", cat="运动科学,运动康复"),
+    S("disrehab", "Disability and Rehabilitation", "https://api.crossref.org/works?filter=issn:0963-8288&sort=published&order=desc&rows=20&select=title,container-title,DOI,published,author", "crossref", count=20, note="残疾与康复 · ISSN 0963-8288", cat="运动科学,运动康复"),
+    S("japa", "J Aging Phys Act", "https://api.crossref.org/works?filter=issn:1543-267X&sort=published&order=desc&rows=20&select=title,container-title,DOI,published,author", "crossref", count=20, note="老年与身体活动 · ISSN 1543-267X", cat="运动科学,运动康复"),
+]
+DEFAULT_SOURCES += _SPORTS_EXTRA
+# 同步按 ID 索引，确保新源与内置源一样可被按 ID 查找
+_SRC_BY_ID.update({s["id"]: s for s in _SPORTS_EXTRA})
 # M8.4：原来「抓不到但挂着」的那批源已被用户点名删除（见 REMOVED_SOURCES），
 # 清单清空；保留这个集合给以后需要强制停用的源用。
 _FORCE_OFF = frozenset()

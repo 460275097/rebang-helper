@@ -395,13 +395,14 @@ body.rbSide .toast { opacity: 0 !important; pointer-events: none !important; }
 }
 #rbCM .rbcm-empty { font-size: calc(var(--fs) * 0.8); color: var(--sub); padding: 16px 4px; }
 
-/* ------------------------------------------------- 侧栏抽屉遮罩 */
+/* ------------------------------------------------- 侧栏抽屉遮罩
+   V8.1.42：确保「侧栏 > 遮罩 > 顶栏」——遮罩不能再盖住侧栏导致暗灰点不了。 */
 #rbSideMask {
-  position: fixed; inset: 0; z-index: 59; display: none;
+  position: fixed; inset: 0; z-index: 55; display: none;
   background: rgba(10, 14, 20, .42);
 }
 body.rbSide #rbSideMask { display: block; }
-body.rbSide .sidebar { box-shadow: 0 0 46px rgba(0, 0, 0, .34); }
+body.rbSide .sidebar { z-index: 130; box-shadow: 0 0 46px rgba(0, 0, 0, .34); }
 
 /* ------------------------------------------------------------ 弹层 */
 .mask { padding: 0; align-items: flex-end; }

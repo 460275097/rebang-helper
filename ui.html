@@ -3,6 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<meta http-equiv="Expires" content="0">
 <title>热榜助手</title>
 <style>
 :root{
@@ -329,6 +332,109 @@ body.rb-m .bhead .bcnt{font-size:11px}
 .tr-tag{opacity:.72;font-weight:400}
 .card h3 .zh-tr{font-size:12px}
 .hcard h3 .zh-tr{font-size:12px}
+/* V8.1.43：译文装饰样式——紧贴译文文字，可选 9 种；默认「下滑点状线」= 极细浅蓝点状下划线 */
+.tr-deco{text-decoration:none}
+.tr-deco.trs-none{text-decoration:none}
+.tr-deco.trs-solid{text-decoration:underline solid;text-decoration-thickness:1px;text-underline-offset:3px;text-decoration-color:var(--blue)}
+.tr-deco.trs-dotted{text-decoration:underline dotted;text-decoration-thickness:1px;text-underline-offset:3px;text-decoration-color:color-mix(in srgb,var(--blue) 55%,transparent)}
+.tr-deco.trs-dashed{text-decoration:underline dashed;text-decoration-thickness:1px;text-underline-offset:3px;text-decoration-color:var(--blue)}
+.tr-deco.trs-dashed-bold{text-decoration:underline dashed;text-decoration-thickness:2px;text-underline-offset:3px;text-decoration-color:var(--blue)}
+.tr-deco.trs-wavy{text-decoration:underline wavy;text-decoration-thickness:1px;text-underline-offset:3px;text-decoration-color:var(--blue)}
+.tr-deco.trs-wavy-bold{text-decoration:underline wavy;text-decoration-thickness:2px;text-underline-offset:3px;text-decoration-color:var(--blue)}
+.tr-deco.trs-box{border:1px solid var(--blue);border-radius:3px;padding:0 3px}
+.tr-deco.trs-box-bold{border:2px dashed var(--blue);border-radius:3px;padding:0 3px}
+/* 仅译文模式：主标题位的中文译文 */
+.tr-zh{color:var(--text);font-weight:600}
+.tr-zh .tr-tag{font-weight:400;margin-left:2px}
+/* V8.1.43：检索文献页 · V8.1.46：去掉居中 max-width，铺满内容区（用户要求不浪费两侧位置） */
+.ls-wrap{max-width:none;margin:0;padding:2px 0 40px;width:100%;box-sizing:border-box}
+.ls-tabs{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap}
+.ls-tabs button{padding:8px 18px;border-radius:9px;border:1px solid var(--line);background:var(--panel);color:var(--sub);font-size:13px;cursor:pointer}
+.ls-tabs button.on{background:var(--blue);color:#fff;border-color:var(--blue);font-weight:600}
+.ls-card{border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:14px 16px;margin:10px 0}
+.ls-card h3{margin:0 0 8px;font-size:15px}
+.ls-dim{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+.ls-dim button{padding:5px 12px;border-radius:7px;border:1px solid var(--line);background:var(--panel2);color:var(--sub);font-size:12px;cursor:pointer}
+.ls-dim button.on{background:var(--blue);color:#fff;border-color:var(--blue)}
+.ls-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+.ls-row input{flex:1;min-width:180px;padding:8px 11px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);color:var(--text);font-size:13px}
+.ls-site{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px;margin-top:8px}
+.ls-site .sc{border:1px solid var(--line);border-radius:10px;padding:12px;background:var(--panel2)}
+.ls-site .sc .nm{font-weight:600;font-size:13.5px;margin-bottom:5px}
+.ls-site .sc .ds{font-size:11.5px;color:var(--sub);line-height:1.65;margin-bottom:8px}
+.ls-site .sc a{color:var(--blue);font-size:11.5px;text-decoration:none;word-break:break-all}
+.ls-auth-in{padding:7px 9px;border-radius:7px;border:1px solid var(--line);background:var(--panel);color:var(--text);font-size:12px;width:100%;box-sizing:border-box;margin:3px 0}
+.ls-res{margin-top:12px}
+.ls-res .v52Ev{padding:5px 0}
+.ls-note{font-size:11.5px;color:var(--sub);line-height:1.7;background:color-mix(in srgb,var(--blue) 5%,var(--panel));border-left:3px solid var(--blue);padding:8px 11px;border-radius:0 8px 8px 0;margin:8px 0}
+.ls-formula{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;background:var(--panel2);border:1px dashed var(--line);border-radius:7px;padding:7px 9px;color:var(--text);word-break:break-all;margin:6px 0}
+/* V8.1.46：全屏铺满后的检索页两栏——检索主区 + 说明/入口侧栏，宽屏并排、窄屏堆叠 */
+.ls-grid{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(260px,1fr);gap:12px;align-items:start}
+.ls-grid>.ls-card{margin:0}
+.ls-hint{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 10px}
+.ls-hint span{font-size:11.5px;color:var(--sub);border:1px solid var(--line);border-radius:14px;padding:3px 10px;background:var(--panel2)}
+body.rb-m .ls-site{grid-template-columns:1fr}
+body.rb-m .ls-grid{grid-template-columns:1fr}
+@media (max-width:900px){.ls-grid{grid-template-columns:1fr}}
+/* V8.1.47：科研基金 */
+.ls-backbar{margin-bottom:8px}
+.ls-backbar button{background:none;border:none;color:var(--blue);font-size:12.5px;cursor:pointer;padding:4px 0}
+.fund-stat{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:9px;margin:10px 0}
+.fs-card{border:1px solid var(--line);border-radius:10px;background:var(--panel2);padding:11px;text-align:center}
+.fs-n{font-size:21px;font-weight:600;color:var(--text)}
+.fs-l{font-size:11.5px;color:var(--sub);margin-top:3px}
+.fs-card.apA .fs-n{color:var(--green,var(--blue))}
+.fs-card.apB .fs-n{color:var(--amber,var(--blue))}
+.fs-card.apC .fs-n{color:var(--blue)}
+.fs-card.apD .fs-n{color:var(--sub)}
+.fund-sys{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.fund-sys button{padding:5px 11px;border-radius:7px;border:1px solid var(--line);background:var(--panel2);color:var(--sub);font-size:12px;cursor:pointer}
+.fund-sys button.on{background:var(--blue);color:#fff;border-color:var(--blue)}
+.fund-card{border:1px solid var(--line);border-radius:11px;background:var(--panel2);padding:12px 14px;margin:9px 0}
+.fc-head{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.fc-head b{font-size:13.5px}
+.fc-badge{font-size:10.5px;padding:2px 8px;border-radius:11px;white-space:nowrap}
+.fc-badge.ap-A{background:color-mix(in srgb,var(--green,var(--blue)) 16%,transparent);color:var(--green,var(--blue))}
+.fc-badge.ap-B{background:color-mix(in srgb,var(--amber,var(--blue)) 18%,transparent);color:var(--amber,var(--blue))}
+.fc-badge.ap-C{background:color-mix(in srgb,var(--blue) 14%,transparent);color:var(--blue)}
+.fc-badge.ap-D{background:var(--panel);color:var(--sub)}
+.fc-meta{font-size:11.5px;color:var(--sub);margin:5px 0 7px}
+.fc-row{display:flex;gap:8px;font-size:12px;margin:3px 0}
+.fc-row span{color:var(--sub);flex:none;width:64px}
+.fc-row b{font-weight:500;color:var(--text)}
+.fc-dims{display:flex;gap:5px;flex-wrap:wrap;margin:7px 0}
+.fc-dim{font-size:10.5px;color:var(--blue);background:color-mix(in srgb,var(--blue) 8%,var(--panel));border-radius:6px;padding:2px 7px}
+.fc-note{font-size:11.5px;color:var(--sub);line-height:1.65;margin:6px 0}
+.fc-acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+.fund-mgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px;margin-top:8px}
+.fund-mcell{border:1px solid var(--line);border-radius:9px;background:var(--panel2);padding:10px;display:flex;flex-direction:column;gap:5px}
+.fund-mcell b{font-size:12.5px}
+.fm-sys{font-size:11px;color:var(--sub)}
+.fund-cal{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px;margin-top:8px}
+.fc-month{border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:11px}
+.fcm-h{font-size:13.5px;font-weight:600;color:var(--text);margin-bottom:8px;display:flex;justify-content:space-between}
+.fcm-item{border-top:1px solid var(--line);padding:7px 0;display:flex;flex-direction:column;gap:2px}
+.fcm-item b{font-size:12px}
+.fcm-item span{font-size:11px;color:var(--sub)}
+.fund-lit{border-top:1px solid var(--line);padding:9px 0}
+.fl-t{font-size:12.5px;line-height:1.5}
+.fl-t a{color:var(--blue);text-decoration:none}
+.fl-m{font-size:11px;color:var(--sub);margin-top:3px}
+.fl-g{font-size:11px;color:var(--text);margin-top:3px;word-break:break-all}
+/* V8.1.48：科研基金·项目通知列表（独立审核器结果） */
+.fn-list{margin-top:6px}
+.fn-item{border:1px solid var(--line);border-radius:10px;background:var(--panel2);padding:10px 13px;margin:7px 0}
+.fn-t{font-size:12.8px;line-height:1.5}
+.fn-t a{color:var(--blue);text-decoration:none}
+.fn-m{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;font-size:11px;color:var(--sub);margin-top:5px}
+.fn-src{color:var(--blue);font-weight:600}
+.fn-dl,.fn-am{color:var(--text)}
+.fn-chk{background:#c0392b;color:#fff;border-radius:5px;padding:1px 6px;font-size:10px}
+.fn-ev{font-size:10.5px;color:var(--sub);margin-top:5px;padding-top:5px;border-top:1px dashed var(--line);word-break:break-all}
+body.rb-m .fn-m{gap:4px 10px}
+body.rb-m .fund-stat{grid-template-columns:repeat(2,1fr)}
+body.rb-m .fund-mgrid,body.rb-m .fund-cal{grid-template-columns:1fr}
+@media (max-width:900px){.fund-mgrid,.fund-cal{grid-template-columns:1fr}}
 .bitem .bh{flex:none;font-size:calc(var(--fs)*.733);color:var(--sub);margin-top:3px;max-width:74px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* ---- V8.1.5：AA 智力指数柱状图面板（数据重绘，官网 creator.color 上色） ---- */
@@ -468,14 +574,25 @@ body.ptr-sorting, body.ptr-sorting *{cursor:grabbing!important;user-select:none!
 .player .tx{font-size:12.5px;color:var(--sub);max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .player input[type=range]{width:96px;accent-color:var(--blue)}
 .player .rate{font-size:11.5px;color:var(--blue);font-weight:700;min-width:34px;text-align:right}
+/* V8.1.45：朗读平台自适应屏幕宽度——按钮切换，.wide 时铺满可用宽度；窄屏自动收缩 */
+.player .pf{width:26px;height:26px;border-radius:7px;border:1px solid var(--line);background:var(--panel2);color:var(--sub);
+  display:grid;place-items:center;cursor:pointer;font-size:13px;flex:none}
+.player .pf.on{color:var(--blue);border-color:var(--blue)}
+.player.wide{left:8px;right:8px;width:auto;transform:translateY(90px)}
+.player.wide.on{transform:translateY(0)}
+.player.wide .tx{max-width:none;flex:1}
+body.rb-m .player.wide{left:6px;right:6px}
 
 /* 弹层 */
-.mask{position:fixed;inset:0;background:rgba(12,16,22,.44);backdrop-filter:blur(2px);z-index:90;
-  display:none;align-items:center;justify-content:center;padding:26px}
+/* V8.1.49：设置等弹层打开时背景保持清晰——去掉 backdrop-filter 模糊，遮罩调淡到 .18，
+   后面的信息依旧看得清（用户明确要求「不要模糊背景」）。 */
+.mask{position:fixed;inset:0;background:rgba(12,16,22,.18);backdrop-filter:none;-webkit-backdrop-filter:none;z-index:90;
+  display:none;align-items:flex-start;justify-content:center;padding:26px;overflow-y:auto}
 .mask.on{display:flex}
+/* V8.2.1：设置弹窗顶部对齐并留足上边距，内容再长也不把标题/页签顶出可视区（原来居中会被窗口顶边裁切） */
 .modal{background:var(--panel);border:1px solid var(--line);border-radius:16px;width:min(820px,100%);
-  max-height:calc(100vh - 52px);display:flex;flex-direction:column;
-  box-shadow:0 30px 80px -30px rgba(0,0,0,.5);overflow:hidden;animation:pop .18s ease}
+  max-height:calc(100vh - 52px);margin:10px auto 0;display:flex;flex-direction:column;
+  box-shadow:0 30px 80px -30px rgba(0,0,0,.5);overflow:hidden;animation:pop .18s ease;flex:0 0 auto}
 @keyframes pop{from{transform:translateY(8px);opacity:0}}
 /* V8.0.2：标题与分类页签固定常显（内容再多也不会把「常规/外观/新闻源…」顶出视野） */
 .modal-h{display:flex;align-items:center;padding:14px 18px;border-bottom:1px solid var(--line);gap:10px;
@@ -563,6 +680,15 @@ body.rbSide .toast{opacity:0!important;pointer-events:none!important}
 .toast .tx{flex:1;line-height:1.5}
 .toast .txBtn{border:0;background:transparent;color:#cbd5e1;font-size:14px;line-height:1;padding:2px 4px;border-radius:5px}
 .toast .txBtn:hover{background:rgba(255,255,255,.16);color:#fff}
+/* V8.1.44：底部「更新成功」提示条——两行、半透明(50%)、不拦截点击，不影响观看信息 */
+#updateBanner{position:fixed;left:50%;bottom:14px;transform:translateX(-50%) translateY(16px);
+  width:min(560px,92vw);background:linear-gradient(135deg,#0e9f6e,#0b7d9e);color:#fff;border-radius:10px;
+  padding:9px 16px;z-index:210;opacity:0;pointer-events:none;transition:opacity .3s,transform .3s;
+  box-shadow:0 12px 30px -10px rgba(0,0,0,.5)}
+#updateBanner.on{opacity:.5;transform:translateX(-50%) translateY(0)}
+#updateBanner .ub1{font-size:13px;font-weight:600;line-height:1.4}
+#updateBanner .ub2{font-size:11px;line-height:1.45;opacity:.95;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body.rb-m #updateBanner{bottom:calc(72px + env(safe-area-inset-bottom,0px))}
 .hide{display:none!important}
 @media (max-width:860px){
   .app{grid-template-columns:1fr}
@@ -694,7 +820,7 @@ body.rb-m .sidebar{box-shadow:0 0 40px rgba(0,0,0,.3)}
 /* ============ V8.1.0：AI 科研 / 科研线索库 ============ */
 .nav{display:grid;grid-template-columns:1fr 1fr;gap:5px}
 .nav button{font-size:12px}
-#navLab.on{background:linear-gradient(135deg,color-mix(in srgb,var(--blue) 18%,transparent),color-mix(in srgb,var(--blue) 8%,transparent));
+#navLab.on,#navLit.on,#navMylib.on{background:linear-gradient(135deg,color-mix(in srgb,var(--blue) 18%,transparent),color-mix(in srgb,var(--blue) 8%,transparent));
   color:var(--blue);font-weight:700;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--blue) 28%,transparent)}
 .lab{display:flex;height:100%;min-height:0;background:transparent}
 .labSide{width:248px;flex:none;border-right:1px solid var(--line);padding:6px 8px 14px;overflow:auto;background:color-mix(in srgb,var(--panel) 55%,transparent)}
@@ -1193,6 +1319,7 @@ body.rb-m .labActs select{max-width:150px}
   <div class="tx" id="pTxt">准备朗读…</div>
   <input type="range" id="pRate" min="0.6" max="2" step="0.05" value="1.25">
   <div class="rate" id="pRateV">1.0x</div>
+  <button class="pf" id="pFit" title="自适应屏幕宽度：让朗读条铺满窗口宽度，再点还原">⤢</button>
   <button class="mini" id="pStop">停止</button>
 </div>
 
@@ -1614,6 +1741,16 @@ function toast(m){ const t=$('#toast'), tx=$('#toastTxt'); if(t&&tx) tx.textCont
   if(t) t.classList.add('on');
   clearTimeout(t&&t._t); if(t) t._t=setTimeout(()=>t.classList.remove('on'),3000); }
 try{ const _tx=$('#toastX'); if(_tx) _tx.addEventListener('click',()=>{ const t=$('#toast'); if(t) t.classList.remove('on'); }); }catch(e){}
+/* V8.1.44：底部半透明双行更新提示条——不遮挡、不影响观看（opacity .5、pointer-events:none），显示成功+详情两行 */
+function showUpdateBanner(title,detail){
+  let b=document.getElementById('updateBanner');
+  if(!b){ b=document.createElement('div'); b.id='updateBanner'; b.className='update-banner';
+    b.innerHTML='<div class="ub1"></div><div class="ub2"></div>'; document.body.appendChild(b); }
+  b.querySelector('.ub1').textContent=String(title||'更新成功');
+  b.querySelector('.ub2').textContent=String(detail||'');
+  b.classList.add('on');
+  clearTimeout(b._t); b._t=setTimeout(()=>b.classList.remove('on'),4000);
+}
 function copyText(t){
   const done=()=>toast('已复制到剪贴板'), fail=()=>toast('复制失败，请手动复制');
   if(navigator.clipboard&&navigator.clipboard.writeText){
@@ -2200,8 +2337,17 @@ function loadSources(srcs, force){
   return Promise.all(groups.map((g,i)=>one(g,i)));
 }
 function refreshAll(force){
-  const b=$('#btnRefresh'); b.classList.add('spin');
-  loadSources(fetchable(), force!==false).finally(()=>setTimeout(()=>b.classList.remove('spin'),300));
+  const b=$('#btnRefresh'); if(b) b.classList.add('spin');
+  /* V8.1.44：点击刷新给出明确反馈——抓取完成后底部显示「更新成功」双行半透明提示条 */
+  const t0=Date.now();
+  try{ showUpdateBanner('正在更新…','正在重新抓取当前分类下所有新闻源'); }catch(e){}
+  return loadSources(fetchable(), force!==false).then(()=>{
+    const sec=((Date.now()-t0)/1000).toFixed(1);
+    const ok=(fetchable()||[]).filter(s=>((state.data[s.id]||{}).items||[]).length).length;
+    try{ showUpdateBanner('✓ 更新成功','已刷新 '+ok+' 个源 · 用时 '+sec+' 秒 · 版本 V'+String(APP_VER||'').replace(/^V/i,'')); }catch(e){}
+  }).catch(e=>{
+    try{ showUpdateBanner('更新未完成','抓取出错：'+String(e&&e.message||e||'未知').slice(0,60)); }catch(e2){}
+  }).finally(()=>setTimeout(()=>{ if(b) b.classList.remove('spin'); },300));
 }
 
 /* ---------------- 聚合 ---------------- */
@@ -2349,6 +2495,13 @@ function isEnTitle(t){
 /* V8.1.42：按用户要求「默认翻译」——英文标题下方默认显示中文译文，上方保留英文原文。
    只有用户明确点过「关闭」（titleTrans===false）才停翻；未设置/老配置缺键一律视为开启。 */
 function titleTrOn(){ return (state.cfg.settings||{}).titleTrans!==false; }
+/* V8.1.43：翻译模式与译文下划线样式。
+   mode: 'both'=双语对照（上英文原文、下中文机翻）；'zh'=仅译文（只显示中文）。
+   style: none/solid/dotted/dashed/dashed-bold/wavy/wavy-bold/box/box-bold。
+   V8.1.46：按用户要求默认「无」——翻译默认开启但译文不带下划线，需要时再到弹窗里选。 */
+function trMode(){ const m=(state.cfg.settings||{}).titleTransMode; return m==='zh'?'zh':'both'; }
+function trStyle(){ const s=(state.cfg.settings||{}).titleTransStyle; return s||'none'; }
+const TR_STYLE_OPTS=[['none','无'],['solid','下划直线'],['dotted','下滑点状线'],['dashed','下划虚线'],['dashed-bold','下划虚线加粗'],['wavy','下划波浪线'],['wavy-bold','下划波浪线加粗'],['box','下划线框'],['box-bold','虚线框加粗']];
 /* V8.0.13：标题疑似被源站反爬混淆（??、+++、===、单字重复）→ 不翻、不套译文，避免一串标题
    共用同一句译文（翻译缓存按标题做 key，混淆标题会撞 key） */
 function isGarbledTitle(t){
@@ -2431,16 +2584,22 @@ try{
 }catch(e){}
 /* 翻译行 HTML：有缓存直接带文字，否则输出空占位元素等批量回填；绝不改动英文原文 */
 const _tIndex={};        /* hash -> 原始英文标题，供 DOM 扫描补翻时反查 */
+/* V8.1.43：译文内部 HTML——统一走这里，回填 DOM 时也用，确保下划线样式不丢 */
+function trInner(z){
+  const st=trStyle();
+  return `<span class="tr-deco trs-${st}">${esc(z)}</span><span class="tr-tag">（机翻）</span>`;
+}
 function tTrHTML(it){
   if(!titleTrOn()) return '';
   if(/^https:\/\/github\.com\//.test(it.url||'')) return '';   /* GitHub 板块不参与（它有自己的简介翻译） */
   const t=(it.title||'').trim();
   if(isGarbledTitle(t)) return '';
   if(!isEnTitle(t)) return '';
-  const z=fixRep(tCache()[t]||'');
   const h=tHash(t);
   _tIndex[h]=t;
-  const inner=z?`${esc(z)}<span class="tr-tag">（机翻）</span>`:'';
+  if(trMode()==='zh') return '';   /* 仅译文模式：译文已在主标题位，不再重复一行 */
+  const z=fixRep(tCache()[t]||'');
+  const inner=z?trInner(z):'';
   return `<span class="zh-tr" data-ttr="${h}">${inner}</span>`;
 }
 /* 渲染后收集当前屏未翻译的英文标题：排队（不丢），批量交给后端（缓存 → 离线模型 → 在线），
@@ -2458,7 +2617,8 @@ function collectTitleTr(items){
     if(isEnTitle(t)) add.push(t);
   });
   /* 兜底：直接扫页面上的空翻译占位（看板一次渲染的条目比聚合列表上限多，只靠 items 会漏） */
-  document.querySelectorAll('#content .zh-tr').forEach(el=>{
+  /* V8.1.43：双语对照扫 .zh-tr，仅译文模式扫主标题位的 .tr-zh（都带 data-ttr） */
+  document.querySelectorAll('#content .zh-tr,#content .tr-zh').forEach(el=>{
     if(el.textContent.trim()) return;
     const t=_tIndex[el.dataset.ttr];
     if(t) add.push(t);
@@ -2466,6 +2626,29 @@ function collectTitleTr(items){
   tEnqueue(add);
   if(_tQ.length) runTQueue();
 }
+/* V8.1.44：通用兜底——任何视图（热榜 / AI科研 / 检索）渲染后出现空的翻译占位就自动入队。
+   这样文献流的英文标题（v53TitleTr）即使不走主 render() 的 collectTitleTr 也能被翻译。 */
+try{
+  if(!window._trObs){
+    window._trObs=new MutationObserver(muts=>{
+      if(!titleTrOn()) return;
+      let need=false;
+      for(const m of muts){
+        for(const n of (m.addedNodes||[])){
+          if(n.nodeType!==1) continue;
+          if(n.matches&&n.matches('.zh-tr,.tr-zh')&&!n.textContent.trim()) need=true;
+          if(n.querySelectorAll&&n.querySelectorAll('.zh-tr:empty,.tr-zh:empty').length) need=true;
+        }
+      }
+      if(need){ try{ collectTitleTr([]); }catch(e){} }
+    });
+    document.addEventListener('DOMContentLoaded',()=>{
+      const c=document.getElementById('content');
+      if(c) window._trObs.observe(c,{childList:true,subtree:true});
+    });
+    if(document.getElementById('content')) window._trObs.observe(document.getElementById('content'),{childList:true,subtree:true});
+  }
+}catch(e){}
 async function tFetchChunk(chunk){
   try{
     const r=await fetch('/api/translate',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -2490,7 +2673,9 @@ async function runTQueue(){
           const z=c2[t]; if(!z) return;
           const h=tHash(t);
           document.querySelectorAll('[data-ttr="'+h+'"]').forEach(el=>{
-            el.innerHTML=esc(z)+'<span class="tr-tag">（机翻）</span>';
+            /* V8.1.43：回填统一带下划线样式；仅译文模式的主标题位（.tr-zh）也命中这里 */
+            el.innerHTML=trInner(z);
+            if(el.classList&&el.classList.contains('tr-zh')) el.title=t;
           });
         });
       }
@@ -2529,12 +2714,19 @@ function trEngineArg(){
 }
 function pgTrOf(it){ return pgTrCache()[it.title]||''; }
 function trTitleHTML(it){
-  const m=pgTrMode();
-  if(!m) return esc(fixRep(titleOf(it)));
-  if(isGarbledTitle(it.title) || mostlyCjk(it.title)) return esc(fixRep(it.title));   /* V8.0.13：中文/混淆标题直出原文，不套译文 */
-  const z=fixRep(pgTrOf(it));
-  if(m==='zh') return `<span title="${esc(it.title)}">${esc(z||fixRep(it.title))}</span>`;
-  return z?`${esc(fixRep(titleOf(it)))}<span class="cntr">${esc(z)}</span>`:esc(fixRep(titleOf(it)));
+  /* V8.1.43：标题区不再受旧 pageTrans 替换影响——上方永远是英文原文（用户要求「上面是原文」）。
+     中文译文统一由 tTrHTML（双语对照=下方一行）/ 本函数的「仅译文」分支呈现，且都带下划线样式。 */
+  const raw=esc(fixRep(titleOf(it)));
+  if(!titleTrOn()) return raw;                                  /* 翻译关闭：纯英文原文 */
+  if(isGarbledTitle(it.title) || mostlyCjk(it.title)) return raw;
+  if(!isEnTitle((it.title||'').trim())) return raw;
+  if(trMode()==='zh'){
+    /* 仅译文模式：主标题位直接显示中文译文（带样式），英文原文收进 title 悬浮提示 */
+    const t=(it.title||'').trim(), z=fixRep(tCache()[t]||pgTrOf(it)||'');
+    const h=tHash(t); _tIndex[h]=t;
+    return `<span class="tr-zh" title="${esc(t)}" data-ttr="${h}">${z?trInner(z):''}</span>`;
+  }
+  return raw;   /* 双语对照：上方英文原文；下方由 tTrHTML 补带样式的中文译文 */
 }
 function collectPageTr(items){
   const m=pgTrMode(); if(!m||_pgTrBusy) return;
@@ -2596,6 +2788,7 @@ function toggleTrPop(){
   const old=$('#trPop'); if(old){ old.remove(); return; }
   const S=(state.cfg.settings||{});
   const on=S.titleTrans!==false;  /* V8.1.42：默认翻译，只有显式关闭才算关 */
+  const mode=trMode(), st=trStyle();
   const isAnd=!!(window.RebangNative&&RebangNative.mlStatus);
   const offModel=S.offModel||(isAnd?'mlkit':'argos');
   const pop=document.createElement('div'); pop.id='trPop';
@@ -2603,11 +2796,20 @@ function toggleTrPop(){
   /* V8.0.9：原「设置 → 英文标题翻译显示 / 离线翻译模型」搬到这里；去掉「自动/仅离线」和长篇说明 */
   pop.innerHTML=`
     <div style="color:var(--sub);font-size:11.5px;margin-bottom:5px">英文标题翻译显示</div>
-    <div style="display:flex;gap:6px;margin-bottom:11px;flex-wrap:wrap">
+    <div style="display:flex;gap:6px;margin-bottom:9px;flex-wrap:wrap">
       <button class="mini ${on?'primary':''}" data-tt="1">开启</button>
       <button class="mini ${!on?'primary':''}" data-tt="0">关闭</button>
       <button class="mini" data-tt="restore" title="清掉已翻译的内容和缓存，恢复英文原标题（下次可再点「开启」重新翻译）">恢复</button>
     </div>
+    <div style="color:var(--sub);font-size:11px;margin-bottom:4px">显示模式</div>
+    <div style="display:flex;gap:5px;margin-bottom:9px;flex-wrap:wrap">
+      <button class="mini ${mode==='both'?'primary':''}" data-tm="both" title="上方英文原文、下方中文机翻">双语对照</button>
+      <button class="mini ${mode==='zh'?'primary':''}" data-tm="zh" title="只显示中文译文">仅译文</button>
+    </div>
+    <div style="color:var(--sub);font-size:11px;margin-bottom:4px">译文样式</div>
+    <select id="trStyleSel" style="width:100%;box-sizing:border-box;margin-bottom:10px;padding:5px 7px;border-radius:7px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font-size:12px">
+      ${TR_STYLE_OPTS.map(o=>`<option value="${o[0]}" ${st===o[0]?'selected':''}>${o[1]}</option>`).join('')}
+    </select>
     <div style="color:var(--sub);font-size:11.5px;margin-bottom:3px">离线翻译模型 <span id="trOffSt" style="opacity:.85">读取中…</span></div>
     <select id="trModelSel" style="width:100%;box-sizing:border-box;margin-bottom:6px;padding:5px 7px;border-radius:7px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font-size:12px">
       <option value="argos" ${offModel==='argos'&&!isAnd?'selected':''} ${isAnd?'disabled':''}>Marian·CTranslate2 英→中（约 68MB）${isAnd?'（电脑端专用）':''}</option>
@@ -2636,6 +2838,19 @@ function toggleTrPop(){
     paintOff(); render(); toggleTrPop(); toggleTrPop();
     toast(v?'已开启：英文标题下方显示中文（本机离线翻译）':'已关闭英文标题翻译');
   });
+  /* V8.1.43：显示模式切换（双语对照 / 仅译文） */
+  pop.querySelectorAll('[data-tm]').forEach(b=>b.onclick=()=>{
+    S.titleTransMode=b.dataset.tm; saveCfg();
+    render(); toggleTrPop(); toggleTrPop();
+    toast(S.titleTransMode==='zh'?'已切换：仅显示中文译文':'已切换：双语对照（上原文下译文）');
+  });
+  /* V8.1.43：译文下划线样式（无 / 直线 / 点状线 / 虚线 / 波浪线 / 框 …） */
+  const ssel=pop.querySelector('#trStyleSel');
+  if(ssel) ssel.onchange=()=>{
+    S.titleTransStyle=ssel.value; saveCfg();
+    render();
+    toast('译文样式：'+((TR_STYLE_OPTS.find(o=>o[0]===ssel.value)||[])[1]||ssel.value));
+  };
   /* 离线模型状态：桌面读 /api/offline/status，安卓读 ML Kit 状态 */
   const stEl=pop.querySelector('#trOffSt'), actEl=pop.querySelector('#trOffAct');
   const paintOff=()=>{
@@ -3113,6 +3328,32 @@ function dockClearSide(){
   document.querySelectorAll('#sidebar .labSide,#sidebar .examSide').forEach(n=>n.remove());
 }
 
+/* V8.1.50：确保科研侧栏（#labSide）存在并停靠。
+   历史坑：litsearch / mylib / fund 三个独立视图在 render() 里先 dockClearSide()
+   摘掉 #labSide，却只 render 内容区、没有重建侧栏面板 —— 于是切到「检索文献/
+   我的文献/科研基金」后左侧栏科研导航整套消失（只剩被 lab-dock 隐藏掉的新闻源，
+   表现为「AI 科研侧边栏内容消失」，偶发其实是稳定复现）。这里做幂等兜底：
+   缺 #labSide 就按 lab 视图同款结构重建、停靠、重绘；已有则只保证事件已绑定。 */
+function ensureLabSide(){
+  if(document.body.classList.contains('exam-dock')) return;   // 职业考试用自己的 examSide
+  let ls=document.querySelector('#labSide')||document.querySelector('#sidebar .labSide');
+  if(!ls){
+    const c=document.querySelector('#content');
+    if(!c) return;
+    ls=document.createElement('aside');
+    ls.className='labSide'; ls.id='labSide';
+    c.insertBefore(ls, c.firstChild);
+    if(!c.__labDelegated){
+      c.__labDelegated=true;
+      c.addEventListener('click', labClick);
+      c.addEventListener('change', labChange);
+      c.addEventListener('keydown', labKey);
+    }
+  }
+  labDockSide();
+  try{ labPaintSide(); }catch(e){}
+}
+
 function renderLab(c){
   /* V8.1.12：先清掉所有停靠面板（含可能残留的职业考试分类面板），再重建 */
   dockClearSide();
@@ -3419,6 +3660,12 @@ function labClick(ev){
       a.href=URL.createObjectURL(blob); a.download='专题集合-'+new Date().toISOString().slice(0,10)+'.md'; a.click();
       setTimeout(()=>URL.revokeObjectURL(a.href),1200); toast('已下载专题集合');
     }catch(e){ toast('下载失败'); } return; }
+  if(act==='go-mylib'){ state.view='mylib'; renderSidebar(); render(); labCloseSideM(); return; }
+  /* V8.1.46：AI 科研侧栏「检索文献」入口 */
+  if(act==='goto-litsearch'){ state.view='litsearch'; renderSidebar(); render(); labCloseSideM(); return; }
+  /* V8.1.47：AI 科研侧栏「科研基金」入口 */
+  if(act==='go-fund'){ state.view='fund'; renderSidebar(); render(); labCloseSideM(); return; }
+  if(act&&act.indexOf('fund-')===0) return fundAct(act,a);
   if(act==='v53-library'){ return v53ShowLibrary(); }
   if(act==='v53-read-pack'){ return v53ReadPack(id); }
   if(act==='v53-pack'){ return v53Pack(id,a.dataset.title||''); }
@@ -3747,6 +3994,16 @@ async function labLoad(attempt){
   attempt=attempt||0;
   const seq=++_labSeq;
   LAB.busy=true; LAB.err='';
+  /* V8.2.1：分类切换卡死兜底看门狗——任何原因（请求挂起/单飞复用旧 promise/异常提前返回）
+     导致 9 秒内没走到函数末尾解除 busy，就强制解锁重绘，界面绝不永久卡在 loading。 */
+  if(state._labWatchdog) clearTimeout(state._labWatchdog);
+  state._labWatchdog=setTimeout(()=>{
+    if(seq!==_labSeq) return;              // 已被更新的请求取代，不用管
+    if(LAB.busy){ LAB.busy=false; LAB.offline=true;
+      LAB.err=LAB.err||'加载稍慢，已显示可用内容；可再次点击重试';
+      try{ labPaintSide(); labPaintBody(true); }catch(e){}
+    }
+  },9000);
   /* V8.1.17：秒开——先把 localStorage 里的上次成功快照画出来（毫秒级），
      网络数据随后到达再覆盖重绘；首次打开（无快照）仍走原加载流程 */
   try{
@@ -3771,35 +4028,33 @@ async function labLoad(attempt){
       +'不用重复点击，加载完自动显示。</div>';
   },2500);
   const sc=($('#labMain')||{}).scrollTop||0;
+  /* V8.1.49：打开/显示提速——原来 overview 串行 await 完才发当前页请求（1.5s+1.4s=3s），
+     改为 Promise.all 并行发，网络往返重叠，首屏约 1.5s。雷达的二级请求在 overview 回来后再发。 */
   try{
-    const ov=await labApi('/api/lab/overview');
+    let subUrl='';
+    if(LAB.tab==='today') subUrl='/api/lab/today';
+    else if(LAB.tab==='leads') subUrl='/api/lab/leads?'+labQueryStr();
+    else if(LAB.tab==='brief'&&LAB.reportSub!=='weekly') subUrl='/api/lab/brief?kind=daily&day='+encodeURIComponent(LAB.day||'');
+    else if((LAB.tab==='brief'&&LAB.reportSub==='weekly')||LAB.tab==='weekly'){ if(!LAB.weekly) subUrl='/api/lab/brief?kind=weekly'; }
+    else if(LAB.tab==='radar'||LAB.tab==='rules') subUrl='/api/radar/overview';
+    // overview 与当前页数据并行；雷达页的 overview 也照发（侧栏统计依赖 LAB.ov）
+    const [ov,j]=await Promise.all([
+      labApi('/api/lab/overview'),
+      subUrl ? labApi(subUrl) : Promise.resolve(null)
+    ]);
     if(seq!==_labSeq) return;
     if(ov&&ov.ok){ LAB.ov=ov; labSnapSet('ov',ov); } else if(ov&&ov.error) LAB.err=ov.error;
     if(LAB.tab==='today'){
-      const j=await labApi('/api/lab/today');
-      if(seq!==_labSeq) return;
       if(j&&j.ok){ LAB.today=j; labSnapSet('today',j); } else if(j&&j.error) LAB.err=j.error;
     }else if(LAB.tab==='leads'){
-      const j=await labApi('/api/lab/leads?'+labQueryStr());
-      if(seq!==_labSeq) return;
       if(j&&j.items){ LAB.items=(j&&j.items)||[]; LAB.total=(j&&j.total)||0; labSnapSet('leads:'+labQueryStr(),j); }
       if(j&&j.error) LAB.err=j.error;
     }else if(LAB.tab==='brief'&&LAB.reportSub!=='weekly'){
-      const j=await labApi('/api/lab/brief?kind=daily&day='+encodeURIComponent(LAB.day||''));
-      if(seq!==_labSeq) return;
       if(j&&j.ok){ LAB.brief=j; _labBriefDay=j.day||''; LAB.day=j.day||LAB.day; labSnapSet('brief',j); }
       else LAB.err=(j&&j.error)||'生成简报失败';
-    }else if(LAB.tab==='brief'&&LAB.reportSub==='weekly' && !LAB.weekly){
-      const j=await labApi('/api/lab/brief?kind=weekly');
-      if(seq!==_labSeq) return;
-      if(j&&j.ok){ LAB.weekly=j; labSnapSet('weekly',j); } else LAB.err=(j&&j.error)||'生成周报失败';
-    }else if(LAB.tab==='weekly' && !LAB.weekly){
-      const j=await labApi('/api/lab/brief?kind=weekly');
-      if(seq!==_labSeq) return;
+    }else if((LAB.tab==='brief'&&LAB.reportSub==='weekly')||LAB.tab==='weekly'){
       if(j&&j.ok){ LAB.weekly=j; labSnapSet('weekly',j); } else LAB.err=(j&&j.error)||'生成周报失败';
     }else if(LAB.tab==='radar'||LAB.tab==='rules'){
-      const j=await labApi('/api/radar/overview');
-      if(seq!==_labSeq) return;
       if(j&&j.ok){ LAB.radar.ov=j; labSnapSet('radar',j); } else LAB.err=(j&&j.error)||'相关期刊加载失败';
       if(LAB.tab==='rules'){
         if(LAB.rules.sub==='over'&&!LAB.radar.jover){ /* 单刊补丁页无需额外请求，直接从配置读 */ }
@@ -3846,6 +4101,7 @@ async function labLoad(attempt){
   }
   if(seq!==_labSeq) return;
   LAB.busy=false;
+  if(state._labWatchdog){ clearTimeout(state._labWatchdog); state._labWatchdog=null; }
   if(LAB.offline&&!LAB.err){ LAB.offline=false; }
   try{ v53LoadSide(); }catch(e){}
   labPaintSide(); labPaintBody();
@@ -4190,6 +4446,18 @@ function openResearchSection(id){
   LAB.tab='radar'; LAB.radar.sub=id;
   const s=v5SideState().groups.rel_journals; s.expanded=true; s.last=id; v5SideSave();
   try{ const h='#lab-radar-'+id; if(location.hash!==h) history.replaceState(null,'',location.pathname+location.search+h); }catch(e){}
+  /* V8.2.1：进入即自动加载——原来要手动点「查看入库统计/明细」「刷新体检」才有内容，
+     用户看到的是整块空白。现在 nsfc 自动拉统计+明细，v31 自动拉体检+变量对且默认展开。 */
+  if(id==='nsfc'){
+    const N=LAB.nsfc=LAB.nsfc||{};
+    if(!N.stat) nsfcApi('status').then(j=>{ N.stat=j||{}; labPaintBody(true); }).catch(()=>{});
+    if(!N.items) nsfcApi('items',{category:'',limit:'300'}).then(j=>{ N.items=j||{}; N.itemCat=''; labPaintBody(true); }).catch(()=>{});
+  }
+  if(id==='v31'){
+    const V=LAB.radar.v31=LAB.radar.v31||{};
+    V.groupOpen=true;   // 默认展开「新增研究环节」
+    if(!V.loaded) v31Load();
+  }
   labLoad();
   setTimeout(()=>{
     labPaintSide();
@@ -4226,6 +4494,10 @@ function labPaintSide(){
         <span class="chev">▸</span><span class="ic">🎯</span><span>相关期刊</span><span class="cnt">${_rc!==undefined?(_rc||'0'):((LAB.v5Counts||{}).topics||'')}</span></button>
       <div class="sgKids">`+kids.map(k=>`<button class="sgKid ${inGroup&&LAB.radar.sub===k[0]?'on':''}" data-act="side-tab" data-side-tab="${k[0]}">
         <span>${k[1]}</span><span>${k[2]}</span><span class="cnt"></span></button>`).join('')+`</div></div>`;
+  /* V8.1.46：按用户要求，「检索文献 / 我的文献」从主侧栏移进 AI 科研侧栏，紧跟「相关期刊」之后 */
+  h+=`<button data-act="goto-litsearch" class="${state.view==='litsearch'?'on':''}" title="国内外学术检索：OpenAlex / Crossref、知网 / 万方 / 维普，题名/作者/期刊/机构/DOI 五维"><span class="ic">🔍</span>检索文献</button>`;
+  h+=`<button data-act="go-mylib" class="${state.view==='mylib'?'on':''}" title="批量导入自己的全篇文献，结构化精读 + 引用"><span class="ic">📚</span>我的文献</button>`;
+  h+=`<button data-act="go-fund" class="${state.view==='fund'?'on':''}" title="科研基金：国自然/国社科/科技计划/人才/部委/省市校院/学会/横向统一项目卡，按可申报性与五类方向对口筛选，含申报日历与文献打通"><span class="ic">🏛</span>科研基金</button>`;
   h+=`<button data-act="side-mine" class="${LAB.radar&&LAB.radar.mine?'on':''}"><span class="ic">📁</span>我的开题卡</button>`;
   /* V8.1.37：帮助移到「相关期刊」分组之后（原来排在最前），按用户要求调整顺序 */
   h+=`<button data-lab="help" class="${LAB.tab==='help'?'on':''}"><span class="ic">❓</span>帮助</button>`;
@@ -4283,12 +4555,8 @@ function labPaintBody(keep){
     +'<button class="mini" id="labRetryBtn" data-act="retry" style="margin-left:6px">重试</button>'
     +'<button class="mini" data-act="reload-page" style="margin-left:4px" title="整页重新加载（适合服务刚重启、页面状态卡住时）">刷新页面</button></div>'+h;
   m.innerHTML=h;
-  if(state&&state.view==='lab'&&!m.querySelector('[data-act=lab-translate-page]')){
-    const tb=document.createElement('button');
-    tb.className='btn2 labTransFloat'; tb.dataset.act='lab-translate-page';
-    tb.title='仅翻译 AI 科研页面，使用本机已下载离线模型；不影响新闻/聚合/其他板块';
-    tb.textContent='译此页(本地)'; m.appendChild(tb);
-  }
+  /* V8.1.49：去掉右上角浮动的「译此页(本地)」按钮——与 APK 底栏/顶栏翻译按钮功能重复，
+     用户要求只保留下方那个。翻译功能本身（labTranslatePage / 顶栏一键翻译本页）仍完整保留。 */
   try{ m.querySelectorAll('details[data-dk]').forEach((d,i)=>{
     const k=d.getAttribute('data-dk')||('i'+i);
     if(k in openSet) d.open=openSet[k];
@@ -4675,6 +4943,7 @@ function labBodyRadar(){
     <button class="btn2 primary" data-act="radar-fetch">抓取最新期刊</button>
     <button class="btn2" data-act="v5-entity-dict" title="Crossref / OpenAlex 七类实体字段说明">学术实体说明</button>
     <button class="btn2" data-act="v5-entity-search">检索国外实体</button>
+    <button class="btn2" data-act="go-mylib" title="批量导入自己的全篇文献，结构化精读 + 引用">📚 我的文献库</button>
     <button class="btn2" data-act="v5-maint">⚙ 维护</button></div>
     <div class="rdRuleBar"><details><summary>判定规则 ⓘ（点开看）</summary>
       三证按 V 必需 + D 字段级 + R/M 二选一；候选题只看有标题的题目，内建类目不计入。
@@ -5575,6 +5844,16 @@ async function v31Load(){
     const v=LAB.radar.v31;
     v.health=H||{}; v.pairs=(P&&P.pairs)||[]; v.loaded=true; v.at=nowMinLabel();
     labPaintBody(true);
+    /* V8.2.1：首次进入若还没有变量对，自动幂等导入内置 16 对（不再让用户手动点、不再空白等待） */
+    if(!v.pairs.length && !v._autoImported){
+      v._autoImported=true;
+      labPost('/api/labv31/import-pairs',{}).then(()=>{
+        return Promise.all([labApi('/api/labv31/health'),labApi('/api/labv31/pairs')]);
+      }).then(([H2,P2])=>{
+        v.health=H2||{}; v.pairs=(P2&&P2.pairs)||[]; v.at=nowMinLabel();
+        labPaintBody(true);
+      }).catch(()=>{});
+    }
   }catch(e){ toast('双通道读取失败：'+labErrMsg(e)); LAB.radar.v31.loaded=true; labPaintBody(true); }
 }
 
@@ -5790,6 +6069,20 @@ function v53Link(x){
   const title=x&&(x.title||x.name)?(x.title||x.name):'题名待核';
   if(!u) return esc(title);
   return `<a href="${esc(u)}" target="_blank" rel="noopener" title="点击跳转：${esc(kind||u)}">${esc(title)} <span style="font-size:10px;opacity:.65">↗</span></a>`;
+}
+/* V8.1.44：文献流标题翻译——复用热榜同一套 tTrHTML（带 data-ttr，由 runTQueue 回填，共享模式与下划线样式）。
+   双语对照：保留可点英文链接 + 下方中文机翻行；仅译文：链接文字换成中文译文（英文原文进 title）。 */
+function v53TitleTr(x){
+  const link=v53Link(x);
+  if(!titleTrOn()) return link;
+  const t=String((x&&(x.title||x.name))||'').trim();
+  if(isGarbledTitle(t)||!isEnTitle(t)) return link;
+  if(trMode()==='zh'){
+    const z=fixRep(tCache()[t]||''), h=tHash(t); _tIndex[h]=t;
+    const deco=z?trInner(z):'';
+    return `<a href="#" class="tr-zh" data-ttr="${h}" title="${esc(t)}" onclick="return false">${deco||esc(t)}</a>`;
+  }
+  return link+tTrHTML(x);
 }
 /* 来源可追溯信息块：题名/刊名/年/摘要原句/DOI/发布时间/原文/引用位置/获取日期。缺字段写待核，不编造 */
 function v53Trace(x){
@@ -6196,6 +6489,571 @@ function nsfcAct(act,el){
   }
 }
 
+/* ============ V8.1.44 我的文献库（独立视图 mylib）============
+   批量导入自己的全篇文献资料：多文件 / 文件夹 / 粘贴全文，本地存储不上传服务器。
+   按「文献·理论·数据·方法·结论·局限·精读」结构化展示 + 摘要 + 引用 + 选中复制。 */
+const MYLIB_FIELDS=[['title','文献 / 题名'],['theory','理论'],['data','数据'],['method','方法'],['conclusion','结论'],['limitation','局限'],['reading','精读']];
+function myLibGet(){ try{ const a=JSON.parse(localStorage.getItem('hb_mylib')||'[]'); return Array.isArray(a)?a:[]; }catch(e){ return []; } }
+function myLibSet(a){ try{ localStorage.setItem('hb_mylib',JSON.stringify(a||[])); return true; }catch(e){ toast('本机存储空间不足，建议减少单篇全文长度'); return false; } }
+function myLibId(){ return 'd'+Date.now().toString(36)+Math.random().toString(36).slice(2,6); }
+/* 从一段文献全文里尽力抽取结构化字段：题名 / 作者 / 期刊 / 年 / DOI / 摘要 / 七列。
+   识别「字段名：内容」或英文 Filename: / Abstract: 等；识别不到的留空由用户手填，不编造。 */
+function myLibParse(text,fileName){
+  const raw=String(text||'').replace(/\r/g,'');
+  const lines=raw.split('\n').map(x=>x.trim()).filter(Boolean);
+  let title=(fileName||'').replace(/\.(pdf|txt|md|docx?|wps)$/i,'').replace(/[_-]+/g,' ').trim();
+  const stripKey=s=>String(s||'').replace(/^(?:title|题名|文献)\s*[:：]\s*/i,'').trim();
+  const first=lines.find(x=>x.length>=8&&x.length<=200&&!/^(abstract|摘要|doi|keywords|关键词)/i.test(x));
+  if(first&&first.length>title.length*0.6) title=stripKey(first);
+  else title=stripKey(title);
+  const grab=(re)=>{ const m=raw.match(re); return m?(m[1]||'').trim():''; };
+  const doi=grab(/\b(10\.\d{4,9}\/[^\s"'<>）)]+)/i)||grab(/(?:doi\s*[:：]\s*)([^\s,;]+)/i);
+  const year=grab(/(?:year|年|年份)\s*[:：]\s*((?:19|20)\d{2})/i)||grab(/\b((?:19|20)\d{2})\b/);
+  const journal=grab(/(?:journal|期刊|刊名)\s*[:：]\s*([^\n,，;；]{2,80})/i);
+  const authors=grab(/(?:authors?|作者)\s*[:：]\s*([^\n]{2,160})/i);
+  const STOP='keywords|关键词|理论|数据|方法|结论|局限|精读|摘要|abstract|title|题名|作者|journal|year|doi|[A-Z][a-z]+\\s*:|={3,}';
+  const abstract=grab(new RegExp('(?:abstract|摘要)\\s*[:：]?\\s*([\\s\\S]{0,4000}?)(?=\\n\\s*(?:'+STOP+')|$)','i'));
+  const field=(cn,en)=>grab(new RegExp('(?:'+cn+'|'+en+')\\s*[:：]\\s*([^\\n]{0,3000})(?=\\n\\s*(?:'+STOP+')|$)','i'));
+  return {id:myLibId(),title:title||'未命名文献',authors,journal,year:year||'',doi,
+    source:fileName||'粘贴导入',abstract:abstract.slice(0,8000),
+    theory:field('理论','theory'),data:field('数据','data'),method:field('方法','method'),
+    conclusion:field('结论','conclusion'),limitation:field('局限','limitation'),reading:field('精读','reading'),
+    added:new Date().toISOString().slice(0,16)};
+}
+function renderMylib(c){
+  c.innerHTML=`<div class="ls-wrap">
+    <div style="margin:2px 0 10px"><button class="mini" data-act="back-to-lab" title="返回 AI 科研">← 返回 AI 科研</button></div>
+    <div class="ls-card"><h3>📚 我的文献库 · 批量导入</h3>
+      <div class="ls-note">把你已下载的文献资料（TXT / Markdown / Word 文本 / PDF 复制出的文字）批量导入。全部保存在<strong>本机浏览器</strong>，不上传服务器。支持一次选多个文件或整个文件夹；PDF 请在阅读器里复制文字后粘贴，或转为 TXT。识别不到的字段留空，可点开手动补全。</div>
+      <div class="ls-row" style="gap:8px">
+        <button class="btn2 primary" data-my-act="pick-files">选择文件（可多选）</button>
+        <button class="btn2" data-my-act="pick-folder">选择文件夹</button>
+        <button class="btn2" data-my-act="add-one">＋ 单篇录入</button>
+        <input type="file" id="myFiles" multiple accept=".txt,.md,.docx,.doc,.pdf" style="display:none">
+        <input type="file" id="myFolder" webkitdirectory directory multiple style="display:none">
+      </div>
+      <details style="margin-top:8px"><summary style="cursor:pointer;font-size:12px;color:var(--blue)">粘贴全文批量导入（多篇之间用单独一行 ===== 分隔）</summary>
+        <textarea id="myPaste" placeholder="可粘贴多篇文献全文；每篇之间用单独一行的 ===== 隔开。识别「题名/作者/期刊/年/DOI/摘要/理论/数据/方法/结论/局限/精读」等字段。" style="width:100%;min-height:130px;box-sizing:border-box;margin:6px 0;padding:9px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);color:var(--text);font-size:12.5px"></textarea>
+        <button class="mini" data-my-act="paste">导入粘贴内容</button>
+      </details>
+    </div>
+    <div class="ls-card"><div class="ls-row"><b id="myCount"></b><span class="spacer" style="flex:1"></span>
+      <input id="mySearch" placeholder="搜索题名 / 作者 / DOI / 字段" style="flex:1;min-width:160px;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);color:var(--text);font-size:12.5px">
+      <button class="mini" data-my-act="export-all">导出全部(CSV)</button>
+      <button class="mini" data-my-act="clear-all" title="删除本机全部文献">清空</button></div>
+      <div id="myList" class="ls-res"></div>
+    </div>
+  </div>`;
+  const wrap=c.querySelector('.ls-wrap');
+  wrap.addEventListener('click',myLibClick);
+  const sf=c.querySelector('#myFiles'), fo=c.querySelector('#myFolder');
+  if(sf) sf.onchange=()=>myLibReadFiles(sf.files);
+  if(fo) fo.onchange=()=>myLibReadFiles(fo.files);
+  const se=c.querySelector('#mySearch'); if(se) se.oninput=()=>myPaintList();
+  myPaintList();
+}
+function myPaintList(){
+  const box=$('#myList'), cnt=$('#myCount'); if(!box) return;
+  const all=myLibGet();
+  const q=(($('#mySearch')||{}).value||'').trim().toLowerCase();
+  const list=q?all.filter(d=>JSON.stringify(d).toLowerCase().includes(q)):all;
+  if(cnt) cnt.textContent='共 '+all.length+' 篇文献'+(q?' · 命中 '+list.length:'');
+  if(!list.length){ box.innerHTML='<div class="labEmpty"><div class="big">📚</div>还没有文献，点上方「选择文件」或粘贴全文导入。</div>'; return; }
+  box.innerHTML=list.map((d,i)=>{
+    const fields=MYLIB_FIELDS.slice(1).map(([k,label])=>{
+      const v=(d[k]||'').trim();
+      return `<div style="margin:5px 0"><b style="color:var(--blue);font-size:11.5px">${label}</b>：<span class="my-field" data-my-copy="${k}" data-idx="${all.indexOf(d)}" style="cursor:pointer;user-select:text" title="点击复制此字段">${v?esc(v.slice(0,600))+(v.length>600?'…':''):'<span style="color:var(--sub)">待补（点「编辑」填写）</span>'}</span></div>`;
+    }).join('');
+    return `<div class="v5Card" style="border-color:var(--line)">
+      <div class="top"><b style="font-size:13.5px;user-select:text">${esc(d.title||'未命名文献')}</b><span class="spacer" style="flex:1"></span>
+        <span class="labStatLine" style="margin:0">${esc(d.year||'')}${d.journal?' · '+esc(d.journal):''}</span></div>
+      <div class="meta" style="user-select:text">${esc(d.authors||'作者待补')}${d.doi?' · DOI '+esc(d.doi):''} · 来源 ${esc(d.source||'')} · ${esc(d.added||'')}</div>
+      ${d.abstract?`<div class="ls-note" style="user-select:text"><b>摘要：</b>${esc(d.abstract.slice(0,900))}${d.abstract.length>900?'…':''}</div>`:''}
+      <details><summary style="cursor:pointer;font-size:12px;color:var(--blue)">结构化内容（理论 / 数据 / 方法 / 结论 / 局限 / 精读）· 点文字可复制</summary>
+        <div style="padding:6px 0">${fields}</div></details>
+      <div class="acts" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+        <button class="mini" data-my-act="cite" data-idx="${all.indexOf(d)}">复制引用</button>
+        <button class="mini" data-my-act="edit" data-idx="${all.indexOf(d)}">编辑</button>
+        <button class="mini" data-my-act="copy-all" data-idx="${all.indexOf(d)}">复制全文</button>
+        ${d.doi?`<a class="mini" href="https://doi.org/${esc(String(d.doi).replace(/^https?:\/\/(dx\.)?doi\.org\//i,''))}" target="_blank" rel="noopener">DOI ↗</a>`:''}
+        <button class="mini" data-my-act="del" data-idx="${all.indexOf(d)}" style="color:#dc2626">删除</button>
+      </div></div>`;
+  }).join('');
+}
+function myLibReadFiles(files){
+  const arr=[...files].filter(f=>/\.(txt|md|markdown|docx?|pdf|wps)$/i.test(f.name)||f.type.startsWith('text/'));
+  if(!arr.length) return toast('没有可导入的文件（支持 txt/md/doc/docx/pdf 复制文本）');
+  let done=0,added=0;
+  arr.forEach(f=>{
+    const rd=new FileReader();
+    rd.onload=()=>{ try{ const d=myLibParse(String(rd.result||''),f.name); const all=myLibGet(); all.push(d); myLibSet(all); added++; }catch(e){}
+      if(++done===arr.length){ myPaintList(); toast('已导入 '+added+' 篇文献'); showUpdateBanner('✓ 导入成功','新增 '+added+' 篇文献到我的文献库'); } };
+    rd.onerror=()=>{ if(++done===arr.length){ myPaintList(); toast('部分文件读取失败'); } };
+    rd.readAsText(f,'UTF-8');
+  });
+}
+function myLibClick(e){
+  if(e.target.closest('[data-act="back-to-lab"]')){ state.view='lab'; renderSidebar(); render(); return; }
+  const cp=e.target.closest('[data-my-copy]');
+  if(cp){ const all=myLibGet(), d=all[+cp.dataset.idx]; if(d&&d[cp.dataset.myCopy]) copyText(d[cp.dataset.myCopy]); else toast('该字段为空'); return; }
+  const b=e.target.closest('[data-my-act]'); if(!b) return;
+  const act=b.dataset.myAct, all=myLibGet(), idx=+b.dataset.idx;
+  if(act==='pick-files'){ const f=$('#myFiles'); if(f) f.click(); return; }
+  if(act==='pick-folder'){ const f=$('#myFolder'); if(f) f.click(); return; }
+  if(act==='paste'){
+    const t=(($('#myPaste')||{}).value||'').trim(); if(!t) return toast('请先粘贴文献内容');
+    const parts=t.split(/^\s*====+\s*$/m).filter(x=>x.trim());
+    parts.forEach(p=>all.push(myLibParse(p,'粘贴导入')));
+    myLibSet(all); myPaintList(); toast('已导入 '+parts.length+' 篇');
+    return;
+  }
+  if(act==='add-one'){ myEdit(null); return; }
+  if(act==='edit'){ myEdit(all[idx]); return; }
+  if(act==='del'){ if(!confirm('删除这篇文献？')) return; all.splice(idx,1); myLibSet(all); myPaintList(); toast('已删除'); return; }
+  if(act==='cite'){ copyText(myCite(all[idx])); toast('引用已复制（GB/T 7714）'); return; }
+  if(act==='copy-all'){ const d=all[idx]; copyText(MYLIB_FIELDS.map(([k,l])=>l+'：'+(d[k]||'')).join('\n')+(d.abstract?'\n摘要：'+d.abstract:'')); toast('全文已复制'); return; }
+  if(act==='clear-all'){ if(!confirm('删除本机全部文献？不可恢复。')) return; myLibSet([]); myPaintList(); toast('已清空'); return; }
+  if(act==='export-all'){
+    if(!all.length) return toast('还没有文献');
+    const esc2=v=>'"'+String(v||'').replace(/"/g,'""')+'"';
+    const csv=['\ufeff'+MYLIB_FIELDS.map(f=>esc2(f[1])).concat(['摘要','作者','期刊','年','DOI','来源']).join(',')]
+      .concat(all.map(d=>MYLIB_FIELDS.map(([k])=>esc2(d[k])).concat([esc2(d.abstract),esc2(d.authors),esc2(d.journal),esc2(d.year),esc2(d.doi),esc2(d.source)]).join(','))).join('\n');
+    try{ const blob=new Blob([csv],{type:'text/csv;charset=utf-8'}); const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='我的文献库.csv'; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1000); toast('已导出 CSV'); }catch(e){ toast('导出失败'); }
+    return;
+  }
+}
+function myCite(d){
+  if(!d) return '';
+  const au=(d.authors||'作者').split(/[,，;；]/).map(x=>x.trim()).filter(Boolean).slice(0,3).join(', ');
+  const yr=d.year||'年份待核', ti=d.title||'题名待核', jo=d.journal||'刊名待核';
+  let s=au+'. '+ti+'[J]. '+jo+', '+yr;
+  if(d.doi) s+='. DOI:'+String(d.doi).replace(/^https?:\/\/(dx\.)?doi\.org\//i,'');
+  return s;
+}
+function myEdit(d){
+  const isNew=!d; d=d||{id:myLibId(),title:'',authors:'',journal:'',year:'',doi:'',abstract:'',theory:'',data:'',method:'',conclusion:'',limitation:'',reading:'',source:'手动录入',added:new Date().toISOString().slice(0,16)};
+  const inp=(k,label,big)=>`<div style="margin:6px 0"><div style="font-size:11.5px;color:var(--sub);margin-bottom:2px">${label}</div>${big?`<textarea data-myedit="${k}" style="width:100%;min-height:64px;box-sizing:border-box;padding:7px 9px;border:1px solid var(--line);border-radius:7px;background:var(--panel2);color:var(--text);font-size:12.5px">${esc(d[k]||'')}</textarea>`:`<input data-myedit="${k}" value="${esc(d[k]||'')}" style="width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid var(--line);border-radius:7px;background:var(--panel2);color:var(--text);font-size:12.5px">`}</div>`;
+  labModal('<div style="padding:14px 18px;max-height:80vh;overflow:auto"><h3>'+(isNew?'单篇录入':'编辑文献')+'</h3>'
+    +inp('title','文献 / 题名')+inp('authors','作者')+inp('journal','期刊 / 来源')+inp('year','年份')+inp('doi','DOI')
+    +inp('abstract','摘要',true)+inp('theory','理论',true)+inp('data','数据',true)+inp('method','方法',true)
+    +inp('conclusion','结论',true)+inp('limitation','局限',true)+inp('reading','精读',true)
+    +'<div style="margin-top:10px"><button class="btn2 primary" data-my-act="edit-save" data-id="'+esc(d.id)+'">保存</button></div></div>');
+  const sv=document.querySelector('#rbLabModal [data-my-act=edit-save]');
+  if(sv) sv.onclick=()=>{
+    const all=myLibGet(); let target=all.find(x=>x.id===sv.dataset.id);
+    document.querySelectorAll('#rbLabModal [data-myedit]').forEach(el=>{ if(target) target[el.dataset.myedit]=el.value; });
+    if(!target){ all.push(Object.assign({},d)); }
+    myLibSet(all); try{ labModalClose(); }catch(e){} myPaintList(); toast('已保存');
+  };
+}
+/* ============ V8.1.43 检索文献（独立视图 litsearch）============
+   国外：OpenAlex / Crossref 官方入口 + 五个维度真实检索（走 /api/litmeta/search）。
+   国内：知网 / 万方 / 维普，含合法授权方法说明 + 本机保存的授权账号（绝不上传服务器）+ 五维度检索式。 */
+const LS_DIMS=[['title','题名'],['author','作者'],['journal','期刊'],['institution','机构'],['doi','DOI']];
+const LS_FOREIGN_TYPES={title:'works',author:'authors',journal:'sources',institution:'institutions',doi:'works'};
+const LS_SITES={
+  cnki:{name:'中国知网 CNKI',url:'https://www.cnki.net/',adv:'https://kns.cnki.net/kns8s/AdvSearch',color:'#c8161d',
+    auth:'校内/机构授权：连接所在高校或科研院所内网即可直接使用；校外可用学校图书馆的 CARSI 统一身份认证或机构 VPN 登录。个人账号需在知网官网实名注册并购买检索/下载权限（无免费通用账号）。本工具只保存你已有的账号与入口，不会代你登录或绕过授权。',
+    formula:(dim,q)=>{
+      const f={title:'SU',author:'AU',journal:'LY',institution:'AF',doi:'DOI'}[dim]||'SU';
+      return {text:`${f} = '${q}'`,url:'https://kns.cnki.net/kns8s/defaultresult/index?kw='+encodeURIComponent(q)+'&korder='+encodeURIComponent(f)};
+    }},
+  wanfang:{name:'万方数据',url:'https://www.wanfangdata.com.cn/',adv:'https://s.wanfangdata.com.cn/',color:'#0052a5',
+    auth:'校内/机构授权：高校、医院、科研院所内网 IP 自动识别；校外可用机构 VPN / CARSI。个人账号在万方官网注册并购买会员后可用。本工具不收集、不上传你的账号密码，仅存在本机浏览器。',
+    formula:(dim,q)=>{
+      const f={title:'题名',author:'作者',journal:'期刊',institution:'机构',doi:'DOI'}[dim]||'题名';
+      return {text:`${f}: ${q}`,url:'https://s.wanfangdata.com.cn/paper?q='+encodeURIComponent(f+':'+q)};
+    }},
+  cqvip:{name:'维普资讯',url:'https://www.cqvip.com/',adv:'https://qikan.cqvip.com/Qikan/Search/Index',color:'#167b3f',
+    auth:'校内/机构授权：通过高校/科研机构 IP 或机构账号登录；个人需在维普官网注册购买。请遵守各库服务条款，仅将授权用于个人合法科研用途。本工具仅在本机保存你的入口信息，不上传服务器。',
+    formula:(dim,q)=>{
+      const f={title:'M',author:'A',journal:'J',institution:'F',doi:'DOI'}[dim]||'M';
+      return {text:`${f}=${q}`,url:'https://qikan.cqvip.com/Qikan/Search/Index?key='+encodeURIComponent(q)};
+    }}
+};
+function lsAuthGet(){ try{ return JSON.parse(localStorage.getItem('hb_lit_auth')||'{}')||{}; }catch(e){ return {}; } }
+function lsAuthSet(o){ try{ localStorage.setItem('hb_lit_auth',JSON.stringify(o||{})); }catch(e){} }
+/* ========================= V8.1.47 科研基金 ========================= */
+const FUND=window.FUND||{tab:'panorama',system:'',applyable:'',dim:'',q:'',overview:null,cards:null,matrix:null,calendar:null,detail:null,litItems:null,litMode:'project',litQ:'',notice:null,noticeSystem:'',topic:null};
+window.FUND=FUND;
+function fundApi(path){
+  /* 复用 labApi（带 no-store + 超时 + 重试），不要裸 fetch——裸 fetch 在无 cache 选项时会被缓存/挂起 */
+  return labApi(path+(path.indexOf('?')>=0?'&':'?')+'sharecode=2SURQEZFNL');
+}
+function fundBackBar(){
+  return `<div class="ls-backbar"><button data-act="back-to-lab">← 返回 AI 科研</button></div>`;
+}
+function renderFund(c){
+  c.innerHTML=`<div class="ls-wrap">`+fundBackBar()+`
+    <div class="ls-tabs" id="fundTabs">
+      <button data-fund-tab="panorama" class="${FUND.tab==='panorama'?'on':''}">资助全景</button>
+      <button data-fund-tab="notice" class="${FUND.tab==='notice'?'on':''}">项目通知</button>
+      <button data-fund-tab="matrix" class="${FUND.tab==='matrix'?'on':''}">五类方向对口</button>
+      <button data-fund-tab="topic" class="${FUND.tab==='topic'?'on':''}">应用方向对口</button>
+      <button data-fund-tab="calendar" class="${FUND.tab==='calendar'?'on':''}">申报日历</button>
+      <button data-fund-tab="link" class="${FUND.tab==='link'?'on':''}">文献 ⇄ 基金</button>
+    </div>
+    <div id="fundBody">${fundBodyHTML()}</div>
+  </div>`;
+  c.onclick=fundClick;
+  if(FUND.tab==='panorama'&&!FUND.overview){
+    fundApi('/api/fund/overview').then(j=>{ FUND.overview=j; const b=$('#fundBody'); if(b){b.innerHTML=fundPanoramaHTML();} }).catch(()=>{});
+  }
+}
+function fundBodyHTML(){
+  if(FUND.tab==='panorama') return FUND.overview?fundPanoramaHTML():'<div class="labTip">正在载入科研基金全景…</div>';
+  if(FUND.tab==='notice') return FUND.notice?fundNoticeHTML():'<div class="labTip">正在载入项目通知（首次抓取 20 个官网通知源，约需 20–45 秒）…</div>';
+  if(FUND.tab==='matrix') return FUND.matrix?fundMatrixHTML():'<div class="labTip">正在载入五类方向对口矩阵…</div>';
+  if(FUND.tab==='topic') return FUND.topic?fundTopicHTML():'<div class="labTip">正在载入应用方向对口…</div>';
+  if(FUND.tab==='calendar') return FUND.calendar?fundCalendarHTML():'<div class="labTip">正在载入申报日历…</div>';
+  if(FUND.tab==='link') return fundLinkHTML();
+  return '';
+}
+function fundNoticeHTML(){
+  const n=FUND.notice||{};
+  const its=n.items||[];
+  let h=`<div class="labTip" style="font-size:11.5px">独立审核器定时抓取 <b>基金委 / 全国社科工作办 / 科技部 / 教育部</b> 等 20 个官网通知源（含博士后基金、留学基金委、卫健委、体育总局、民政部、发改委、人社部、财政部、央行金融研究所、教育部人文社科、统计局、中医药局、教育科学规划、国科管、省级科技厅、行业学会等），抽取标题/日期/链接；截止日与资助额度用规则从正文抽取，<b>抽不准标「待核」</b>，绝不编造。这也是项目信息的主力来源。数据抓取于 ${esc(n.at||'—')}。</div>`;
+  h+=`<div class="labActs" style="gap:5px;flex-wrap:wrap;margin:8px 0">
+    <button class="btn2 ${!FUND.noticeSystem?'primary':''}" data-fund-nsys="">全部来源（${n.total||0}）</button>
+    ${(n.sources||[]).map(s=>`<button class="btn2 ${FUND.noticeSystem===s.id?'primary':''}" data-fund-nsys="${esc(s.id)}">${esc(s.name)}</button>`).join('')}
+    <button class="btn2" data-fund-act="notice-refresh">↻ 立即刷新</button>
+    <span class="meta">待核 ${n.need_check||0} 条</span></div>`;
+  if(n.errors&&n.errors.length) h+=`<div class="labTip" style="color:#c0392b;font-size:11px">部分源抓取失败：${esc(n.errors.join('；'))}</div>`;
+  if(!its.length) return h+'<div class="labEmpty">暂无通知条目，点「立即刷新」重试。</div>';
+  h+='<div class="fn-list">'+its.map(it=>{
+    const chk=it.need_check;
+    return `<div class="fn-item">
+      <div class="fn-t"><a href="${esc(it.url)}" target="_blank" rel="noopener">${esc(it.title)} ↗</a></div>
+      <div class="fn-m"><span class="fn-src">${esc(it.source)}</span><span>${esc(it.date||'日期待核')}</span>
+        <span class="fn-dl">截止日：${esc(it.deadline||'待核')}</span><span class="fn-am">资助额度：${esc(it.amount||'待核')}</span>
+        ${chk?'<span class="fn-chk">待核</span>':''}</div>
+      ${(it.deadline_ev||it.amount_ev)?`<div class="fn-ev" title="规则抽取证据，供人工核对">${esc([it.deadline_ev,it.amount_ev].filter(Boolean).join(' ｜ ').slice(0,180))}</div>`:''}
+    </div>`;
+  }).join('')+'</div>';
+  return h;
+}
+function fundTopicHTML(){
+  const ts=(FUND.topic&&FUND.topic.topics)||[];
+  let h=`<div class="labTip" style="font-size:11.5px">把你点名的具体研究选题直接对到可申请项目与主管体系。这是五类宏观方向之外的实操落地。</div>`;
+  if(!ts.length) return h+'<div class="labEmpty">暂无应用方向对口。</div>';
+  h+=ts.map(t=>`<div class="labBox" style="margin-top:9px"><div class="labTop"><b>🎯 ${esc(t.topic)}</b><span class="spacer"></span><span class="meta">${esc(t.tag)}</span></div>
+    <div class="fc-row"><span>最对口</span><b>${esc((t.main||[]).join(' · '))}</b></div>
+    <div class="fc-row"><span>可兼顾</span><b>${esc((t.also||[]).join(' · '))}</b></div>
+    <div class="fc-dims">${(t.builtin||[]).map(b=>`<button class="mini" data-fund-act="detail" data-id="${esc(b.id)}">${esc(b.name)} ›</button>`).join('')}</div>
+    <div class="fc-note">${esc(t.note||'')}</div></div>`).join('');
+  return h;
+}
+function fundPanoramaHTML(){
+  const o=FUND.overview||{};
+  const sysobj=o.by_system||{}, appobj=o.by_applyable||{};
+  const AP={A:'个人可自由申报',B:'单位牵头',C:'身份限定',D:'非基金'};
+  const APc={A:'apA',B:'apB',C:'apC',D:'apD'};
+  let h=`<div class="labTip" style="font-size:11.5px">${esc(o.note||'')}</div>`;
+  h+=`<div class="fund-stat">
+    <div class="fs-card"><div class="fs-n">${o.total||0}</div><div class="fs-l">项目卡总数</div></div>
+    ${['A','B','C','D'].map(k=>`<div class="fs-card ${APc[k]}"><div class="fs-n">${appobj[k]||0}</div><div class="fs-l">${AP[k]}</div></div>`).join('')}
+  </div>`;
+  h+=`<div class="labBox" style="margin-top:10px"><div class="labTop"><b>按体系浏览</b><span class="spacer"></span><span class="meta">国自然与国社科是两套独立体系</span></div>
+    <div class="fund-sys" id="fundSys">
+      <button data-fund-sys="" class="${!FUND.system?'on':''}">全部（${o.total||0}）</button>
+      ${(o.systems||[]).map(s=>`<button data-fund-sys="${esc(s)}" class="${FUND.system===s?'on':''}">${esc(s)} ${sysobj[s]||0}</button>`).join('')}
+    </div></div>`;
+  h+=`<div class="labBox" style="margin-top:10px"><div class="labTop"><b>项目卡清单</b><span class="spacer"></span><span class="meta">${FUND.cards?('显示 '+FUND.cards.count+' 个'):''}</span></div>
+    <div class="labActs" style="gap:5px;flex-wrap:wrap;margin:8px 0">
+      ${['A','B','C','D'].map(k=>`<button class="btn2 ${FUND.applyable===k?'primary':''}" data-fund-ap="${k}">${AP[k]}</button>`).join('')}
+      <button class="btn2 ${!FUND.applyable?'primary':''}" data-fund-ap="">全部档位</button>
+      <input id="fundQ" placeholder="搜项目/主管单位" value="${esc(FUND.q||'')}" style="flex:1;min-width:150px;padding:6px 9px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);color:var(--text);font-size:12.5px">
+      <button class="btn2" data-fund-act="search">检索</button></div>
+    <div id="fundCards">${fundCardsHTML()}</div></div>`;
+  if(!FUND.cards){
+    fundApi('/api/fund/cards?system='+encodeURIComponent(FUND.system||'')+'&applyable='+encodeURIComponent(FUND.applyable||'')+'&q='+encodeURIComponent(FUND.q||'')).then(j=>{FUND.cards=j;const el=$('#fundCards');if(el)el.innerHTML=fundCardsHTML();}).catch(()=>{});
+  }
+  return h;
+}
+function fundCardsHTML(){
+  const cs=(FUND.cards&&FUND.cards.cards)||[];
+  if(!cs.length) return '<div class="labEmpty">当前筛选没有项目卡。</div>';
+  const AP={A:'🟢 自由申报',B:'🟡 单位牵头',C:'🔵 身份限定',D:'⚪ 非基金'};
+  return cs.map(f=>`<div class="fund-card">
+    <div class="fc-head"><b>${esc(f.name)}</b><span class="fc-badge ap-${esc(f.applyable)}">${AP[f.applyable]||''}</span></div>
+    <div class="fc-meta">${esc(f.system)} · ${esc(f.tier)} · ${esc(f.agency)}${f.dept?(' · '+esc(f.dept)):''}</div>
+    <div class="fc-row"><span>申报窗口</span><b>${esc(f.window||'待核')}</b></div>
+    <div class="fc-row"><span>经费参考</span><b>${esc(f.amount||'待核')}</b></div>
+    <div class="fc-row"><span>项目编号</span><b>${esc(f.award_no||'—')}</b></div>
+    <div class="fc-dims">${(f.match_dims||[]).map(d=>`<span class="fc-dim">对口：${esc(d)}</span>`).join('')||'<span class="fc-dim">无特定方向对口（情报参考）</span>'}</div>
+    <div class="fc-note">${esc(f.note||'')}</div>
+    <div class="fc-acts">${f.official?`<a class="mini" href="${esc(f.official)}" target="_blank" rel="noopener">官方入口 ↗</a>`:''}<button class="mini" data-fund-act="detail" data-id="${esc(f.id)}">详情 ›</button><button class="mini" data-fund-act="findlit" data-id="${esc(f.id)}">查对口文献 ›</button></div>
+  </div>`).join('');
+}
+function fundMatrixHTML(){
+  const m=FUND.matrix||{rows:[]};
+  let h=`<div class="labTip" style="font-size:11.5px">把你固化的五个研究方向置于中枢，逐个列出对口项目。强度 3=强对口（主渠道），2=可对口。点「查对口文献」用公开元数据反查该方向的成果题录。</div>`;
+  h+=(m.rows||[]).map(r=>`<div class="labBox" style="margin-top:9px"><div class="labTop"><b>🎯 ${esc(r.dim)}</b><span class="spacer"></span><span class="meta">对口 ${r.funds.length} 项</span></div>
+    <div class="labTip" style="font-size:11.5px">${esc(r.note||'')}</div>
+    <div class="fund-mgrid">${r.funds.map(f=>`<div class="fund-mcell">
+      <span class="fc-badge ap-${esc(f.applyable)}">${{A:'自由',B:'单位',C:'身份',D:'非基金'}[f.applyable]||''}</span>
+      <b>${esc(f.name)}</b><span class="fm-sys">${esc(f.system)}</span>
+      <button class="mini" data-fund-act="findlit" data-q="${esc(r.dim)}">查对口文献 ›</button>
+    </div>`).join('')}</div></div>`).join('');
+  return h;
+}
+function fundCalendarHTML(){
+  const cal=FUND.calendar||{months:[]};
+  let h=`<div class="labTip" style="font-size:11.5px">${esc(cal.note||'')}</div>`;
+  if(!(cal.months||[]).length) return h+'<div class="labEmpty">暂无可解析的申报月份。</div>';
+  h+='<div class="fund-cal">'+cal.months.map(m=>`<div class="fc-month"><div class="fcm-h">${m.month} 月<span class="cnt">${m.items.length}</span></div>`+
+    m.items.map(it=>`<div class="fcm-item"><b>${esc(it.name)}</b><span>${esc(it.system)} · ${esc(it.applyable==='A'?'自由申报':'身份限定')}</span><span class="meta">${esc(it.window)}</span>${it.official?`<a class="mini" href="${esc(it.official)}" target="_blank" rel="noopener">官方 ↗</a>`:''}</div>`).join('')+'</div>').join('')+'</div>';
+  return h;
+}
+function fundLinkHTML(){
+  return `<div class="labBox"><div class="labTop"><b>文献 ⇄ 基金打通</b></div>
+    <div class="labTip" style="font-size:11.5px">用公开学术元数据（OpenAlex）按基金方/项目编号取题录，或按研究方向反查带基金信息的成果文献。题名、DOI、年份、被引来自公开字段，基金编号缺项标空，不编造。</div>
+    <div class="labActs" style="gap:6px;flex-wrap:wrap;margin:8px 0">
+      <button class="btn2 ${FUND.litMode==='project'?'primary':''}" data-fund-act="litmode" data-mode="project">按方向查成果</button>
+      <button class="btn2 ${FUND.litMode==='award'?'primary':''}" data-fund-act="litmode" data-mode="award">按编号/基金方反查</button></div>
+    <div class="labActs" style="gap:6px;align-items:center;flex-wrap:wrap">
+      <input id="fundLitQ" placeholder="${FUND.litMode==='project'?'如：家庭金融 养老':'如：723xxxx / National Natural Science Foundation of China'}" value="${esc(FUND.litQ||'')}" style="flex:1;min-width:200px;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);color:var(--text);font-size:12.5px">
+      <button class="btn2 primary" data-fund-act="litsearch">检索</button></div>
+    <div id="fundLitRes" style="margin-top:10px">${fundLitResHTML()}</div></div>`;
+}
+function fundLitResHTML(){
+  if(!FUND.litItems) return '<div class="labTip">输入检索词，查询结果会显示在这里。</div>';
+  const it=FUND.litItems.items||[];
+  if(!it.length) return `<div class="labEmpty">${esc(FUND.litItems.error||'无命中')}</div>`;
+  return `<div class="meta" style="margin-bottom:6px">来源 ${esc(FUND.litItems.source||'OpenAlex')} · 命中 ${it.length} · ${esc(FUND.litItems.note||'')}</div>`+
+    it.map(w=>`<div class="fund-lit"><div class="fl-t">${w.doi?`<a href="https://doi.org/${esc(w.doi)}" target="_blank" rel="noopener">${esc(w.title||'（无题名）')} ↗</a>`:esc(w.title||'（无题名）')}</div>
+      <div class="fl-m">${w.year||'年份待核'} · 被引 ${w.cited!==undefined?w.cited:'—'} ${w.venue?(' · '+esc(w.venue)):''}</div>
+      ${(w.grants||[]).length?('<div class="fl-g">基金：'+w.grants.map(g=>esc([g.funder,g.award].filter(Boolean).join(' / '))).join('；')+'</div>'):'<div class="fl-g" style="color:var(--sub)">基金字段：公开元数据未提供</div>'}
+    </div>`).join('');
+}
+function fundAct(act,a){
+  if(act==='fund-tab'){
+    FUND.tab=a.dataset.fundTab||'panorama';
+    const tabs=$('#fundTabs'); if(tabs) tabs.querySelectorAll('[data-fund-tab]').forEach(n=>n.classList.toggle('on',n.dataset.fundTab===FUND.tab));
+    const b=$('#fundBody'); if(b) b.innerHTML=fundBodyHTML();
+    if(FUND.tab==='notice'&&!FUND.notice){ fundDoNotice(false); }
+    if(FUND.tab==='topic'&&!FUND.topic){ fundApi('/api/fund/topic-guide').then(j=>{FUND.topic=j;const b=$('#fundBody');if(b)b.innerHTML=fundTopicHTML();}).catch(()=>{}); }
+    if(FUND.tab==='matrix'&&!FUND.matrix){ fundApi('/api/fund/matrix').then(j=>{FUND.matrix=j;const b=$('#fundBody');if(b)b.innerHTML=fundMatrixHTML();}).catch(()=>{}); }
+    if(FUND.tab==='calendar'&&!FUND.calendar){ fundApi('/api/fund/calendar').then(j=>{FUND.calendar=j;const b=$('#fundBody');if(b)b.innerHTML=fundCalendarHTML();}).catch(()=>{}); }
+    return;
+  }
+  if(act==='notice-sys'){ FUND.noticeSystem=a.dataset.fundNsys||''; FUND.notice=null;
+    const b=$('#fundBody'); if(b) b.innerHTML='<div class="labTip">正在载入项目通知…</div>';
+    return fundDoNotice(false); }
+  if(act==='notice-refresh'){ FUND.notice=null;
+    const b=$('#fundBody'); if(b) b.innerHTML='<div class="labTip">正在重新抓取 20 个官网通知源（约 20–45 秒）…</div>';
+    return fundDoNotice(true); }
+  if(act==='fund-sys'){ FUND.system=a.dataset.fundSys||''; FUND.cards=null;
+    const b=$('#fundBody'); if(b) b.innerHTML=fundPanoramaHTML(); return; }
+  if(act==='fund-ap'){ FUND.applyable=a.dataset.fundAp||''; FUND.cards=null;
+    const b=$('#fundBody'); if(b) b.innerHTML=fundPanoramaHTML(); return; }
+  if(act==='fund-search'){ const q=$('#fundQ'); FUND.q=q?q.value:''; FUND.cards=null;
+    const b=$('#fundBody'); if(b) b.innerHTML=fundPanoramaHTML(); return; }
+  if(act==='fund-detail'){
+    return fundApi('/api/fund/detail?id='+encodeURIComponent(a.dataset.id||'')).then(j=>{
+      if(!j||j.error){toast('详情获取失败');return;}
+      labModal('<div style="padding:14px 18px;max-height:70vh;overflow:auto"><h3>'+esc(j.name)+'</h3>'+
+        '<div class="meta" style="line-height:1.9;font-size:12.5px">'+
+        '体系：'+esc(j.system)+' · 层级：'+esc(j.tier)+'<br>主管单位：'+esc(j.agency)+'<br>'+
+        '可申报性：'+esc(j.applyable_label)+'<br>申报窗口：'+esc(j.window||'待核')+'<br>经费参考：'+esc(j.amount||'待核')+'<br>'+
+        '项目编号：'+esc(j.award_no||'—')+'<br>数据来源：'+esc(j.source_label)+'<br>'+
+        '对口方向：'+(j.match_dims||[]).map(esc).join('、')+'<br>'+
+        (j.official?('官方入口：<a href="'+esc(j.official)+'" target="_blank" rel="noopener">'+esc(j.official)+' ↗</a><br>'):'')+
+        '</div><div class="labTip" style="margin-top:8px">'+esc(j.note||'')+'</div></div>');
+    }).catch(()=>toast('详情获取失败'));
+  }
+  if(act==='fund-findlit'){
+    FUND.tab='link'; FUND.litMode='project'; FUND.litQ=a.dataset.q||'';
+    const tabs=$('#fundTabs'); if(tabs) tabs.querySelectorAll('[data-fund-tab]').forEach(n=>n.classList.toggle('on',n.dataset.fundTab==='link'));
+    const b=$('#fundBody'); if(b) b.innerHTML=fundLinkHTML();
+    return fundDoLit();
+  }
+  if(act==='fund-litmode'){ FUND.litMode=a.dataset.mode||'project';
+    const b=$('#fundBody'); if(b) b.innerHTML=fundLinkHTML(); return; }
+  if(act==='fund-litsearch'){ const q=$('#fundLitQ'); FUND.litQ=q?q.value:''; return fundDoLit(); }
+}
+function fundDoNotice(force){
+  const sys=FUND.noticeSystem||'';
+  const ep='/api/fundnotice/notices&system='+encodeURIComponent(sys)+(force?'&force=1':'');
+  return fundApi(ep).then(j=>{FUND.notice=j;const b=$('#fundBody');if(b)b.innerHTML=fundNoticeHTML();}).catch(()=>{
+    const b=$('#fundBody'); if(b) b.innerHTML='<div class="labEmpty">项目通知抓取失败，点「立即刷新」重试。</div>'; });
+}
+function fundDoLit(){
+  const q=$('#fundLitQ'); FUND.litQ=q?q.value:FUND.litQ;
+  const box=$('#fundLitRes'); if(box) box.innerHTML='<div class="labTip">正在检索公开学术元数据…</div>';
+  const ep=FUND.litMode==='award'?'/api/fund/lit-by-award':'/api/fund/lit-by-project';
+  const key=FUND.litMode==='award'?'award':'q';
+  return fundApi(ep+'&'+key+'='+encodeURIComponent(FUND.litQ||'')).then(j=>{FUND.litItems=j;const b=$('#fundLitRes');if(b)b.innerHTML=fundLitResHTML();}).catch(e=>{const b=$('#fundLitRes');if(b)b.innerHTML='<div class="labEmpty">检索失败，请稍后重试。</div>';});
+}
+function fundClick(e){
+  if(e.target.closest('[data-act="back-to-lab"]')){ state.view='lab'; renderSidebar(); render(); return; }
+  const tab=e.target.closest('[data-fund-tab]'); if(tab) return fundAct('fund-tab',{dataset:{fundTab:tab.dataset.fundTab}});
+  const sys=e.target.closest('[data-fund-sys]'); if(sys) return fundAct('fund-sys',{dataset:{fundSys:sys.dataset.fundSys}});
+  const ap=e.target.closest('[data-fund-ap]'); if(ap) return fundAct('fund-ap',{dataset:{fundAp:ap.dataset.fundAp}});
+  const nsys=e.target.closest('[data-fund-nsys]'); if(nsys) return fundAct('notice-sys',{dataset:{fundNsys:nsys.dataset.fundNsys}});
+  const el=e.target.closest('[data-fund-act]'); if(!el) return;
+  const act=el.dataset.fundAct;
+  if(act==='notice-refresh') return fundAct('notice-refresh',{dataset:{}});
+  if(act==='search') return fundAct('fund-search',{dataset:{}});
+  if(act==='detail') return fundAct('fund-detail',{dataset:{id:el.dataset.id}});
+  if(act==='findlit') return fundAct('fund-findlit',{dataset:{q:el.dataset.q||''}});
+  if(act==='litmode') return fundAct('fund-litmode',{dataset:{mode:el.dataset.mode}});
+  if(act==='litsearch') return fundAct('fund-litsearch',{dataset:{}});
+}
+
+function renderLitSearch(c){
+  const st=typeof LS_STATE==='object'&&LS_STATE?LS_STATE:{region:'foreign',dim:'title',q:'',result:null};
+  LS_STATE=st;
+  c.innerHTML=`<div class="ls-wrap">
+    <div style="margin:2px 0 10px"><button class="mini" data-act="back-to-lab" title="返回 AI 科研">← 返回 AI 科研</button></div>
+    <div class="ls-tabs">
+      <button data-ls-region="foreign" class="${st.region==='foreign'?'on':''}">国外文献检索</button>
+      <button data-ls-region="cn" class="${st.region==='cn'?'on':''}">国内文献检索</button>
+    </div>
+    <div id="lsBody"></div>
+  </div>`;
+  const wrap=c.querySelector('.ls-wrap');
+  wrap.addEventListener('click',lsClick);
+  wrap.addEventListener('keydown',e=>{ if(e.key==='Enter'&&e.target.id==='lsQ') lsGo(); });
+  lsPaintBody();
+}
+let LS_STATE=null;
+function lsPaintBody(){
+  const box=$('#lsBody'); if(!box) return;
+  const st=LS_STATE||{region:'foreign',dim:'title',q:''};
+  if(st.region==='foreign') box.innerHTML=lsForeignHTML(st);
+  else box.innerHTML=lsCnHTML(st);
+}
+function lsDimBar(st){
+  return `<div class="ls-dim">${LS_DIMS.map(d=>`<button data-ls-dim="${d[0]}" class="${st.dim===d[0]?'on':''}">${d[1]}</button>`).join('')}</div>`;
+}
+function lsForeignHTML(st){
+  /* V8.1.46：按用户要求「五个检索（题名/作者/期刊/机构/DOI）都在检索文献界面里」，全屏两栏排版 */
+  const dimHint={title:'题名：论文标题关键词（走 OpenAlex works）',author:'作者：作者姓名（走 OpenAlex authors）',
+    journal:'期刊：期刊名或 ISSN（走 OpenAlex sources）',institution:'机构：高校/科研院所名称（走 OpenAlex institutions）',
+    doi:'DOI：文献数字对象标识符，如 10.1038/xxx（走 Crossref/OpenAlex 元数据）'}[st.dim]||'';
+  return `<div class="ls-grid">
+    <div>
+      <div class="ls-card"><h3>① 选择检索维度 · 高级检索</h3>
+        <div class="ls-note">五个维度都在这里：题名 / 作者 / 期刊 / 机构 / DOI。题名、作者、期刊、机构走 OpenAlex 公开实体检索；DOI 走 Crossref / OpenAlex 元数据。结果来自公开学术数据库，缺项标注「待核」，不编造。</div>
+        ${lsDimBar(st)}
+        <div class="ls-hint"><span>${esc(dimHint)}</span></div>
+        <div class="ls-row"><input id="lsQ" placeholder="输入${{title:'论文题名关键词',author:'作者姓名',journal:'期刊名 / ISSN',institution:'机构名称',doi:'DOI（如 10.1038/xxx）'}[st.dim]||'检索词'}" value="${esc(st.q)}"><button class="btn2 primary" data-ls-act="go">检索</button></div>
+        <div id="lsResult" class="ls-res">${st.result?lsResultHTML(st):'<div class="labTip">输入检索词并点「检索」，结果直接显示在这里；也可点右侧官方入口自己查。</div>'}</div>
+      </div>
+    </div>
+    <div>
+      <div class="ls-card"><h3>② 国外官方检索网址</h3>
+        <div class="ls-site">
+          <div class="sc"><div class="nm">OpenAlex</div><div class="ds">开放学术图谱，覆盖论文 / 作者 / 期刊 / 机构 / DOI 五类实体，无需登录。点开可在官网按实体类型做更细的高级检索。</div><a href="https://help.openalex.org/data/?utm_source=chatgpt.com" target="_blank" rel="noopener">https://help.openalex.org/data/ ↗</a></div>
+          <div class="sc"><div class="nm">Crossref</div><div class="ds">DOI 注册机构，按 DOI 查元数据最权威，无需登录。</div><a href="https://www.crossref.org/?utm_source=chatgpt.com" target="_blank" rel="noopener">https://www.crossref.org/ ↗</a></div>
+        </div>
+      </div>
+      <div class="ls-card"><h3>检索说明</h3>
+        <div class="ls-note" style="border-left-color:#0e9f6e">国外库免费开放，无需账号。若某项检索不到，多为关键词写法差异，可换英文全称或缩写再试；DOI 请核对是否完整（含 10. 前缀）。</div>
+      </div>
+    </div>
+  </div>`;
+}
+function lsResultHTML(st){
+  const j=st.result||{};
+  if(j.error) return `<div class="labTip labErr">检索失败：${esc(j.error)}</div>`;
+  if(j.ok===false) return `<div class="labTip labErr">${esc(j.error||'检索失败')}</div>`;
+  const rows=j.items||[];
+  const dn=(LS_DIMS.find(d=>d[0]===st.dim)||[])[1]||'';
+  return `<div class="labStatLine">维度「${dn}」· ${esc(j.source||'OpenAlex')} · 命中 ${j.total||rows.length} 条${j.at?' · '+esc(j.at):''}</div>`
+    +(rows.length?rows.map(x=>{
+      const nm=x.name||'待核', u=x.url||'';
+      return `<div class="v52Ev orig">${u?`<a href="${esc(u)}" target="_blank" rel="noopener">${esc(nm)} ↗</a>`:esc(nm)}`
+        +(x.doi?' · DOI '+esc(x.doi):'')+(x.year?' · '+esc(x.year):'')+(x.cited_by_count!=null?' · 被引 '+esc(x.cited_by_count):'')
+        +(x.issn_l?' · ISSN '+esc(x.issn_l):'')+(x.field?' · 领域 '+esc(x.field):'')+'</div>';
+    }).join(''):'<div class="v52Empty">无结果，试试换个关键词或维度。</div>');
+}
+function lsCnHTML(st){
+  const auth=lsAuthGet();
+  const _head=`<div class="ls-card"><h3>国内学术检索 · 知网 / 万方 / 维普</h3>
+    <div class="ls-note">国内三大库需<strong>合法授权</strong>。本工具不破解、不绕过授权、不代登录、不保存密码，只把检索式和入口信息准备好，点开官网后由<strong>你用自己的授权</strong>登录检索。账号备注仅存<strong>本机浏览器</strong>，绝不上传服务器。</div>
+    ${lsDimBar(st)}
+    <div class="ls-row"><input id="lsQ" placeholder="输入${{title:'题名关键词',author:'作者姓名',journal:'期刊名',institution:'机构名称',doi:'DOI 或文章编号'}[st.dim]||'检索词'}" value="${esc(st.q)}"><button class="btn2 primary" data-ls-act="cn-formula">生成检索式</button></div>
+    <div id="lsResult" class="ls-res">${st.result&&st.result.text?'<div class="ls-formula">'+esc(st.result.text)+'</div>':'<div class="labTip">选好维度、输入关键词点「生成检索式」，再到对应库的高级检索粘贴使用。</div>'}</div>
+  </div>
+  <div class="ls-card"><h3>怎么合法授权？（一看就懂）</h3>
+    <details open><summary style="cursor:pointer;font-size:12.5px;color:var(--blue)">四种常见途径，任选其一</summary>
+      <div style="font-size:12px;line-height:1.85;padding:6px 2px">
+        <div>① <b>校内 / 单位内网</b>：在高校、医院、科研院所的电脑或手机连校园网，直接开官网即用，无需账号。</div>
+        <div>② <b>CARSI 统一身份认证</b>：校外打开学校图书馆页面 → 找「CARSI / 校外访问」入口 → 选自己学校 → 用校园账号登录即可（最常用）。</div>
+        <div>③ <b>机构 VPN</b>：学校/单位发的 VPN 客户端连上后，等同在校内，三大库都能用。</div>
+        <div>④ <b>个人付费账号</b>：在知网 / 万方 / 维普官网实名注册并购买会员后个人使用。<b>没有免费通用账号</b>，请勿购买来路不成的共享号。</div>
+        <div style="color:var(--sub);margin-top:6px">账号密码请只在各库<strong>官网</strong>填写。本工具「设置本机授权信息」只是帮你记住"用哪种方式、账号是谁"的提示，<strong>不保存密码、不上传</strong>。</div>
+      </div>
+    </details>
+  </div>
+  <div class="ls-grid"><div>`;
+  /* V8.1.46：三库卡片放进两栏网格的左栏（宽屏铺满时更舒展） */
+  const _sites=Object.keys(LS_SITES).map(k=>{
+    const s=LS_SITES[k], a=auth[k]||{};
+    return `<div class="ls-card" style="border-left:4px solid ${s.color}"><h3>${esc(s.name)}</h3>
+      <div class="ls-row" style="margin:2px 0 6px"><a href="${s.url}" target="_blank" rel="noopener">官网 ↗</a><a href="${s.adv}" target="_blank" rel="noopener">高级检索 ↗</a></div>
+      <div class="ds" style="font-size:11.5px;color:var(--sub);line-height:1.7">${esc(s.auth)}</div>
+      <details style="margin-top:8px"><summary style="cursor:pointer;font-size:12px;color:var(--blue)">${a.user?'已保存本机授权信息 · 点开修改':'设置本机授权信息（仅存本机，不上传）'}</summary>
+        <div style="padding:8px 0">
+          <input class="ls-auth-in" id="ls_auth_${k}_user" placeholder="账号 / 学号（选填）" value="${esc(a.user||'')}">
+          <input class="ls-auth-in" id="ls_auth_${k}_note" placeholder="授权方式备注（如：校园VPN / CARSI / 已购个人会员）" value="${esc(a.note||'')}">
+          <div class="labTip" style="font-size:11px;margin:4px 0">密码请勿填写到此处；本工具不保存密码、不代登录。仅记录账号与授权方式提示，打开官网后由你自行登录。</div>
+          <button class="mini" data-ls-act="save-auth" data-site="${k}">保存到本机</button>
+          ${a.user||a.note?'<button class="mini" data-ls-act="clear-auth" data-site="${k}" style="margin-left:6px">清除</button>':''}
+        </div>
+      </details>
+      <div class="ls-row" style="margin-top:8px"><button class="mini" data-ls-act="open-site" data-site="${k}">用当前检索式打开检索页 ↗</button></div>
+    </div>`;
+  }).join('');
+  return _head + `<div class="ls-grid"><div>${_sites}</div>`
+    + `<div><div class="ls-card"><h3>检索小提示</h3><div class="ls-note" style="border-left-color:#0e9f6e">三大库检索语法不同：知网用字段码（SU/AU/LY），万方用中文字段名，维普用单字母（M/A/J/F）。本工具已按你选的维度自动生成对应检索式，点「用当前检索式打开检索页」即可带着检索词直达。</div></div></div></div>`;
+}
+function lsClick(e){
+  if(e.target.closest('[data-act="back-to-lab"]')){ state.view='lab'; renderSidebar(); render(); return; }
+  const rb=e.target.closest('[data-ls-region]');
+  if(rb){ LS_STATE.region=rb.dataset.lsRegion; LS_STATE.result=null; lsPaintBody(); return; }
+  const db=e.target.closest('[data-ls-dim]');
+  if(db){ LS_STATE.dim=db.dataset.lsDim; LS_STATE.result=null; lsPaintBody(); return; }
+  const b=e.target.closest('[data-ls-act]'); if(!b) return;
+  const act=b.dataset.lsAct;
+  const qi=$('#lsQ'), q=((qi&&qi.value)||'').trim();
+  if(act==='go'){
+    LS_STATE.q=q;
+    if(!q) return toast('请输入检索词');
+    const type=LS_FOREIGN_TYPES[LS_STATE.dim]||'works';
+    toast('OpenAlex 检索中…');
+    return labApi('/api/litmeta/search?type='+encodeURIComponent(type)+'&q='+encodeURIComponent(q)+'&limit=20').then(j=>{
+      LS_STATE.result=j||{ok:false,error:'无返回'}; lsPaintBody();
+      toast(j&&j.ok?('命中 '+(j.total||0)+' 条'):('检索失败：'+((j&&j.error)||'')));
+    }).catch(err=>{ LS_STATE.result={ok:false,error:labErrMsg(err)}; lsPaintBody(); });
+  }
+  if(act==='cn-formula'){
+    LS_STATE.q=q;
+    if(!q) return toast('请输入检索词');
+    LS_STATE.result=LS_SITES.cnki.formula(LS_STATE.dim,q);
+    lsPaintBody(); toast('已生成检索式，可复制到对应库的高级检索');
+    return;
+  }
+  if(act==='save-auth'){
+    const k=b.dataset.site, a=lsAuthGet();
+    a[k]={user:(($('#ls_auth_'+k+'_user')||{}).value||'').trim(),note:(($('#ls_auth_'+k+'_note')||{}).value||'').trim()};
+    lsAuthSet(a); toast('已保存到本机（未上传服务器）');
+    return;
+  }
+  if(act==='clear-auth'){
+    const k=b.dataset.site, a=lsAuthGet(); delete a[k]; lsAuthSet(a); lsPaintBody(); toast('已清除本机授权信息');
+    return;
+  }
+  if(act==='open-site'){
+    const k=b.dataset.site;
+    if(!q) return toast('请先在上方输入检索词并生成检索式');
+    const f=LS_SITES[k].formula(LS_STATE.dim,q);
+    try{ window.open(f.url,'_blank','noopener'); }catch(err){ location.href=f.url; }
+    return;
+  }
+}
 function v5EntityList(title,rows,key){
   const list=rows||[];
   return `<div class="v5Sec"><h4>${esc(title)}（${list.length}）</h4>`+
@@ -6268,7 +7126,7 @@ function v5ItemsView(){
     h+=`<div class="v5Card"><div class="top"><span class="v5Badge ${x.relevance==='核心'?'rec':(x.relevance==='相关'?'pol':'mat')}" title="按命中词与分数粗分三档">${esc(x.relevance||'边缘')}</span>
       <span class="v5Badge tag">${esc(x.journal||'刊名待核')}</span><span class="labStatLine" style="margin:0">${esc(x.pub||'')}</span>
       ${v53StateBadge(x.source_status||'仅找到搜索结果',lk,true)}</div>
-      <div class="ttl" style="font-size:14px">${v53Link(x)}</div>
+      <div class="ttl" style="font-size:14px">${v53TitleTr(x)}</div>
       ${x.abstract_quote?`<div class="rq">摘要原句：${esc(x.abstract_quote)}${x.abstract_quote.length>=80?'…':''}</div>`:''}
       <details class="v53TraceWrap"><summary style="font-size:11px;color:var(--sub);cursor:pointer;padding:4px 0">来源可追溯（DOI / 发布时间 / 原文 / 引用位置 / 获取日期 / 题名 / 刊名 / 年 / 摘要原句）</summary>
         ${v53Trace({title:x.title,journal:x.journal,journal_no:x.journal_no,year:(x.pub||x.year),doi:x.doi,
@@ -6291,7 +7149,7 @@ function v5ReadingView(kind){
   Object.keys(groups).forEach(k=>{
     h+=`<details class="v5Card" ${k===Object.keys(groups)[0]?'open':''}><summary>${esc(k)}（${groups[k].length} 条）</summary>`;
     groups[k].forEach(x=>{
-      h+=`<div style="padding:7px 0;border-bottom:1px dashed var(--line)"><b style="font-size:12.5px">${v53Link(x)}</b>
+      h+=`<div style="padding:7px 0;border-bottom:1px dashed var(--line)"><b style="font-size:12.5px">${v53TitleTr(x)}</b>
         <div class="meta">${esc(x.journal||'刊名待核')} · ${esc(x.pub||'年份待核')}${x.doi?(' · DOI '+esc(x.doi)):''} · ${esc(x.created||'获取日期待核')}</div>
         ${x.abstract?`<div class="rq">摘要原句：「${esc(x.abstract)}」</div>`:''}
         <details class="v53TraceWrap"><summary style="font-size:11px;color:var(--sub);cursor:pointer;padding:3px 0">来源可追溯 ↗</summary>
@@ -7268,6 +8126,57 @@ function render(){
     renderExam(c);
     return;
   }
+  /* V8.1.43：检索文献是独立视图（国内外学术检索），入口在 AI 科研侧栏 */
+  if(state.view==='litsearch'){
+    $('#viewTitle').textContent='检索文献';
+    $('#viewSub').textContent='国内外学术检索 · 题名/作者/期刊/机构/DOI';
+    ['#navAll','#navFav','#navHist','#navExam','#navData'].forEach(sel=>{const n=$(sel);if(n)n.classList.remove('on');});
+    const nl=$('#navLab'); if(nl) nl.classList.add('on');   /* V8.1.46：归入科研板块 */
+    ['#segLayout','#btnTts','#searchWrap','#btnFit','#btnRefresh'].forEach(sel=>{const n=$(sel);if(n)n.style.display='none';});
+    const cr=$('#catRow'); if(cr) cr.style.display='none';
+    const oldOps=$('#srcOps'); if(oldOps) oldOps.remove();
+    dockClearSide();
+    document.body.classList.remove('exam-dock');
+    document.body.classList.add('lab-dock');
+    c.classList.remove('list-mode');
+    renderLitSearch(c);
+    ensureLabSide();          /* V8.1.50：切到检索文献后重建科研侧栏，杜绝侧栏消失 */
+    return;
+  }
+  /* V8.1.44：我的文献库是独立视图，入口在 AI 科研侧栏 */
+  if(state.view==='mylib'){
+    $('#viewTitle').textContent='我的文献库';
+    $('#viewSub').textContent='批量导入自己的全篇文献 · 结构化精读 · 引用与复制';
+    ['#navAll','#navFav','#navHist','#navExam','#navData'].forEach(sel=>{const n=$(sel);if(n)n.classList.remove('on');});
+    const nm=$('#navLab'); if(nm) nm.classList.add('on');   /* V8.1.46：归入科研板块 */
+    ['#segLayout','#btnTts','#searchWrap','#btnFit','#btnRefresh'].forEach(sel=>{const n=$(sel);if(n)n.style.display='none';});
+    const cr=$('#catRow'); if(cr) cr.style.display='none';
+    const oldOps=$('#srcOps'); if(oldOps) oldOps.remove();
+    dockClearSide();
+    document.body.classList.remove('exam-dock');
+    document.body.classList.add('lab-dock');
+    c.classList.remove('list-mode');
+    renderMylib(c);
+    ensureLabSide();          /* V8.1.50：切到我的文献后重建科研侧栏，杜绝侧栏消失 */
+    return;
+  }
+  /* V8.1.47：科研基金是独立视图，入口在 AI 科研侧栏 */
+  if(state.view==='fund'){
+    $('#viewTitle').textContent='科研基金';
+    $('#viewSub').textContent='统一项目卡 · 可申报性分级 · 五类方向对口 · 申报日历';
+    ['#navAll','#navFav','#navHist','#navExam','#navData'].forEach(sel=>{const n=$(sel);if(n)n.classList.remove('on');});
+    const nf=$('#navLab'); if(nf) nf.classList.add('on');   /* 归入科研板块 */
+    ['#segLayout','#btnTts','#searchWrap','#btnFit','#btnRefresh'].forEach(sel=>{const n=$(sel);if(n)n.style.display='none';});
+    const cr=$('#catRow'); if(cr) cr.style.display='none';
+    const oldOps=$('#srcOps'); if(oldOps) oldOps.remove();
+    dockClearSide();
+    document.body.classList.remove('exam-dock');
+    document.body.classList.add('lab-dock');
+    c.classList.remove('list-mode');
+    renderFund(c);
+    ensureLabSide();          /* V8.1.50：切到科研基金后重建科研侧栏，杜绝侧栏消失 */
+    return;
+  }
   /* V8.1.24：全网数据是独立视图，提前返回 */
   if(state.view==='data'){
     $('#viewTitle').textContent='数据';
@@ -7713,15 +8622,63 @@ function bindBoardResize(g){
     });
   });
 }
-/* 一键自适应：清掉手动宽高，按窗口重新算列宽和高度，铺满整屏 */
+/* 一键自适应：清掉手动宽高，按窗口重新算列宽和高度，铺满整屏。
+   V8.1.46：保留用户设定的列数/行数（默认 4 列 2 行），只清「手动拖出来的固定宽高」。
+   原来会把 boardCols 清成 0（自动），导致默认 4 列被改掉——用户反馈「默认 2 行 4 列下自适应」应仍按该行列铺满。 */
 function boardAutoFit(){
   const S=state.cfg.settings;
-  S.boardW=0; S.boardH=0; S.boardCols=0;
+  S.boardW=0; S.boardH=0;   /* 只清手动宽高；列数/行数保持用户当前选择 */
   saveCfg(); render();
   requestAnimationFrame(()=>{ layoutBoard(document.querySelector('#content .bgrid')); });
-  toast('已自适应铺满屏幕');
+  toast('已按当前 '+(S.boardRows||2)+' 行 '+((parseInt(S.boardCols,10)||'自动'))+' 列自适应铺满');
 }
 window.addEventListener('resize',()=>{ const g=document.querySelector('#content .bgrid'); if(g) layoutBoard(g); });
+/* V8.1.45：顶栏 ⤢ 改为弹出「看板布局」响应式子窗口——可改列数/行数，且子窗口自身自适应屏幕。
+   复用设置里的 boardCols/boardRows；选择即保存并重排，无需到设置页翻找。 */
+function openBoardLayoutPop(){
+  const old=document.getElementById('boardLayoutPop'); if(old){ old.remove(); return; }
+  const S=state.cfg.settings||{};
+  const cols=parseInt(S.boardCols,10)||0, rows=parseInt(S.boardRows,10)||2;
+  const pop=document.createElement('div'); pop.id='boardLayoutPop';
+  pop.style.cssText='position:fixed;inset:0;z-index:250;display:flex;align-items:center;justify-content:center;background:rgba(8,12,20,.34);padding:12px';
+  pop.innerHTML=`<div style="width:min(560px,96vw);max-height:90vh;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 20px 60px -12px rgba(0,0,0,.45)">
+    <div style="display:flex;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)">
+      <b style="font-size:14px">⤢ 看板布局</b><span style="flex:1"></span>
+      <button class="mini" id="blpClose">✕</button></div>
+    <div style="padding:14px 16px">
+      <div class="labTip" style="font-size:11.5px;margin-bottom:12px">设置看板每行列数与行数，选择后立即生效并记住（默认 4 列 2 行）。窗口变窄时控件自动换行；点「自适应铺满」会按<strong>当前选定的行列数</strong>把每格宽度/高度铺满屏幕（不再改回自动列数）。</div>
+      <div style="margin-bottom:12px"><div style="font-size:12px;color:var(--sub);margin-bottom:6px">看板列数（总横向一行放几个）</div>
+        <div class="ls-dim" id="blpCols" style="gap:5px">
+          <button data-c="0" class="${!cols?'on':''}">自动</button>
+          ${[1,2,3,4,5,6,7,8,9,10,11,12].map(n=>`<button data-c="${n}" class="${cols===n?'on':''}">${n}</button>`).join('')}
+        </div></div>
+      <div style="margin-bottom:12px"><div style="font-size:12px;color:var(--sub);margin-bottom:6px">看板行数（竖向一屏放几个板块）</div>
+        <div class="ls-dim" id="blpRows" style="gap:5px">
+          ${[1,2,3,4,5,6].map(n=>`<button data-r="${n}" class="${rows===n?'on':''}">${n}</button>`).join('')}
+        </div></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;border-top:1px solid var(--line);padding-top:12px">
+        <button class="btn2 primary" id="blpFit">⤢ 自适应铺满</button>
+        <span style="font-size:11.5px;color:var(--sub)">清掉手动宽高，按当前行列数把每格铺满屏幕</span></div>
+    </div></div>`;
+  document.body.appendChild(pop);
+  const close=()=>{ try{pop.remove();}catch(e){} };
+  pop.querySelector('#blpClose').onclick=close;
+  pop.addEventListener('click',e=>{ if(e.target===pop) close(); });
+  pop.querySelector('#blpCols').onclick=e=>{
+    const b=e.target.closest('[data-c]'); if(!b) return;
+    S.boardCols=parseInt(b.dataset.c,10)||0; saveCfg();
+    pop.querySelectorAll('#blpCols button').forEach(x=>x.classList.toggle('on',x===b));
+    render();
+  };
+  pop.querySelector('#blpRows').onclick=e=>{
+    const b=e.target.closest('[data-r]'); if(!b) return;
+    S.boardRows=parseInt(b.dataset.r,10)||2; saveCfg();
+    pop.querySelectorAll('#blpRows button').forEach(x=>x.classList.toggle('on',x===b));
+    render();
+  };
+  pop.querySelector('#blpFit').onclick=()=>{ boardAutoFit(); close(); };
+}
+
 
 /* ---------------- V7.9.3：推广 · 推荐页 ----------------
    V8.1.13：推广位多条化——settings.adItems 数组渲染多张卡片；
@@ -8099,6 +9056,16 @@ $('#btnTts').onclick=()=>{
 };
 $('#ppBtn').onclick=()=>$('#btnTts').click();
 $('#pStop').onclick=stopSpeak;
+/* V8.1.45：朗读平台自适应屏幕宽度开关（状态存本机） */
+try{
+  const pf=$('#pFit');
+  const paint=()=>{ const wide=localStorage.getItem('hb_player_wide')==='1';
+    $('#player').classList.toggle('wide',wide); if(pf) pf.classList.toggle('on',wide); };
+  paint();
+  if(pf) pf.onclick=()=>{ const wide=localStorage.getItem('hb_player_wide')!=='1';
+    localStorage.setItem('hb_player_wide',wide?'1':'0'); paint();
+    toast(wide?'朗读条已自适应铺满屏幕宽度':'朗读条已还原为内容宽度'); };
+}catch(e){}
 $('#pRate').oninput=e=>{
   const v=parseFloat(e.target.value);
   $('#pRateV').textContent=(v===1.25?'1.25':v.toFixed(1))+'x';
@@ -8130,7 +9097,7 @@ function setS(k,v){ state.cfg.settings[k]=v; saveCfg(); applyLook(); renderModal
   // 全局每源条数：同步到所有源（单个源之后仍可在「新闻源」里单独改）并立即重新抓取生效
   if(k==='perSource'){ state.cfg.sources.forEach(s=>{ s.count=v; }); saveCfg(); refreshAll(true); } }
 
-const APP_VER='V8.1.42';
+const APP_VER='V8.2.1';
 /* V8.0.4：版本号单一来源——页面里所有 .ver 占位和标题栏都从 APP_VER 填充，
    以后只改这一处，标题/侧栏/关于页永远一致，不会再出现「还显示上一代版本」。 */
 function fillVer(){
@@ -10974,7 +11941,7 @@ function openSrcSearch(s, kw){
 $('#segLayout').querySelectorAll('button').forEach(b=>b.onclick=()=>{
   state.layout=b.dataset.v; localStorage.setItem('hb_layout',state.layout); render();
 });
-$('#btnFit').onclick=()=>boardAutoFit();
+$('#btnFit').onclick=()=>openBoardLayoutPop();
 $('#navAll').onclick=()=>{ state.view='all'; renderSidebar(); render(); };
 $('#navLab').onclick=()=>{ state.view='lab'; renderSidebar(); render(); };
 $('#navExam').onclick=()=>{ state.view='exam'; renderSidebar(); render(); };
@@ -11176,6 +12143,10 @@ api('/api/config').then(cfg=>{
     }
   }catch(e){}
   state.cfg=cfg;
+  /* V8.1.49：关键修复——state.cfg 与 cfg 是同一对象，下面若用 hb_src_local 覆盖 state.cfg.sources，
+     cfg.sources 也会跟着变（同一引用），导致补齐/重建的 base 变成旧缓存本身、永远补不出新源。
+     这里在覆盖前深拷贝一份服务端权威源清单，补齐逻辑只用它作基线。 */
+  const _serverSources=JSON.parse(JSON.stringify((cfg&&cfg.sources)||[]));
   /* V8.1.28：网页/APK 的个人数据只在本机；公共基线不再替谁存收藏/浏览记录/源清单。 */
   if(!window.__REBANG_DESKTOP__){
     /* 一次性迁移：旧版被共享配置污染的本机分类/隐藏/源清单，回到公共基线；
@@ -11198,6 +12169,45 @@ api('/api/config').then(cfg=>{
     }catch(e){}
     state.favs=localFavsGet(); state.hist=localHistGet();
     const _lsrc=localSourcesGet(); if(_lsrc) state.cfg.sources=_lsrc;
+    /* V8.1.49：每次加载都按服务端基线【全量】幂等补齐所有新增内置源（科研基金/运动科学/任何新分类）。
+       历史坑：V8.1.43 用一次性标记 hb_src_sync_8143、V8.1.47 只补正则 /运动科学/，
+       导致本机旧缓存 hb_src_local 一直覆盖服务端清单，新增的科研基金 20 源/运动科学源永远补不进来
+       （网页版症状：科研基金分类不显示、运动科学仍 11 源）。现改为不限分类、按 id 补齐：
+       只补 id 缺失的、不覆盖已有源的开关/顺序/条数、尊重用户删源(srcDeleted)。迭代后立刻可见。 */
+    try{
+      const base=_serverSources, have={};
+      (state.cfg.sources||[]).forEach(s=>{ have[s.id]=1; });
+      const gone={}; try{ (JSON.parse(localStorage.getItem('hb_cfg_local')||'{}').srcDeleted||[]).forEach(x=>gone[x]=1); }catch(e){}
+      let add=[]; base.forEach(s=>{ if(s&&s.id&&!have[s.id]&&!gone[s.id]) add.push(JSON.parse(JSON.stringify(s))); });
+      /* V8.1.49：版本升级时强制按服务端基线重建源清单——彻底根治「旧缓存 hb_src_local 整体覆盖
+         服务端清单，导致新分类/新源迭代后不显示」。保留用户已有源的开关(on)/条数(count)/顺序，
+         追加服务端新增源，尊重用户删除(srcDeleted)，保留用户自建源。对齐后写入版本标记，
+         同一版本内不再重建（用户之后改源不再被顶回）。 */
+      const svVer=String((cfg&&cfg.app)||'').replace(/^V/i,'');
+      const curVer=localStorage.getItem('hb_src_baseline_ver')||'';
+      if(svVer&&curVer!==svVer){
+        const byId={}; base.forEach(s=>{ if(s&&s.id) byId[s.id]=s; });
+        const mine=state.cfg.sources||[];
+        const rebuilt=[];
+        mine.forEach(s=>{ // 用户已有顺序优先，用服务端最新定义刷新字段但保留个人开关
+          if(s&&byId[s.id]&&!gone[s.id]){
+            const sv=byId[s.id];
+            rebuilt.push(Object.assign({},sv,{on:s.on,count:s.count,note:sv.note||s.note}));
+            delete byId[s.id];
+          }else if(s&&s.id&&!gone[s.id]&&!base.some(b=>b&&b.id===s.id)){
+            rebuilt.push(s); // 用户自建源保留
+          }
+        });
+        base.forEach(s=>{ // 服务端新增的源追加到末尾
+          if(s&&s.id&&byId[s.id]&&!gone[s.id]){ rebuilt.push(JSON.parse(JSON.stringify(s))); delete byId[s.id]; }
+        });
+        if(rebuilt.length){ state.cfg.sources=rebuilt; add=[]; }
+        try{ localStorage.setItem('hb_src_baseline_ver',svVer); }catch(e){}
+        localSourcesPut(state.cfg.sources);
+      }else if(add.length){
+        state.cfg.sources=(state.cfg.sources||[]).concat(add); localSourcesPut(state.cfg.sources);
+      }
+    }catch(e){}
   }else{
     state.favs=cfg.favorites||[]; state.hist=cfg.history||[];
   }
@@ -11216,6 +12226,15 @@ api('/api/config').then(cfg=>{
                           Array.isArray(ls.unhideCats)?ls.unhideCats:[])
                     .filter(x=>typeof x==='string');
       state.cfg.settings=Object.assign({},sv,ls);
+      /* V8.1.49：分类清单按服务端基线补齐——本机 hb_cfg_local 是旧缓存时（缺「科研基金」等新分类），
+         refreshCats() 会用它重建 CATS，导致新分类永远不出现在侧栏。补齐缺失分类，保留本机顺序；
+         同时把服务端默认恢复的分类并入 unhideCats，避免新分类被隐藏。 */
+      try{
+        const svCats=Array.isArray(sv.cats)?sv.cats:[];
+        const myCats=Array.isArray(state.cfg.settings.cats)?state.cfg.settings.cats:[];
+        const addCats=svCats.filter(c=>typeof c==='string'&&myCats.indexOf(c)<0);
+        if(addCats.length) state.cfg.settings.cats=myCats.concat(addCats);
+      }catch(e){}
       const hid=[];
       svHide.concat(lcHide).forEach(c=>{
         if(typeof c==='string' && hid.indexOf(c)<0 && unh.indexOf(c)<0) hid.push(c);
@@ -11232,6 +12251,13 @@ api('/api/config').then(cfg=>{
     if(!localStorage.getItem('hb_tr_default_on_8142')){
       if(state.cfg.settings && state.cfg.settings.titleTrans===false) state.cfg.settings.titleTrans=true;
       localStorage.setItem('hb_tr_default_on_8142','1');
+    }
+  }catch(e){}
+  /* V8.1.46：译文样式默认「无」——把本机旧缓存里的 dotted 归一为 none（尊重用户主动选的其它样式）。 */
+  try{
+    if(!localStorage.getItem('hb_tr_style_none_8146')){
+      if(state.cfg.settings && state.cfg.settings.titleTransStyle==='dotted') state.cfg.settings.titleTransStyle='none';
+      localStorage.setItem('hb_tr_style_none_8146','1');
     }
   }catch(e){}
   /* V8.1.28：网页/APK 的「初次打开」直接使用服务端公共基线（= 作者 EXE 的 404 源/270 启用/
@@ -11255,6 +12281,7 @@ api('/api/config').then(cfg=>{
       Object.assign(state.cfg.settings,{
         boardCols:4, boardRows:2,   // 看板 4 列 2 行
         translate:'off', titleTrans:true,             // V8.1.42：按用户要求默认翻译（英文标题下方显示中文）
+        titleTransMode:'both', titleTransStyle:'none', // V8.1.46：双语对照（上原文下译文）+ 默认无下划线；需要时再到翻译弹窗选样式
         perSource:20, boardCount:15,                 // 每源 20 / 看板每源 15
         notifySec:0,                                 // 抓取失败提示条默认关闭
         showOnlyOk:false, startupCheck:true,         // V8.0.8：只显示可用源默认关闭（否则隐藏了就在侧栏找不到源）/ 启动自动检测默认开启
@@ -11375,6 +12402,16 @@ setInterval(()=>{ fetch('/api/ping').catch(()=>{}); },15000);
 /* V8.1.0：科研简报系统通知轮询（10 分钟一次，一天只推一次） */
 setTimeout(()=>{ try{ labPollNotify(); }catch(e){} }, 20000);
 setInterval(()=>{ try{ labPollNotify(); }catch(e){} }, 600000);
+/* V8.1.49：供 APK 通知点击后调用——从任意页面直达当天科研简报（页内每条标题可点开原文）。
+   冷启动走 WEB_URL#lab-brief 深链；应用已在后台时原生调这个函数，不依赖 hashchange。 */
+window.rbGotoBrief=function(){
+  try{
+    state.view='lab'; LAB.tab='brief';
+    if(location.hash!=='#lab-brief') history.replaceState(null,'',location.pathname+location.search+'#lab-brief');
+    renderSidebar(); render();
+    try{ labLoad(); }catch(e){}
+  }catch(e){}
+};
 </script>
 </body>
 </html>

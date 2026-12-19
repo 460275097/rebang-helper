@@ -74,6 +74,21 @@ except Exception as _e:
     _NSFC = None
     print("nsfc 模块加载失败: %r" % (_e,))
 
+# V8.1.47：科研基金（统一项目卡模型 / 科研资助全景 / 五类方向对口 / 申报日历 / 文献⇄基金打通）——只增路由
+try:
+    import fund as _FUND
+except Exception as _e:
+    _FUND = None
+    print("fund 模块加载失败: %r" % (_e,))
+
+# V8.1.48：科研基金·项目通知「独立解析提取审核器」——抓基金委/社科办/科技部/教育部通知公告页，
+# 抽标题/日期/链接 + 规则抽截止日/资助额度（抽不准标待核），只增路由，不碰既有新闻抓取。
+try:
+    import fund_notice as _FUNDNOTICE
+except Exception as _e:
+    _FUNDNOTICE = None
+    print("fund_notice 模块加载失败: %r" % (_e,))
+
 # V8.1.38：Crossref / OpenAlex 七类学术实体（works/authors/sources/institutions/publishers/funders/topics）
 try:
     import litmeta as _LITMETA
@@ -82,7 +97,7 @@ except Exception as _e:
     print("litmeta 模块加载失败: %r" % (_e,))
 
 APP_NAME = "热榜助手"
-APP_VER = "8.1.42"
+APP_VER = "8.2.1"
 PRESET_VER = "8.1.20"   # 内置源清单版本：变化时启动会把内置源的新地址/说明同步进用户已有配置（V8.1.20：删 AO3 同人 / Epic 喜加一 / 国务院文件，新智元换文章列表页——老配置自动迁移）
 AUTHOR = "七度"
 # 安装包下载页（云托管静态页，手机浏览器可直接下载 exe/apk）
@@ -415,7 +430,7 @@ def join_cat(raw):
 # 分类：综合 / 财经 / 娱乐 / 科技 / 社区 / 小说（M8.2：国际新闻、币圈整类下线）
 # V8.1.2：「Agent」分类删除——4 个 Agent 竞技榜源并入「Skill榜」（用户 11-28 指定）
 CATS = ["综合", "财经", "娱乐", "科技", "社区", "小说", "资源",
-        "医学顶刊", "运动科学", "经济期刊", "开源", "推广"]
+        "医学顶刊", "运动科学", "经济期刊", "开源", "推广", "科研基金"]
 
 CAT_MAX = 24          # V8.1.13：单个分类名最大长度（原 12 会截断「住房财富、家庭跨期资产配置」这类长名，改名看起来像没生效）
 CAT_MAXN = 60         # 最多分类数
@@ -2209,6 +2224,9 @@ if _BAKED_SOURCES_819:
     DEFAULT_SOURCES = _BAKED_SOURCES_819
     _SRC_BY_ID = {s["id"]: s for s in DEFAULT_SOURCES}
     CATS = ["综合", "科技", "财经", "小说", "经济期刊", "医学顶刊", "开源", "娱乐", "社区", "天文", "前沿 AI", "材料科学刊", "环境生态刊", "公共卫生刊", "神经科学刊", "化学化工刊", "农林食品刊", "计算机理论刊", "法学与治理刊", "药学与药理刊", "心理学刊", "历史深度", "创业投融资", "汽车产业", "Skill榜", "学术顶刊", "城规刊", "能源", "优惠白嫖", "推广", "游戏", "资源", "生物", "运动科学", "宏观政策"]
+# V8.1.48：烘焙块会整体覆盖 CATS，必须在它之后补回「科研基金」分类（否则前端分类树里看不到）
+if "科研基金" not in CATS:
+    CATS.append("科研基金")
 # V8.1.11：内置分类全集——_refresh_builtins 只在源分类全部属于此集合时才
 # 跟随内置清单更新；用户改名后的自定义分类不在此集合 → 永不被覆盖
 _BUILTIN_CAT_SET = frozenset(CATS)
@@ -2262,6 +2280,30 @@ _SPORTS_EXTRA = [
 DEFAULT_SOURCES += _SPORTS_EXTRA
 # 同步按 ID 索引，确保新源与内置源一样可被按 ID 查找
 _SRC_BY_ID.update({s["id"]: s for s in _SPORTS_EXTRA})
+
+# V8.1.48：新增「科研基金」新闻源分类——把独立审核器 fund_notice.SOURCES 里的全部官网通知源
+# 动态镜像成新闻源（用户明确要求：把提到的所有网站都加进分类，含部委政策课题源）。
+# 真正的抓取/规则抽取由 fund_notice 完成（parser='fundnotice' 仅作新闻流桥接展示）；
+# 结构化字段（截止日/资助额度/待核）在「科研基金 → 项目通知」页展示。
+# 前 4 个源沿用历史 ID（fn_nsfc/fn_nopss/fn_most/fn_moe），避免已部署 4 源版本的用户配置出现重复。
+_FUND_LEGACY_ID = {
+    "nsfc_notice": "fn_nsfc", "nopss_notice": "fn_nopss",
+    "most_notice": "fn_most", "moe_notice": "fn_moe",
+}
+_FUND_EXTRA = []
+if _FUNDNOTICE:
+    for _fs in _FUNDNOTICE.SOURCES:
+        _fid = _FUND_LEGACY_ID.get(_fs["id"], "fn_" + _fs["id"])
+        _FNAME = _fs["name"]
+        if not any(k in _FNAME for k in ("通知", "公告", "通告", "指南", "申报")):
+            _FNAME += "·通知公告"
+        _FUND_EXTRA.append(S(
+            _fid, _FNAME, _fs["url"],
+            "fundnotice", count=15,
+            note=_fs.get("note", "") + " · 独立审核器抽截止日/资助额度（待核标注）",
+            cat="科研基金"))
+DEFAULT_SOURCES += _FUND_EXTRA
+_SRC_BY_ID.update({s["id"]: s for s in _FUND_EXTRA})
 # M8.4：原来「抓不到但挂着」的那批源已被用户点名删除（见 REMOVED_SOURCES），
 # 清单清空；保留这个集合给以后需要强制停用的源用。
 _FORCE_OFF = frozenset()
@@ -2392,7 +2434,9 @@ DEFAULT_SETTINGS = {
     "srcDeleted": [],        # 用户主动删掉的内置源 id：版本升级不再自动补回
     "cookies": {},           # M5.8/V7.5：用户自供 Cookie（{"域名后缀": "k=v; ..."}，仅桌面注入）
     "notifySec": 0,          # 抓取失败通知条：0=不通知（默认关闭），可选 3~20 秒
-    "titleTrans": False,     # 英文标题翻译行默认关闭（可在设置里开启）
+    "titleTrans": True,      # V8.1.43：按用户要求英文标题默认翻译（前端 trTitleHTML 上原文下译文）
+    "titleTransMode": "both",# V8.1.43：both=双语对照（上原文下译文）/ zh=仅译文
+    "titleTransStyle": "none",   # V8.1.46：译文下划线样式默认「无」；需要时前端弹窗里再选 dotted/solid 等
     # V7.9.3：推广分类页（推荐页）——展示形式与文案都可定制
     "adStyle": "card",       # card 大卡片 / banner 横幅 / row 列表行
     "adWarm": "你的支持，是我一直更新下去的最大动力 ❤",
@@ -2455,6 +2499,10 @@ DEFAULT_SETTINGS = {
     "litMailto": "",                 # 礼貌池邮箱；空则两家直接跳过并在界面提示
     "litCacheDays": 90,              # 缓存有效期（被引数允许陈旧）
     "litWorkers": 2,                 # 并发上限 3，别跟新闻源抢
+    "labWorkers": 6,                 # V8.1.49：AI科研定向检索/文献提取并发（6 线程）。
+                                     # 实测 5方向×3词=15 请求，串行 1 线程约 20s；6 线程约 4s。
+                                     # 不用 16：360/SciEngine 并发过高会 429/反爬，且抢 GIL 拖慢 UI
+                                     # （新闻板块默认也只 4）。若上游变宽松可在设置里调高到 8~12。
     "litAbsFallback": "s2",          # 摘要为空时先问谁：s2 / none
     # ---- V8.0.25 [27] 默认值全表（md 4.8，写进代码；用户只改"每天几条"）----
     "labDailyTarget": 5,             # 每日目标条数（滑块值，阈值由它自动校准）
@@ -3641,12 +3689,12 @@ PUBLIC_CATS = ["综合", "科技", "宏观政策", "财经", "小说", "经济�
                "天文", "前沿 AI", "环境生态刊", "公共卫生刊", "神经科学刊", "化学化工刊",
                "农林食品刊", "计算机理论刊", "法学与治理刊", "药学与药理刊", "心理学刊",
                "汽车产业", "历史深度", "创业", "学术刊", "城规刊", "能源", "Skill榜",
-               "优惠白嫖", "推广", "游戏", "资源", "生物", "运动科学", "医学顶刊", "材料科学刊"]
+               "优惠白嫖", "推广", "游戏", "资源", "生物", "运动科学", "医学顶刊", "材料科学刊", "科研基金"]
 PUBLIC_HIDE_CATS = ["公共卫生刊", "神经科学刊", "化学化工刊", "农林食品刊", "计算机理论刊",
                     "法学与治理刊", "药学与药理刊", "环境生态刊"]
 PUBLIC_UNHIDE_CATS = ["前沿 AI", "天文", "生物", "心理学刊", "历史深度", "学术刊",
                       "汽车产业", "城规刊", "能源", "创业", "运动科学", "宏观政策",
-                      "Skill榜", "医学顶刊", "材料科学刊"]
+                      "Skill榜", "医学顶刊", "材料科学刊", "科研基金"]
 PUBLIC_CFG_KEYS = ("cats", "hideCats", "unhideCats", "orderVer")
 
 
@@ -3721,6 +3769,24 @@ class Config:
             self.settings["pageTrans"] = ""
             self.settings["_v809tr"] = True
             self.save()
+        # V8.1.43：按用户要求默认翻译。老配置 titleTrans=False 恢复为 True，
+        # 并补齐新字段 mode/style；用户之后主动关/改的会被尊重（独立标记只跑一次）。
+        if not self.settings.get("_v8143tr"):
+            if self.settings.get("titleTrans") is False:
+                self.settings["titleTrans"] = True
+            if not self.settings.get("titleTransMode"):
+                self.settings["titleTransMode"] = "both"
+            if not self.settings.get("titleTransStyle"):
+                self.settings["titleTransStyle"] = "dotted"
+            self.settings["_v8143tr"] = True
+            self.save()
+        # V8.1.46：按用户要求译文默认不带下划线。只把仍是旧默认值 dotted 的归一为 none，
+        # 用户主动选过其它样式（solid/wavy/dashed/box…）的照旧保留；一次性只跑一遍。
+        if not self.settings.get("_v8146trnone"):
+            if self.settings.get("titleTransStyle") == "dotted":
+                self.settings["titleTransStyle"] = "none"
+            self.settings["_v8146trnone"] = True
+            self.save()
         # V8.0.9：老配置里 showOnlyOk 往往是开启的，导致抓取失败的源在侧栏彻底消失、没法去修。
         # 升级后一次性关掉（只关这一次，之后用户自己想开就开）。
         if not self.settings.get("_v809okoff"):
@@ -3769,6 +3835,59 @@ class Config:
             self._sync_sources_8111()
             self.settings["_v8111sync"] = 1
             self.save()
+        # V8.1.43：把新增的 25 个运动科学源补进已存在的本机配置（作者 EXE / 网页服务器）。
+        # 老配置的 _v8111sync 早已打过，不会再整体重建；这里按 id 单独补齐缺失的新源，
+        # 不碰用户已有的开关/顺序/条数/分类。只跑一次，独立标记 _v8143sports。
+        if not self.settings.get("_v8143sports"):
+            self._sync_sports_8143()
+            self.settings["_v8143sports"] = 1
+            self.save()
+        # V8.1.48：补齐新增的「科研基金」官网通知源 + 分类（作者 EXE / 网页服务器）。
+        # 按 id 幂等补齐缺失项，不碰用户已有源；分类加入 cats（若缺失）。独立标记 _v8148fund。
+        if not self.settings.get("_v8148fund"):
+            self._sync_fund_8148()
+            self.settings["_v8148fund"] = 1
+            self.save()
+        # V8.1.50：修复老用户 EXE 科研基金分类长期只有历史 4 源的问题。
+        # 根因：_v8148fund 标记在 V8.1.48 首启就打过（那时 _FUND_EXTRA 仅 4 源），
+        # 之后 V8.1.48 把 _FUND_EXTRA 扩到 20 源、V8.1.49 继续，标记已存在→永不重跑，
+        # 本地 config 永远停在 4 源（网页版走 PUBLIC_SOURCES 动态 20 源所以正常）。
+        # 这里换新标记再幂等跑一次：只补 id 缺失的源、不覆盖用户开关/顺序/删除，
+        # 并把「科研基金」分类补进 cats/unhideCats，确保侧栏可见。
+        if not self.settings.get("_v8150fund20"):
+            self._sync_fund_8148()
+            cats = self.settings.get("cats")
+            if isinstance(cats, list) and "科研基金" not in cats:
+                cats.append("科研基金")
+            unh = self.settings.get("unhideCats")
+            if isinstance(unh, list) and "科研基金" not in unh:
+                unh.append("科研基金")
+            self.settings["_v8150fund20"] = 1
+            self.save()
+        # V8.1.50：全量源清单对齐（终极修复「新源/新分类迭代后不显示」）。
+        # 根因：线上真实 data_dir（/var/lib/rebang）老配置只有 72 源，且 _v8111sync /
+        # _v8143sports / _v8148fund 三个一次性标记早已打过，导致后续新增的 aa_index、
+        # 20 个科研基金源等永远补不进来；网页版前端走 PUBLIC_SOURCES 看着正常，
+        # 但 /api/hot 用 CFG.sources 抓不到（ai_aa 缺失→AA 榜停在旧缓存、基金只剩 4 源）。
+        # 这里用 V8.1.11 的同款全量对齐按 DEFAULT_SOURCES 重建一次，按 id 保留用户
+        # 个人改动（开关/置顶/条数/校准/备注），删除用户已删源，尊重 srcDeleted，
+        # 用户自建源保留。独立标记 _v8150fullsync，只跑一次，之后新增源走各版本迁移。
+        if not self.settings.get("_v8150fullsync"):
+            self._sync_sources_8111()
+            # 再补一次基金源（_sync_sources_8111 已按 DEFAULT_SOURCES 全量重建，
+            # 这里确保分类在 cats/unhideCats 里可见，双保险）
+            self._sync_fund_8148()
+            cats = self.settings.get("cats")
+            if isinstance(cats, list) and "科研基金" not in cats:
+                cats.append("科研基金")
+            unh = self.settings.get("unhideCats")
+            if isinstance(unh, list) and "科研基金" not in unh:
+                unh.append("科研基金")
+            self.settings["_v8150fullsync"] = 1
+            self.save()
+            log("V8.1.50 全量源对齐：%d 源 / 基金 %d 源" % (
+                len(self.sources),
+                sum(1 for s in self.sources if "科研基金" in str(s.get("cat", "")))))
         # M8.2：一次性摘掉「国际新闻」「币圈」两个分类（含隐藏清单里的记录）
         # 每次加载都无条件剔除（旧客户端保存设置时会把它们塞回来，所以不能只做一次）
         _c = strip_drop_cats(self.settings.get("cats"))
@@ -3914,6 +4033,41 @@ class Config:
                  if c not in base_cats and c not in DROP_CATS]
         self.settings["cats"] = [c for c in base_cats if c not in DROP_CATS] + extra
         log("V8.1.11 源清单对齐 EXE：%d 源 / %d 分类" % (len(self.sources), len(self.settings["cats"])))
+
+    def _sync_sports_8143(self):
+        """V8.1.43 一次性补齐新增的运动科学源（取 _SPORTS_EXTRA 的定义）。
+        按 id 追加缺失项到现有配置末尾，保留用户已有源的一切改动；不改顺序、不改开关。
+        已被用户删除（srcDeleted）的源不补回。只跑一次，独立标记 _v8143sports。"""
+        gone = set(self.settings.get("srcDeleted") or [])
+        have = {s.get("id") for s in self.sources if isinstance(s, dict)}
+        added = []
+        for d in _SPORTS_EXTRA:
+            sid = d.get("id")
+            if sid in have or sid in gone:
+                continue
+            self.sources.append(deep_copy(d))
+            added.append(sid)
+        if added:
+            log("V8.1.43 补齐运动科学源 %d 个：%s" % (len(added), ",".join(added)))
+
+    def _sync_fund_8148(self):
+        """V8.1.48 幂等补齐「科研基金」官网通知源（全部 20 个，含部委政策课题）+ 分类。
+        按 id 追加缺失项，保留用户已有源的一切改动；不改顺序/开关。
+        被用户删除（srcDeleted）的源不补回；分类「科研基金」缺失时追加。"""
+        gone = set(self.settings.get("srcDeleted") or [])
+        have = {s.get("id") for s in self.sources if isinstance(s, dict)}
+        added = []
+        for d in _FUND_EXTRA:
+            sid = d.get("id")
+            if sid in have or sid in gone:
+                continue
+            self.sources.append(deep_copy(d))
+            added.append(sid)
+        cats = self.settings.get("cats")
+        if isinstance(cats, list) and "科研基金" not in cats:
+            cats.append("科研基金")
+        if added:
+            log("V8.1.48 补齐科研基金通知源 %d 个：%s" % (len(added), ",".join(added)))
 
     def _catfix_8110(self):
         """V8.1.10 一次性分类找回：把被污染成「综合」的源恢复成内置干净清单里的分类。
@@ -7246,6 +7400,62 @@ def p_nopss(url):
     return finish([x[1] for x in out], sort_by_heat=False)
 
 
+def p_fundnotice(url, newsrc=None):
+    """V8.1.48 科研基金·官网通知（新闻流桥接）。
+    真正的抓取与规则抽取在独立审核器 fund_notice.py；这里只取列表（标题/日期/链接）转成新闻条目，
+    结构化字段（截止日/资助额度/待核）在「科研基金 → 项目通知」页展示。不重复造轮子。
+    V8.2.1：优先按新闻源 id 反查——老用户持久化的 config 里基金源 URL 还是 V8.1.48 旧值，
+    而 fund_notice.SOURCES 的 URL 已升级（postdoc 走 prod-api、csc 走镜像、most_keyproj 换栏目），
+    全量对齐按 id 保留用户旧 url，导致按 URL 匹配失败。按 id 反查可无视旧 URL 直接命中新源。"""
+    if not _FUNDNOTICE:
+        raise RuntimeError("fund_notice 审核器未加载")
+    src = None
+    # ① 按新闻源 id 反查（最可靠，兼容旧 URL）——fn_nsfc→nsfc_notice，fn_<id>→<id>
+    _sid = (newsrc or {}).get("id", "") if isinstance(newsrc, dict) else ""
+    if _sid:
+        _rev = {v: k for k, v in _FUND_LEGACY_ID.items()}
+        _raw = _rev.get(_sid) or (_sid[3:] if _sid.startswith("fn_") else _sid)
+        for s in _FUNDNOTICE.SOURCES:
+            if s["id"] == _raw:
+                src = s
+                break
+    # ② 按 URL 精确匹配（新 config / 直接 URL 调用）
+    if not src:
+        for s in _FUNDNOTICE.SOURCES:
+            if s["url"].rstrip("/") == url.rstrip("/") or s["id"] == url:
+                src = s
+                break
+    # ③ 老 URL 兜底：把 V8.1.48 固化过的旧地址映射到新源
+    if not src:
+        _OLDURL = {
+            "service.most.gov.cn/kjjh_tztg_all": "most_keyproj",
+            "www.chinapostdoctor.org.cn/": "postdoc_notice",
+            "www.csc.edu.cn/chuguo": "csc_notice",
+        }
+        for frag, _raw in _OLDURL.items():
+            if frag in url:
+                for s in _FUNDNOTICE.SOURCES:
+                    if s["id"] == _raw:
+                        src = s
+                        break
+                break
+    if not src:
+        raise RuntimeError("未匹配到科研基金通知源：%s" % url[:80])
+    rows, err = _FUNDNOTICE.fetch_source(src, with_detail=False, max_items=20)
+    if err:
+        raise RuntimeError(err)
+    if not rows:
+        raise RuntimeError("该通知页本次未解析到条目")
+    items = []
+    for r in rows:
+        it = mk_item(r["title"], r["url"], None, "", r.get("date", ""), base=url)
+        if it:
+            items.append(it)
+    if not items:
+        raise RuntimeError("通知条目清洗后为空")
+    return finish(items, sort_by_heat=False)
+
+
 def p_gjjryj(url):
     """国际金融研究：当期目录（URL 里带年/卷/期）"""
     html = http_text(url, timeout=18)
@@ -7810,6 +8020,8 @@ PARSERS = {
     # V8.0.18：选题雷达 26 本期刊源（ajcass 通用 / CNKI 门户 / 勤云目录 / 保险学会）
     "ajcass2": p_ajcass2, "ajcassmag": p_ajcassmag, "cnki_portal": p_cnki_portal,
     "magtech": p_magtech_toc, "isc_qk": p_isc_qk,
+    # V8.1.48：科研基金官网通知（新闻流桥接，真正抽取在独立审核器 fund_notice.py）
+    "fundnotice": p_fundnotice,
 }
 
 
@@ -7878,6 +8090,9 @@ def run_parser(src, url=None):
                     raise RuntimeError("页面被拦截或内容过短（%d 字节）" % len(html))
                 return parse_by_sel(parse_html(html), u, sl)
             if p in PARSERS:
+                # V8.2.1：fundnotice 桥接需要完整 src（按新闻源 id 反查，兼容老 config 旧 URL）
+                if p == "fundnotice":
+                    return PARSERS[p](u, src)
                 return PARSERS[p](u)
             if p == "json":
                 return generic_json(u, b)
@@ -10082,41 +10297,71 @@ def _lab_sciengine_rows(terms=None):
         for w in (t.get("core") or []) + (t.get("ext") or []):
             if w and w not in lex:
                 lex.append(w)
-    rows, seen = [], set()
-    for term in (terms or _LAB_SCI_TERMS):
+    all_terms = list(terms or _LAB_SCI_TERMS)
+
+    def _fetch(term):
         if term in _LAB_SCI_CACHE["got"]:
-            cand = _LAB_SCI_CACHE["got"][term]
-        else:
-            cand = []
-            try:
-                txt = _post_multipart(SCI_API, {"queryField_a": term, "page": "1",
-                                                "size": "60"},
-                                      "https://www.sciengine.com/search?queryField_a="
-                                      + urllib.parse.quote(term))
-                recs = ((json.loads(txt).get("data") or {}).get("records") or [])
-                for r in recs:
-                    doi = (r.get("doi") or "").strip()
-                    if not doi:
-                        continue
-                    kws = []
-                    for k in (r.get("keywordZhs") or []):
-                        kws.append(k.get("keyword") if isinstance(k, dict) else str(k))
+            return term, _LAB_SCI_CACHE["got"][term]
+        cand = []
+        try:
+            txt = _post_multipart(SCI_API, {"queryField_a": term, "page": "1",
+                                            "size": "60"},
+                                  "https://www.sciengine.com/search?queryField_a="
+                                  + urllib.parse.quote(term))
+            recs = ((json.loads(txt).get("data") or {}).get("records") or [])
+            for r in recs:
+                doi = (r.get("doi") or "").strip()
+                if not doi:
+                    continue
+                kws = []
+                for k in (r.get("keywordZhs") or []):
+                    kws.append(k.get("keyword") if isinstance(k, dict) else str(k))
+                date = ""
+                try:
+                    date = time.strftime("%Y-%m-%d",
+                                         time.localtime(int(r.get("pubDate") or 0) / 1000))
+                except Exception:
                     date = ""
+                extra = " · ".join([x for x in ((r.get("journalTitleZh") or "").strip(),
+                                                date[:7]) if x])
+                cand.append({"title": (r.get("titleZh") or "").strip(),
+                             "url": "https://www.sciengine.com/doi/" + doi,
+                             "extra": extra or "期刊论文", "keywords": kws})
+        except Exception as e:
+            log("SciEngine 检索失败 %s: %r" % (term, e))
+        _LAB_SCI_CACHE["got"][term] = cand
+        return term, cand
+
+    # V8.1.49：并发化——原来每词一次 HTTP + sleep(0.4) 串行；用 labWorkers(默认6) 路并发
+    try:
+        workers = int(CFG.settings.get("labWorkers") or 6)
+    except Exception:
+        workers = 6
+    workers = max(1, min(workers, 12, len(all_terms) or 1))
+    got = dict(_LAB_SCI_CACHE["got"])
+    if all_terms:
+        try:
+            from concurrent.futures import ThreadPoolExecutor, as_completed
+            with ThreadPoolExecutor(max_workers=workers) as ex:
+                futs = [ex.submit(_fetch, term) for term in all_terms]
+                for f in as_completed(futs):
                     try:
-                        date = time.strftime("%Y-%m-%d",
-                                             time.localtime(int(r.get("pubDate") or 0) / 1000))
-                    except Exception:
-                        date = ""
-                    extra = " · ".join([x for x in ((r.get("journalTitleZh") or "").strip(),
-                                                    date[:7]) if x])
-                    cand.append({"title": (r.get("titleZh") or "").strip(),
-                                 "url": "https://www.sciengine.com/doi/" + doi,
-                                 "extra": extra or "期刊论文", "keywords": kws})
-            except Exception as e:
-                log("SciEngine 检索失败 %s: %r" % (term, e))
-            _LAB_SCI_CACHE["got"][term] = cand
-            time.sleep(0.4)
-        for it in cand:
+                        k, v = f.result()
+                        got[k] = v
+                    except Exception as e:
+                        log("SciEngine 并发失败: %r" % (e,))
+        except Exception as e:
+            log("SciEngine 线程池异常（回退串行）: %r" % (e,))
+            for term in all_terms:
+                try:
+                    k, v = _fetch(term)
+                    got[k] = v
+                except Exception:
+                    pass
+
+    rows, seen = [], set()
+    for term in all_terms:
+        for it in (got.get(term) or []):
             title = (it.get("title") or "").strip()
             url = (it.get("url") or "").strip()
             if not title or not url.startswith("http") or url in seen:
@@ -10280,29 +10525,67 @@ def _lab_harvest_terms(topic, n=2):
 
 
 def _lab_harvest_rows(topics, per_topic=2, pages=1, gap=0.6):
-    """按词库核心词做新闻检索 → 返回 [(day, row)]，结构与标题缓存行一致。"""
+    """按词库核心词做新闻检索 → 返回 [(day, row)]，结构与标题缓存行一致。
+    V8.1.49：并发化——原来 5方向×3词 串行 15 次请求+每次 sleep(0.6) 要 20s+，
+    是「AI科研工作慢/提取慢」的主因。改为按 term 用 labWorkers(默认6) 路并发，
+    只抓缓存里没有的词；命中缓存的零网络。礼貌间隔保留但只在并发槽里 sleep。"""
     today = time.strftime("%Y-%m-%d")
     if _LAB_HARVEST_CACHE["day"] != today:
         _LAB_HARVEST_CACHE["day"] = today
         _LAB_HARVEST_CACHE["got"] = {}
+    # 收集所有待检索词（去重且保序）
+    terms = []
+    for t in topics:
+        for term in _lab_harvest_terms(t, per_topic):
+            if term not in terms:
+                terms.append(term)
+
+    def _fetch(key):
+        if key in _LAB_HARVEST_CACHE["got"]:
+            return key, _LAB_HARVEST_CACHE["got"][key]
+        cand = []
+        for pg in range(1, max(1, pages) + 1):
+            try:
+                u = ("https://news.so.com/ns?q=" + urllib.parse.quote(key) +
+                     "&pn=%d" % pg)
+                cand.extend(p_360news(u) or [])
+            except Exception as e:
+                log("线索检索失败 %s: %r" % (key, e))
+            if gap:
+                time.sleep(gap)
+        _LAB_HARVEST_CACHE["got"][key] = cand
+        return key, cand
+
+    try:
+        workers = int(CFG.settings.get("labWorkers") or 6)
+    except Exception:
+        workers = 6
+    workers = max(1, min(workers, 12, len(terms) or 1))
+    got = dict(_LAB_HARVEST_CACHE["got"])
+    if terms:
+        try:
+            from concurrent.futures import ThreadPoolExecutor, as_completed
+            with ThreadPoolExecutor(max_workers=workers) as ex:
+                futs = [ex.submit(_fetch, key) for key in terms]
+                for f in as_completed(futs):
+                    try:
+                        k, v = f.result()
+                        got[k] = v
+                    except Exception as e:
+                        log("线索检索并发失败: %r" % (e,))
+        except Exception as e:
+            log("线索检索线程池异常（回退串行）: %r" % (e,))
+            for key in terms:
+                try:
+                    k, v = _fetch(key)
+                    got[k] = v
+                except Exception:
+                    pass
+
     rows, seen = [], set()
     for t in topics:
         for term in _lab_harvest_terms(t, per_topic):
-            key = term
-            if key in _LAB_HARVEST_CACHE["got"]:
-                cand = _LAB_HARVEST_CACHE["got"][key]
-            else:
-                cand = []
-                for pg in range(1, max(1, pages) + 1):
-                    try:
-                        u = ("https://news.so.com/ns?q=" + urllib.parse.quote(term) +
-                             "&pn=%d" % pg)
-                        cand.extend(p_360news(u) or [])
-                    except Exception as e:
-                        log("线索检索失败 %s: %r" % (term, e))
-                    time.sleep(gap)
-                _LAB_HARVEST_CACHE["got"][key] = cand
-            for it in cand:
+            for it in (got.get(term) or []):
                 title = (it.get("title") or "").strip()
                 url = (it.get("url") or "").strip()
                 if not title or not url.startswith("http"):
@@ -11151,19 +11434,64 @@ def _lab_brief_text(day, groups, total, star_n, topics_count):
 
 
 def _lab_brief_notify_text(day, groups, total, star_n):
-    cnt = "｜".join("%s：%d条" % (g["short"], len(g["items"])) for g in groups[:5])
+    """V8.1.49：重做推送内容——两行头部（简报名 + 时间）+ 每个分类罗列具体标题
+       + 重点线索标题 + 重要期刊。用 Android BigTextStyle 展示，支持上下滑动查看；
+       点击通知深链到当天简报页（#lab-brief），页内每条标题可点开原文。"""
+    def _clip(t, n=26):
+        t = str(t or "").replace("\r", " ").replace("\n", " ").strip()
+        return t if len(t) <= n else (t[:n] + "…")
+
+    lines = ["【科研线索简报｜%s】" % day]
+    # 第二行：单独的推送时间（便于锁屏/通知栏一眼看到「日期 + 时间」两行）
+    try:
+        now = time.strftime("%Y-%m-%d %H:%M")
+    except Exception:
+        now = str(day)
+    lines.append("推送时间：%s" % now)
+    lines.append("")
+    # 五个（最多）研究方向，每个后面紧跟该方向的题目清单
+    for g in groups[:5]:
+        short = g.get("short") or g.get("topicName") or "方向"
+        items = g.get("items") or []
+        lines.append("【%s】%d条" % (short, len(items)))
+        for it in items[:8]:
+            star = "⭐" if it.get("star") else "·"
+            lines.append("  %s %s" % (star, _clip(it.get("title"), 30)))
+        if len(items) > 8:
+            lines.append("  …另有 %d 条，点开查看" % (len(items) - 8))
+        lines.append("")
+    # 重点线索（优先星标，否则第一条）
     top = ""
     for g in groups:
-        for it in g["items"]:
-            if it["star"]:
-                top = it["title"]
+        for it in g.get("items", []):
+            if it.get("star"):
+                top = it.get("title")
                 break
         if top:
             break
     if not top and groups and groups[0]["items"]:
         top = groups[0]["items"][0]["title"]
-    return ("【科研线索简报｜%s】\n%s\n⭐重点线索：%s\n点击打开 AI 研究台查看全部线索"
-            % (day, cnt or ("今日 %d 条" % total), top or "暂无重点"))
+    lines.append("⭐重点线索：%s" % (_clip(top, 40) if top else "暂无"))
+    # 重要期刊：取当天线索里来源层级 T1 / 期刊类来源（去重），没有则引导到相关期刊视图
+    try:
+        j = []
+        seen = set()
+        for g in groups:
+            for it in g.get("items", []):
+                src = str(it.get("src") or "").strip()
+                if not src or src in seen:
+                    continue
+                # 只列真正的学术期刊/学报类来源（不含政府网站——它们是政策线不是期刊）
+                if ("学报" in src or "期刊" in src or "评论" in src or
+                        "研究" in src or "大学" in src or "科学" in src or
+                        str(it.get("cat") or "") == "期刊"):
+                    seen.add(src)
+                    j.append(src)
+        lines.append("📚重要期刊：%s" % ("、".join(j[:4]) if j else "详见 AI科研 → 相关期刊"))
+    except Exception:
+        lines.append("📚重要期刊：详见 AI科研 → 相关期刊")
+    lines.append("（上下滑动查看全部 · 点击打开 AI科研逐条跳转原文）")
+    return "\n".join(lines)
 
 
 def lab_brief_daily(day=None, save=True, limit_items=12, use_llm=False):
@@ -15501,7 +15829,8 @@ _LAST_OK = [time.time()]          # 每个请求正常返回时刷新
 
 # V8.1.29：这些端点的首次开销天然超 30s（离线翻译 85MB 模型加载 / TTS 引擎 4s+合成 /
 # 离线模型下载 70MB），不能被 30s 看门狗误杀（曾导致「翻译点了没反应、连接被掐断」）。
-_SLOW_ENDPOINTS = ("/api/translate", "/api/tts/audio", "/api/offline/download", "/api/job/")
+# V8.1.48：fundnotice 强制刷新要抓 20 个官网源（含详情抽取，约 30-45s），加入慢端点白名单避免被 30s 看门狗掐断。
+_SLOW_ENDPOINTS = ("/api/translate", "/api/tts/audio", "/api/offline/download", "/api/job/", "/api/fundnotice/")
 
 
 def _req_watchdog_loop():
@@ -15992,6 +16321,22 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 q = {k: (v[0] if v else "") for k, v in qs.items()}
                 self._json(_NSFC.dispatch(path, q, {}))
+            except Exception as _e:
+                self._json({"error": str(_e)[:200]})
+            return
+        # V8.1.47：科研基金（GET）
+        if path.startswith("/api/fund/") and _FUND:
+            try:
+                q = {k: (v[0] if v else "") for k, v in qs.items()}
+                self._json(_FUND.dispatch(path, q, {}))
+            except Exception as _e:
+                self._json({"error": str(_e)[:200]})
+            return
+        # V8.1.48：科研基金·项目通知审核器（GET）
+        if path.startswith("/api/fundnotice/") and _FUNDNOTICE:
+            try:
+                q = {k: (v[0] if v else "") for k, v in qs.items()}
+                self._json(_FUNDNOTICE.dispatch(path, q, {}))
             except Exception as _e:
                 self._json({"error": str(_e)[:200]})
             return
@@ -16750,6 +17095,22 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 q = {k: (v[0] if v else "") for k, v in qs.items()}
                 self._json(_NSFC.dispatch(p.path, q, body))
+            except Exception as _e:
+                self._json({"error": str(_e)[:200]})
+            return
+        # V8.1.47：科研基金（POST）
+        if p.path.startswith("/api/fund/") and _FUND:
+            try:
+                q = {k: (v[0] if v else "") for k, v in qs.items()}
+                self._json(_FUND.dispatch(p.path, q, body))
+            except Exception as _e:
+                self._json({"error": str(_e)[:200]})
+            return
+        # V8.1.48：科研基金·项目通知审核器（POST）
+        if p.path.startswith("/api/fundnotice/") and _FUNDNOTICE:
+            try:
+                q = {k: (v[0] if v else "") for k, v in qs.items()}
+                self._json(_FUNDNOTICE.dispatch(p.path, q, body))
             except Exception as _e:
                 self._json({"error": str(_e)[:200]})
             return
@@ -18833,6 +19194,11 @@ def main():
             _NSFC.init(lab_db_path(), research_dir(), log_fn=log)
         except Exception as _e:
             log("nsfc 初始化失败（不影响其他板块）: %r" % (_e,))
+    if _FUNDNOTICE:
+        try:
+            _FUNDNOTICE.init(research_dir(), log_fn=log)
+        except Exception as _e:
+            log("fund_notice 初始化失败（不影响其他板块）: %r" % (_e,))
     if _LITMETA:
         try:
             _LITMETA.init(lab_db_path(), log_fn=log, fetch_work_fn=fetch_work)
@@ -18884,7 +19250,16 @@ def main():
     # 晚 8 秒刷新用户完全无感，但启动占用（网络/CPU/磁盘）立刻降下来。
     def _lazy_refresh():
         time.sleep(8)
-        refresh_many([s for s in CFG.sources if s["enabled"]])
+        # V8.1.50：科研基金 20 源 + AA 智力指数榜优先预热——这批源是用户高频查看、
+        # 且首次全量同步后本地无缓存的「冷源」，若排在 445 源队尾，用户打开时只有 4 源有数据。
+        # 先单独抓这一批（并发抓取，约 10-20s），再抓其余源。
+        _priority = [s for s in CFG.sources if s["enabled"] and
+                     (s["id"] == "ai_aa" or "科研基金" in str(s.get("cat", "")))]
+        try:
+            refresh_many(_priority)
+        except Exception:
+            pass
+        refresh_many([s for s in CFG.sources if s["enabled"] and s not in _priority])
     threading.Thread(target=_lazy_refresh, daemon=True).start()
     def _lazy_piper():
         time.sleep(25)             # 20MB ONNX 模型不在启动瞬间抢占 CPU/磁盘

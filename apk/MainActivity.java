@@ -82,9 +82,9 @@ public class MainActivity extends Activity {
     /** 网页版入口（与电脑端同一套页面，服务端渲染数据）
      *  V8.1.21：主通道走 Cloudflare HTTPS 域名（国内手机直连美国 IP 常被干扰，不开代理会白屏）；
      *  主通道打不开时自动切 HTTP 直连 IP 兜底，两条通道都写死在此，无代理也能出内容。 */
-    public static final String WEB_URL = "https://rebang.nvd.de5.net/?v=8141";
-    public static final String WEB_URL_FALLBACK = "http://198.44.11.254/?v=8141";
-    public static final String APP_VER = "8.1.41";
+    public static final String WEB_URL = "https://rebang.nvd.de5.net/?v=821";
+    public static final String WEB_URL_FALLBACK = "http://198.44.11.254/?v=821";
+    public static final String APP_VER = "8.2.1";
 
     private static final int REQ_FILE = 1001;
 
@@ -324,7 +324,26 @@ public class MainActivity extends Activity {
 
         initTts();
         initXiaoya();
-        web.loadUrl(WEB_URL);
+        // V8.1.49：从科研线索简报通知点进来，直接深链到当天简报页（页内每条标题可点开原文）
+        String startUrl = WEB_URL;
+        try {
+            if (getIntent() != null && getIntent().getBooleanExtra("briefJump", false)) {
+                startUrl = WEB_URL + "#lab-brief";
+            }
+        } catch (Throwable ignored) {}
+        web.loadUrl(startUrl);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        // 应用已在后台时点通知：走 onNewIntent，直接让网页跳到简报页
+        try {
+            if (intent != null && intent.getBooleanExtra("briefJump", false)) {
+                js("window.rbGotoBrief&&window.rbGotoBrief()");
+            }
+        } catch (Throwable ignored) {}
     }
 
     private int dp(int v) {
@@ -558,8 +577,10 @@ public class MainActivity extends Activity {
                 requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 2001);
                 return;
             }
+            // V8.1.49：点击通知深链到当天科研简报页（#lab-brief），进入后每条标题可点开原文
             Intent it = new Intent(this, MainActivity.class);
             it.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            it.putExtra("briefJump", true);
             PendingIntent pi = PendingIntent.getActivity(this, 8101, it,
                     PendingIntent.FLAG_UPDATE_CURRENT |
                             (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0));
@@ -567,6 +588,7 @@ public class MainActivity extends Activity {
                     ? new Notification.Builder(this, CH_LAB) : new Notification.Builder(this);
             String t = (title == null || title.length() == 0) ? "科研线索简报" : title;
             String c = (text == null) ? "" : text;
+            // BigTextStyle 原生支持展开后上下滑动查看全部标题/分类/重点/期刊
             b.setSmallIcon(android.R.drawable.ic_dialog_info)
                     .setContentTitle(t)
                     .setContentText(c)

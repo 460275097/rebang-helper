@@ -72,8 +72,8 @@ METHOD_CODE = '''    def _serve_dl809(self, path, qs):
 
 def main():
     for name in ("app2.py", "ui.html", "lab_v31.py", "lab_v41.py", "lab_v50.py", "lab_v52.py", "lab_v53.py", "nsfc.py",
-                 "litmeta.py", "research_scope.py",
-                 "seed_topics_v4.json", "topic_bank_v4.1.json", "gap.csv"):   # V3.1/V4.1/V5/V5.2/V5.3/V8.1.37/V8.1.38：AI科研模块与题库随网页版同步
+                 "litmeta.py", "research_scope.py", "fund.py", "fund_notice.py",
+                 "seed_topics_v4.json", "topic_bank_v4.1.json", "gap.csv"):   # V3.1/V4.1/V5/V5.2/V5.3/V8.1.37/V8.1.38/V8.1.47/V8.1.48：AI科研模块、科研基金、通知审核器与题库随网页版同步
         src = os.path.join(BASE, name)
         dst = os.path.join(WEB, name)
         shutil.copyfile(src, dst)

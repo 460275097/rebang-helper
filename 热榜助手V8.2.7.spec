@@ -42,13 +42,23 @@ _pack_dir = os.path.join(SPECPATH, "material_packs")
 _pack_datas = [(os.path.join(_pack_dir, f), "material_packs")
                for f in os.listdir(_pack_dir) if f.lower().endswith(".md")] if os.path.isdir(_pack_dir) else []
 
+# V8.2.2：内置科研种子数据（lab.db + 期刊题目缓存 + radar/canon），新装 EXE 首次启动落盘
+_seed_lab_dir = os.path.join(SPECPATH, "seed_lab")
+_seed_lab_datas = []
+if os.path.isdir(_seed_lab_dir):
+    for _root, _dirs, _files in os.walk(_seed_lab_dir):
+        for _f in _files:
+            _full = os.path.join(_root, _f)
+            _rel = os.path.relpath(_full, SPECPATH)
+            _seed_lab_datas.append((_full, os.path.dirname(_rel)))
+
 # V8.1.28：下载中心已移除，不再打包 yt-dlp / FFmpeg / download_service。
 
 a = Analysis(
     ['app2.py', 'ui_embed.py'],
     pathex=[p for p in os.environ.get("PYTHONPATH", "").split(os.pathsep) if p],
     binaries=_sp_libs + _sh_libs,
-    datas=_sh_datas + _icon_datas + _seed_datas + _pack_datas,
+    datas=_sh_datas + _icon_datas + _seed_datas + _pack_datas + _seed_lab_datas,
     hiddenimports=["ctranslate2", "sentencepiece", "numpy", "sherpa_onnx", "lab_v31", "lab_v41", "lab_v50", "lab_v52", "lab_v53", "nsfc", "litmeta", "research_scope", "fund", "fund_notice"],
     hookspath=[],
     hooksconfig={},
@@ -69,7 +79,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name='热榜助手V8.2.1',
+    name='热榜助手V8.2.7',
     icon='ic_launcher.ico',   # M8.1：与 APK 端同源图标
     version='version_info.txt',   # V8.0.4：exe 属性里的版本号
     debug=False,

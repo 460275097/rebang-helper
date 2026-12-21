@@ -14,8 +14,8 @@ android {
         applicationId "com.qidu.rebang"
         minSdk 23
         targetSdk 34
-        versionCode 80201
-        versionName "8.2.1"
+        versionCode 80207
+        versionName "8.2.7"
     }
     buildTypes {
         release {

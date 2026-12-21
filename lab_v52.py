@@ -508,9 +508,29 @@ def refresh(action):
         except Exception as e:
             result.update(ok=False, status="partial", failed=1, note="导入部分失败：%s" % str(e)[:120])
     elif act == "refresh-data":
+        # V8.2.2：库里一条资料都没有时，先把随包种子（16 对 + 8+31 候选 + gap.csv）幂等导入，
+        # 让新装用户点一次就有内容；联网抓取仍由页首「抓取最新期刊」执行，不静默检索。
+        try:
+            import lab_v31, lab_v41
+            c = _conn()
+            n_radar = c.execute("SELECT COUNT(*) FROM radar_items").fetchone()[0] if _have(c, "radar_items") else 0
+            n_pair = c.execute("SELECT COUNT(*) FROM pairs").fetchone()[0] if _have(c, "pairs") else 0
+            c.close()
+            if n_pair == 0:
+                pr = lab_v31.import_pairs()
+                result["added"] += len(pr.get("results", [])) if isinstance(pr, dict) else 0
+                result["steps"].append("已导入内置 16 对变量对（随包种子）")
+            if n_radar == 0:
+                ir = lab_v41.import_seeds()
+                result["added"] += (ir.get("imported") or ir.get("n") or 0)
+                result["steps"].append("已导入内置候选题与缺口草案（随包种子）")
+        except Exception as e:
+            result["failed"] += 1
+            result["steps"].append("内置种子导入失败：%s" % str(e)[:80])
         result.update(ok=True, status="partial",
-                      note="联网抓取由「抓取最新期刊」按钮执行；此处不静默触发检索。请到页首抓取后再重算。")
-        result["steps"].append("未发起联网检索（需用户确认检索范围）")
+                      note="已补入随包内置资料；联网抓取由「抓取最新期刊」按钮执行，此处不静默触发检索。")
+        if not result["steps"]:
+            result["steps"].append("本地已有资料，未重复导入（需新增请到页首抓取）")
     if act == "import-data":
         result["how"] = ("导入方式：本按钮从本地 seed_topics_v4.json + topic_bank_v4.1.json + gap.csv 幂等导入，不联网、不覆盖人工编辑。"
                          "若要从外部文件导入，接口 POST /api/labv41/import-seeds（JSON 空对象）或在页面点「导入 8+31 候选」；"

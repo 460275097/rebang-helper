@@ -97,7 +97,7 @@ except Exception as _e:
     print("litmeta 模块加载失败: %r" % (_e,))
 
 APP_NAME = "热榜助手"
-APP_VER = "8.2.1"
+APP_VER = "8.2.7"
 PRESET_VER = "8.1.20"   # 内置源清单版本：变化时启动会把内置源的新地址/说明同步进用户已有配置（V8.1.20：删 AO3 同人 / Epic 喜加一 / 国务院文件，新智元换文章列表页——老配置自动迁移）
 AUTHOR = "七度"
 # 安装包下载页（云托管静态页，手机浏览器可直接下载 exe/apk）
@@ -2304,6 +2304,56 @@ if _FUNDNOTICE:
             cat="科研基金"))
 DEFAULT_SOURCES += _FUND_EXTRA
 _SRC_BY_ID.update({s["id"]: s for s in _FUND_EXTRA})
+# V8.2.5：GitHub Trending 变体 + 开发者榜 + 第三方 GitHub 榜，全部归入「开源」。
+# 已有的 github(日榜)、skill_gh_week(周榜) 不重复加（用户要求"有重复的按前面的"）。
+# 仓库榜复用 p_github（逐条 desc→中文小字），开发者榜走 p_gh_dev，第三方榜走 p_gh_rank。
+_GH_EXTRA = [
+    # GitHub 官方 trending：月榜
+    S("gh_monthly", "GitHub月上升榜", "https://github.com/trending?since=monthly", "github",
+      count=30, note="GitHub 本月新增 Star 最多的仓库（月榜）", search="https://github.com/search?q={q}", cat="开源"),
+    # 按语言的日/周/月榜
+    S("gh_py_daily", "GitHub Python日榜", "https://github.com/trending/python?since=daily", "github",
+      count=25, note="Python 项目今日新增 Star 榜", search="https://github.com/search?q={q}", cat="开源"),
+    S("gh_py_weekly", "GitHub Python周榜", "https://github.com/trending/python?since=weekly", "github",
+      count=25, note="Python 项目本周新增 Star 榜", search="https://github.com/search?q={q}", cat="开源"),
+    S("gh_py_monthly", "GitHub Python月榜", "https://github.com/trending/python?since=monthly", "github",
+      count=25, note="Python 项目本月新增 Star 榜", search="https://github.com/search?q={q}", cat="开源"),
+    S("gh_js_daily", "GitHub JS日榜", "https://github.com/trending/javascript?since=daily", "github",
+      count=25, note="JavaScript 项目今日新增 Star 榜", search="https://github.com/search?q={q}", cat="开源"),
+    S("gh_js_weekly", "GitHub JS周榜", "https://github.com/trending/javascript?since=weekly", "github",
+      count=25, note="JavaScript 项目本周新增 Star 榜", search="https://github.com/search?q={q}", cat="开源"),
+    S("gh_js_monthly", "GitHub JS月榜", "https://github.com/trending/javascript?since=monthly", "github",
+      count=25, note="JavaScript 项目本月新增 Star 榜", search="https://github.com/search?q={q}", cat="开源"),
+    S("gh_ts_monthly", "GitHub TS月榜", "https://github.com/trending/typescript?since=monthly", "github",
+      count=25, note="TypeScript 项目本月新增 Star 榜", search="https://github.com/search?q={q}", cat="开源"),
+    S("gh_rust_weekly", "GitHub Rust周榜", "https://github.com/trending/rust?since=weekly", "github",
+      count=25, note="Rust 项目本周新增 Star 榜", search="https://github.com/search?q={q}", cat="开源"),
+    S("gh_zh_weekly", "GitHub中文社区周榜", "https://github.com/trending?since=weekly&spoken_language_code=zh", "github",
+      count=25, note="中文作者项目本周新增 Star 榜", search="https://github.com/search?q={q}", cat="开源"),
+    # 开发者趋势榜（谁在涨，不是仓库榜）
+    S("gh_dev", "GitHub开发者榜", "https://github.com/trending/developers", "gh_dev",
+      count=25, note="GitHub 趋势开发者（按新增关注）", search="https://github.com/search?q={q}&type=users", cat="开源"),
+    S("gh_dev_py", "GitHub Py开发者榜", "https://github.com/trending/developers/python", "gh_dev",
+      count=25, note="Python 领域趋势开发者", search="https://github.com/search?q={q}&type=users", cat="开源"),
+    # 第三方 GitHub 统计榜
+    S("ghr_trendshift_d", "Trendshift日榜", "https://trendshift.io/", "gh_rank",
+      count=25, note="Trendshift GitHub 项目日榜", search="https://github.com/search?q={q}", cat="开源"),
+    S("ghr_trendshift_w", "Trendshift周榜", "https://trendshift.io/weekly", "gh_rank",
+      count=25, note="Trendshift GitHub 项目周榜", search="https://github.com/search?q={q}", cat="开源"),
+    S("ghr_trendshift_m", "Trendshift月榜", "https://trendshift.io/monthly", "gh_rank",
+      count=25, note="Trendshift GitHub 项目月榜", search="https://github.com/search?q={q}", cat="开源"),
+    S("ghr_trendshift_y", "Trendshift年榜", "https://trendshift.io/yearly", "gh_rank",
+      count=25, note="Trendshift GitHub 项目年榜（官方 trending 没有年榜）", search="https://github.com/search?q={q}", cat="开源"),
+    S("ghr_oss", "OSS Insight榜", "https://ossinsight.io/trending", "gh_rank",
+      count=25, note="OSS Insight 基于 GitHub 事件的趋势榜（Star 类排名已暂停）", search="https://github.com/search?q={q}", cat="开源"),
+    # gitstar-ranking.com 服务器/本机 DNS 均不可解析，改用等价的 git-stars.org（下一条）。
+    S("ghr_gitstars", "GitStars榜", "https://git-stars.org/zh/repositories", "gh_rank",
+      count=25, note="GitStars 中文仓库 Star 总榜（约 9 万仓库）", search="https://github.com/search?q={q}", cat="开源"),
+    S("ghr_rankings", "GitHub Rankings榜", "https://githubrankings.io/", "gh_rank",
+      count=25, note="GitHub Rankings 按名下仓库 Star 之和排名（每日刷新）", search="https://github.com/search?q={q}", cat="开源"),
+]
+DEFAULT_SOURCES += _GH_EXTRA
+_SRC_BY_ID.update({s["id"]: s for s in _GH_EXTRA})
 # M8.4：原来「抓不到但挂着」的那批源已被用户点名删除（见 REMOVED_SOURCES），
 # 清单清空；保留这个集合给以后需要强制停用的源用。
 _FORCE_OFF = frozenset()
@@ -3888,6 +3938,12 @@ class Config:
             log("V8.1.50 全量源对齐：%d 源 / 基金 %d 源" % (
                 len(self.sources),
                 sum(1 for s in self.sources if "科研基金" in str(s.get("cat", "")))))
+        # V8.2.5：补齐 GitHub Trending 变体/开发者榜/第三方榜到「开源」分类。
+        # 一次性标记，按 id 幂等追加，不碰用户已有源；重复运行无害。
+        if not self.settings.get("_v825ghsync"):
+            self._sync_gh_825()
+            self.settings["_v825ghsync"] = 1
+            self.save()
         # M8.2：一次性摘掉「国际新闻」「币圈」两个分类（含隐藏清单里的记录）
         # 每次加载都无条件剔除（旧客户端保存设置时会把它们塞回来，所以不能只做一次）
         _c = strip_drop_cats(self.settings.get("cats"))
@@ -4068,6 +4124,21 @@ class Config:
             cats.append("科研基金")
         if added:
             log("V8.1.48 补齐科研基金通知源 %d 个：%s" % (len(added), ",".join(added)))
+
+    def _sync_gh_825(self):
+        """V8.2.5 幂等补齐 GitHub Trending 变体/开发者榜/第三方榜（按 id 追加，
+        不碰用户已有源的开关/顺序/条数；被用户删除 srcDeleted 的不补回）。"""
+        gone = set(self.settings.get("srcDeleted") or [])
+        have = {s.get("id") for s in self.sources if isinstance(s, dict)}
+        added = []
+        for d in _GH_EXTRA:
+            sid = d.get("id")
+            if sid in have or sid in gone:
+                continue
+            self.sources.append(deep_copy(d))
+            added.append(sid)
+        if added:
+            log("V8.2.5 补齐 GitHub 开源榜 %d 个：%s" % (len(added), ",".join(added)))
 
     def _catfix_8110(self):
         """V8.1.10 一次性分类找回：把被污染成「综合」的源恢复成内置干净清单里的分类。
@@ -5336,6 +5407,282 @@ def finish(items, sort_by_heat=True):
     return out
 
 
+# ---------------------------------------------------------------- V8.2.3：逐条真实简介
+# 背景：旧版把「源级说明 note」在每行标题后重复显示（同一个源每行都一模一样），
+# 且很多解析器只把简介塞进 extra 混在指标里、desc 为空。这里统一给条目挂「逐条简介」：
+#   desc   = 原文（英文交给前端翻译；中文直接可读）
+#   descZh = 源站自带的中文简介（无需翻译、前端直接显示，不进翻译队列）
+# 前端只显示 descZh / desc 的译文，不再用 note 兜底，杜绝逐行重复。
+def _zh_desc(d):
+    """判断字符串是否已是中文简介（是则返回自身，供 descZh 使用）"""
+    s = str(d or "").strip()
+    if not s:
+        return ""
+    n = len(re.findall(r"[\u3400-\u9fff]", s))
+    return s if n >= 2 and n / max(len(s), 1) >= 0.12 else ""
+
+
+def _attach_desc(it, desc, zh=None):
+    """给条目挂逐条简介；不影响 extra（指标仍走 extra）。desc 为空时不改动。"""
+    if not it:
+        return it
+    d = clean_text(desc).strip()
+    d = re.sub(r"\s+", " ", d)[:150]
+    if not d:
+        return it
+    it["desc"] = d
+    z = (zh if zh is not None else _zh_desc(d))
+    if z:
+        it["descZh"] = clean_text(z).strip()[:110]
+    return it
+
+
+_BRAND_ZH = (
+    ("anthropic", "Anthropic Claude 系列"), ("claude", "Anthropic Claude 系列"),
+    ("openai", "OpenAI GPT 系列"), ("gpt-", "OpenAI GPT 系列"), ("gpt ", "OpenAI GPT 系列"),
+    ("google", "Google Gemini 系列"), ("gemini", "Google Gemini 系列"),
+    ("deepseek", "深度求索 DeepSeek 系列"),
+    ("qwen", "阿里通义千问系列"), ("llama", "Meta Llama 系列"),
+    ("mistral", "Mistral 系列"), ("grok", "xAI Grok 系列"),
+    ("kimi", "月之暗面 Kimi 系列"), ("glm", "智谱 GLM 系列"),
+)
+_MODEL_TIER = (("xhigh", "超高档"), ("max", "最高档"), ("high", "高档"),
+               ("medium", "中档"), ("low", "低档"), ("mini", "轻量版"))
+
+# HuggingFace pipeline_tag → 中文任务名（逐条简介用）
+_HF_TASK_ZH = {
+    "text-generation": "文本生成", "text-classification": "文本分类", "token-classification": "序列标注",
+    "question-answering": "问答", "summarization": "文本摘要", "translation": "机器翻译",
+    "fill-mask": "完形填空", "sentence-similarity": "句向量相似度", "text2text-generation": "文本到文本生成",
+    "image-classification": "图像分类", "image-to-text": "图像描述", "text-to-image": "文生图",
+    "image-segmentation": "图像分割", "object-detection": "目标检测", "depth-estimation": "深度估计",
+    "automatic-speech-recognition": "语音识别", "text-to-speech": "语音合成", "audio-classification": "音频分类",
+    "feature-extraction": "特征提取", "embedding": "向量嵌入", "zero-shot-classification": "零样本分类",
+    "conversational": "对话", "reinforcement-learning": "强化学习", "robotics": "机器人",
+    "video-classification": "视频分类", "text-to-video": "文生视频", "image-to-image": "图生图",
+    "table-question-answering": "表格问答", "document-question-answering": "文档问答",
+    "time-series-forecasting": "时间序列预测", "time series forecasting": "时间序列预测",
+    "text-ranking": "文本排序", "text ranking": "文本排序", "image-text-to-text": "图文对话",
+    "image text to text": "图文对话", "text-to-3d": "文本生成三维", "any-to-any": "多模态互转",
+    "fill-mask": "完形填空", "sentence-similarity": "句向量相似度", "text-retrieval": "文本检索",
+    "object-detection": "目标检测", "unconditional-image-generation": "无条件图像生成",
+    "visual-question-answering": "视觉问答", "text-to-speech": "语音合成",
+    "audio-text-to-text": "语音对话", "video-text-to-text": "视频对话",
+}
+
+
+def _model_intro(title, url=""):
+    """从模型名/链接生成逐条不同的中文介绍（竞技榜无源站简介时的兜底）。
+    带上模型型号本身，避免同一厂商多行都显示同一句。"""
+    ttl = str(title or "").strip()
+    t = (ttl + " " + str(url or "")).lower()
+    brand = ""
+    for key, zh in _BRAND_ZH:
+        if key in t:
+            brand = zh
+            break
+    tier = ""
+    for key, zh in _MODEL_TIER:
+        if re.search(r"[\(\[]\s*%s\s*[\)\]]" % re.escape(key), ttl, re.I):
+            tier = zh
+            break
+    # 取型号主体：去掉档位括号，作为逐条区分的核心
+    model = re.sub(r"\s*[\(\[][^)\]]*[\)\]]", "", ttl).strip()
+    if brand:
+        head = brand
+        if model and model.lower() not in ("claude", "gpt", "gemini"):
+            head = brand + " " + model
+        return head + ("（%s）" % tier if tier else "") + " · 竞技场参评模型"
+    if model:
+        return model + ("（%s）" % tier if tier else "") + " · 竞技场参评模型"
+    return ""
+
+
+# 竞技场（Agent 模型榜）专用：按品牌/档位生成介绍——这些源用 _model_intro 是对的
+_AGENT_SIDS = frozenset(("agent_atease", "agent_aiclub", "agent_aitnt"))
+
+# V8.2.4：常见 Agent 技能名 → 中文功能一句话（这些技能榜源站没有简介，靠内置词典给真实功能介绍）
+_SKILL_ZH = {
+    "find-skills": "查找并安装适合的 Agent 技能", "frontend-design": "生成专业的前端界面设计",
+    "code-review": "自动审查代码、指出缺陷与改进建议", "grill-with-docs": "结合文档对方案进行深度质询",
+    "browser-use": "让 AI 智能体自动浏览和操作网页", "ai-image-generation": "用 AI 生成图片素材",
+    "desktop-control": "让 AI 控制桌面应用与鼠标键盘", "grill-me": "对你的方案反复追问直到没有歧义",
+    "agent-browser": "为智能体提供网页浏览与交互能力", "self-improving": "让智能体从反馈中持续自我改进",
+    "writing-plans": "为任务编写详尽的分步实施计划", "accessibility": "检查并改进产品的无障碍可用性",
+    "n8n": "编排 n8n 自动化工作流", "karpathy-guidelines": "按 Karpathy 的经验准则写高质量代码",
+    "template-skill": "创建新技能的标准模板", "qa": "对产物做系统化质量检查",
+    "shadcn": "使用 shadcn/ui 组件库搭建界面", "gemini-cli": "在命令行使用 Gemini 模型",
+    "banner-design": "设计网站横幅与 Banner 图", "airbnb": "参考 Airbnb 风格做产品设计",
+    "servers": "管理 MCP 服务器与工具接入", "cavecrew": "管理洞穴探险式开发任务",
+    "public": "发布和共享公开技能", "graphify": "把内容整理成知识图谱",
+    "8-bit-orbit-video-template": "生成 8-bit 轨道风格视频模板", "jq": "用 jq 处理和查询 JSON 数据",
+    "idea-refine": "打磨和细化创意想法", "vercel-optimize": "优化 Vercel 部署与性能",
+    "defuddle": "从网页提取干净正文内容", "hf-mem": "管理 HuggingFace 相关记忆与资料",
+    "ai-insurance-advisor": "提供 AI 保险咨询与顾问服务", "tavily-search": "用 Tavily 做联网实时搜索",
+    "tavily-ai-search": "用 Tavily 做 AI 增强联网搜索", "pollyreach": "自动化外联与潜客触达",
+    "clawcall": "通过 ClawHub 发起语音通话", "xdrop": "跨平台内容投放与分发",
+    "prismfy-web-search": "用 Prismfy 做网页搜索", "feishu-evolver-wrapper": "封装飞书增强功能",
+    "agent-phone-call": "让智能体自动拨打电话", "news-summary": "汇总和摘要最新新闻",
+    "self-improving-agent": "让智能体自我迭代改进", "atpx": "执行 ATPX 任务流程",
+    "planning-with-files": "基于文件做任务规划", "playwright-mcp": "用 Playwright 做浏览器自动化",
+    "playwright": "浏览器自动化测试与操作", "superdesign": "一站式生成完整 UI 设计方案",
+    "ui-ux-pro-max": "UI/UX 专业设计增强", "proactive-agent-lite": "轻量化主动式智能体",
+    "skill-finder-cn": "查找中文 Agent 技能", "clawsec": "ClawHub 安全防护技能",
+    "prompt-guard": "检测并防御提示词注入攻击", "safe-exec": "安全地执行命令与代码",
+    "openclaw-self-healing-system": "OpenClaw 系统自愈与修复", "research-vault": "管理与检索研究资料库",
+    "telegram-office-voice": "通过 Telegram 处理办公语音", "skilliv": "管理和安装 Agent 技能",
+    "openclaw-skill": "OpenClaw 生态的通用技能", "memory-tools": "为智能体提供长期记忆工具",
+    "office-quotes": "生成办公报价单", "zoho-email-integration": "集成 Zoho 邮件收发",
+    "polyrank": "多平台内容排名分析", "agentreach-skill": "智能体外联触达技能",
+    "clickup-skill": "操作 ClickUp 项目管理", "phoenix-shield": "Phoenix 安全防护",
+    "openclaw-whisper": "OpenClaw 语音转写", "voice-ai-tts": "AI 语音合成朗读",
+    "grill-me-skill": "深度质询打磨方案", "clawseek": "在 ClawHub 搜索技能",
+    "improve-codebase-architecture": "改进代码库整体架构", "pptx": "生成 PowerPoint 演示文稿",
+    "impeccable": "追求极致-quality 的设计审查", "media-use": "为视频添加音乐/图片等媒体素材",
+    "hyperframes-cli": "用 HyperFrames 制作与渲染视频", "hyperframes": "HyperFrames 视频创作工具",
+    "caveman-compress": "用洞穴人风格精简内容", "caveman-commit": "生成简洁的 Git 提交信息",
+    "ponyfill": "为环境补充缺失的 API 实现", "brainstorming": "头脑风暴产生创意",
+    "systematic-debugging": "系统化定位与修复 Bug", "taste-skill": "培养设计品味与审美判断",
+    "caveman": "用洞穴人风格简洁表达", "skill-creator": "创建自定义 Agent 技能",
+    "grill-with-docs-skill": "基于文档深度质询方案", "writing-plans-skill": "编写实施计划",
+}
+# 通用英文词 → 中文（技能名由多个英文单词拼成时，逐词翻译拼出可读介绍）
+_SKILL_WORD_ZH = {
+    "skill": "技能", "skills": "技能", "agent": "智能体", "ai": "AI", "auto": "自动",
+    "web": "网页", "browser": "浏览器", "search": "搜索", "design": "设计", "code": "代码",
+    "review": "审查", "write": "编写", "writing": "编写", "plan": "计划", "plans": "计划",
+    "image": "图片", "video": "视频", "voice": "语音", "audio": "音频", "data": "数据",
+    "file": "文件", "files": "文件", "memory": "记忆", "news": "新闻", "summary": "摘要",
+    "guard": "防护", "safe": "安全", "security": "安全", "test": "测试", "qa": "质量检查",
+    "deploy": "部署", "git": "Git", "github": "GitHub", "email": "邮件", "pdf": "PDF",
+    "pptx": "PPT", "json": "JSON", "cli": "命令行", "mcp": "MCP", "workflow": "工作流",
+    "designer": "设计", "creator": "创建", "finder": "查找", "tools": "工具", "tool": "工具",
+    "pro": "专业版", "max": "增强版", "lite": "轻量版", "cn": "中文", "api": "接口",
+}
+
+
+def _skill_intro(title):
+    """V8.2.4：把技能名（英文 slug / 中文名）转成中文功能介绍。
+    优先内置词典，其次按英文单词拼译，最后原样返回标题。绝不写「竞技场参评模型」。"""
+    raw = str(title or "").strip()
+    key = re.sub(r"[^a-z0-9]+", "-", raw.lower()).strip("-")
+    if key in _SKILL_ZH:
+        return _SKILL_ZH[key]
+    if key.endswith("-skill"):
+        k2 = key[:-6]
+        if k2 in _SKILL_ZH:
+            return _SKILL_ZH[k2]
+    segs = [s for s in re.split(r"[-_\s]+", key) if s]
+    words = [_SKILL_WORD_ZH.get(s) for s in segs]
+    if words and sum(1 for w in words if w) >= max(1, len(words) // 2):
+        return "".join(w or s for w, s in zip(words, segs)) + " · Agent 技能"
+    return ""
+
+
+def _ensure_desc_zh(src, items):
+    """V8.2.4：把英文 desc 批量预翻译成 descZh（后端完成，前端无需等待、三端一致）。
+    用 translate_many 的磁盘缓存，翻过一次后几乎 0 秒。只处理目标源，避免拖慢全站。"""
+    sid = str((src or {}).get("id") or "")
+    cat = str((src or {}).get("cat") or "")
+    is_skill = sid.startswith("skill_") or "Skill榜" in cat
+    is_target = (sid in _ZH_TARGET_SIDS or "Skill榜" in cat or sid.startswith("agent_"))
+    if not is_target:
+        return items
+    pairs = [(it, str(it.get("desc") or "").strip()) for it in (items or [])
+             if it and it.get("desc") and not it.get("descZh")]
+    todo = [(it, d) for it, d in pairs if len(re.findall(r"[\u3400-\u9fff]", d)) < 2]
+    if not todo:
+        return items
+    # V8.2.4：技能榜优先用内置词典按技能名给中文介绍（离线可用、无需联网翻译），
+    # 只有词典没覆盖的才走联网翻译。这样新装 EXE 无网也能显示中文小字。
+    if is_skill:
+        _left = []
+        for it, d in todo:
+            z = _skill_intro(str(it.get("title") or ""))
+            if z:
+                it["descZh"] = z[:110]
+            else:
+                _left.append((it, d))
+        todo = _left
+    if not todo:
+        return items
+    # 模块加载早期 Store() 会调用本函数，此时 translate_many 尚未定义——跳过（缓存里已有 descZh）
+    if "translate_many" not in globals():
+        return items
+    texts = [d for _, d in todo]
+    uniq = []
+    for t in texts:
+        if t not in uniq:
+            uniq.append(t)
+    try:
+        got = translate_many(uniq[:60], engine="auto")
+    except Exception:
+        got = {}
+    for it, d in todo:
+        z = got.get(d, "")
+        if z and z != d and str(z).strip():
+            it["descZh"] = z[:110]
+    return items
+
+
+# V8.2.4：需要逐条中文简介的源（用户点名 + Skill榜分类 + Agent 竞技榜）
+_ZH_TARGET_SIDS = frozenset((
+    "github", "skill_gh_week", "hf_models", "hf_trending", "github_blog", "phoronix", "gitea_blog",
+    "skill_best_all", "skill_best_repos", "skill_best_installs", "skill_best_trending", "skill_best_buzz",
+    "skill_openskills", "skill_skillsnav", "skill_topclawhub", "skill_clawtrends",
+    "skill_skillssh", "skill_skillssh_tr", "skill_devsly", "skill_clawhub", "skill_clawhub_dl", "skill_clawhub_tr",
+    "skill_skillhub_home", "skill_skillhub_stars", "skill_skillhubnews",
+    # V8.2.5：GitHub Trending 变体 + 开发者榜 + 第三方 GitHub 榜（标题后逐条中文小字）
+    "gh_monthly", "gh_py_daily", "gh_py_weekly", "gh_py_monthly",
+    "gh_js_daily", "gh_js_weekly", "gh_js_monthly", "gh_ts_monthly", "gh_rust_weekly", "gh_zh_weekly",
+    "gh_dev", "gh_dev_py", "ghr_trendshift_d", "ghr_trendshift_w", "ghr_trendshift_m", "ghr_trendshift_y",
+    "ghr_oss", "ghr_gitstars", "ghr_rankings",
+))
+
+
+def _enrich_desc(src, items):
+    """V8.2.4：补齐逐条中文简介（顺序：源站简介 → 内置技能词典 → 竞技场品牌/档位）。
+    绝不写源级 note 到 desc（那是逐行重复的根源）。"""
+    sid = str((src or {}).get("id") or "")
+    is_skill = sid.startswith("skill_") or "Skill榜" in str((src or {}).get("cat") or "")
+    for it in items or []:
+        if not it:
+            continue
+        # V8.2.4：清理 V8.2.3 旧缓存里错误的「竞技场参评模型」兜底文案（技能榜不该叫竞技场）
+        old = str(it.get("descZh") or "")
+        if is_skill and "竞技场参评模型" in old:
+            title0 = str(it.get("title") or "")
+            fix = _skill_intro(title0)
+            if "提交：" in title0 or "/commit/" in str(it.get("url") or ""):
+                fix = "LinklyAI 技能数据仓每日提交：" + title0.split("提交：")[-1][:50]
+            if fix:
+                it["descZh"] = fix[:110]
+                it["desc"] = fix[:110]
+            else:
+                it.pop("descZh", None)
+                it.pop("desc", None)
+        if it.get("desc") or it.get("descZh"):
+            continue
+        title = str(it.get("title") or "")
+        url = str(it.get("url") or "")
+        extra = str(it.get("extra") or "")
+        if is_skill:
+            zh = _skill_intro(title)
+            if not zh:
+                m = re.search(r"([\w.-]+\/[\w.-]+)", extra)
+                zh = ("来自 %s 仓库的 Agent 技能" % m.group(1)) if m else ""
+        else:
+            zh = _model_intro(title, url)
+            if not zh and sid.startswith("agent_"):
+                zh = "竞技场参评 Agent 模型"
+        if zh:
+            it["descZh"] = zh[:110]
+            it["desc"] = zh[:110]
+    # 英文简介预翻译（后端完成，前端直接显示中文）
+    _ensure_desc_zh(src, items)
+    return items
+
+
 # ---------------------------------------------------------------- 专用解析
 
 def p_baidu(url):
@@ -5468,8 +5815,107 @@ def p_github(url):
                      "https://github.com/%s.png?size=96" % owner, extra,
                      "https://github.com/")
         if it and desc:
-            it["desc"] = desc[:150]   # 英文简介单独带出，供界面悬停显示中文翻译
+            _attach_desc(it, desc)   # V8.2.3：逐条真实简介
         out.append(it)
+    return finish(out)
+
+
+def p_gh_dev(url):
+    """V8.2.5：GitHub Trending 开发者榜（/trending/developers[/lang]）。
+    卡片结构不同于仓库榜：h1[0]=开发者名、h1[1]=热门仓库名，头像=开发者。
+    标题用「开发者名 (@用户名)」，中文小字给「趋势开发者 · 热门仓库 xxx」。"""
+    html, last = "", None
+    for tmo in (28, 38):
+        try:
+            html = http_text(url, referer="https://github.com/", timeout=tmo)
+            break
+        except Exception as e:
+            last = e
+            time.sleep(1)
+    if not html:
+        raise last or RuntimeError("GitHub 开发者榜抓取失败")
+    root = parse_html(html)
+    out = []
+    for art in root.find_all("article", cls="Box-row"):
+        h1s = list(art.find_all("h1"))
+        if not h1s:
+            continue
+        name = clean_text(h1s[0].text(60))
+        uname = ""
+        for a in art.find_all("a"):
+            href = str(a.get("href") or "")
+            if re.match(r"^/[A-Za-z0-9_.-]+/?$", href):
+                uname = href.strip("/")
+                break
+        if not name:
+            continue
+        repo = clean_text(h1s[1].text(60)) if len(h1s) > 1 else ""
+        p = art.first("p")
+        desc = clean_text(p.text(160)) if p else ""
+        title = ("%s (@%s)" % (name, uname)) if uname else name
+        it = mk_item(title, "https://github.com/" + (uname or ""), None, "",
+                     ("热门仓库 " + repo) if repo else "", "https://github.com/")
+        if it:
+            zh = ("趋势开发者 · 热门仓库 " + repo) if repo else "GitHub 趋势开发者"
+            if desc:
+                _attach_desc(it, desc, zh=zh + "：" + clean_text(desc)[:60])
+            else:
+                _attach_desc(it, zh, zh=zh)
+        out.append(it)
+    return finish(out)
+
+
+def p_gh_rank(url):
+    """V8.2.5：第三方 GitHub 榜单通用解析器（Trendshift / GitHub Rankings /
+    git-star-ranking 等）。从原始 HTML 正则抽 github.com/owner/repo（很多是 JS
+    渲染，轻量 DOM 只拿到少数几个 <a>，必须回退原文正则），去重；标题用仓库名，
+    中文小字给「开源仓库 owner/repo」。GitHub Rankings 等用户榜用 /u/xxx 相对
+    链接，单独抽用户名。过滤 GitHub 站点自身导航链接，避免混入非项目。"""
+    html, last = "", None
+    for tmo in (20, 30):
+        try:
+            html = http_text(url, referer="https://github.com/", timeout=tmo)
+            break
+        except Exception as e:
+            last = e
+            time.sleep(1)
+    if not html:
+        raise last or RuntimeError("榜单抓取失败")
+    skip = ("features/", "security/", "docs.", "sponsors/", "topics/", "collections/",
+            "about/", "pricing", "login", "settings/", "apps/", "marketplace",
+            "orgs/", "events/", "explore", "readme", "contact", "enterprise")
+    out, seen = [], set()
+
+    def _add_repo(owner, repo):
+        key = owner + "/" + repo
+        kl = key.lower()
+        if kl in seen or any(s in kl for s in skip):
+            return
+        seen.add(kl)
+        it = mk_item(repo, "https://github.com/" + key, None, "", key, "https://github.com/")
+        if it:
+            _attach_desc(it, key, zh="开源仓库 " + key)
+        out.append(it)
+
+    # 1) 原文正则抽完整仓库链接（覆盖 JS 渲染站）
+    for m in re.finditer(r"https?://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)", html):
+        _add_repo(m.group(1), m.group(2))
+    # 2) 用户榜：GitHub Rankings / git-star-ranking 的 /u/xxx 或 /xxx 相对链接
+    #    仓库链接很少时（用户榜页面）才补充，避免仓库榜混入用户导航链接。
+    if len(out) < 5:
+        seen_u = set()
+        bad = {"orgs", "users", "repositories", "about", "login", "methodology", "embed",
+               "sponsors", "topics", "collections", "explore", "features", "pricing",
+               "organizations", "star", "signup", "search", "help", "api", "docs"}
+        for m in re.finditer(r'href=["\']/(?:u/)?([A-Za-z0-9][A-Za-z0-9_-]{1,38})["\']', html):
+            u = m.group(1)
+            if u.lower() in seen_u or u.lower() in bad:
+                continue
+            seen_u.add(u.lower())
+            it = mk_item(u, "https://github.com/" + u, None, "", "GitHub 用户", "https://github.com/")
+            if it:
+                _attach_desc(it, u, zh="GitHub 用户 " + u)
+            out.append(it)
     return finish(out)
 
 
@@ -5631,8 +6077,10 @@ def p_gitea(url):
             continue
         stars = r.get("stars_count") or 0
         desc = str(r.get("description") or "").strip()
-        out.append(mk_item(name, str(r.get("html_url") or ("https://codeberg.org/" + name)),
-                           int(stars) if stars else None, "", desc[:70]))
+        it = mk_item(name, str(r.get("html_url") or ("https://codeberg.org/" + name)),
+                     int(stars) if stars else None, "", "")
+        _attach_desc(it, desc)   # V8.2.3：逐条真实仓库简介
+        out.append(it)
     if not out:
         raise RuntimeError("Gitea API 未返回仓库")
     return finish(out, sort_by_heat=False)
@@ -5745,14 +6193,27 @@ def p_rss(url):
             img = m.group(1)
         elif re.search(r'<img[^>]+src="([^"]+)"', g("description")):
             img = re.search(r'<img[^>]+src="([^"]+)"', g("description")).group(1)
-        out.append(mk_item(title, link, None, img, ""))
+        it = mk_item(title, link, None, img, "")
+        # V8.2.3：RSS 简介作为逐条 desc 带出（GitHub Blog/Phoronix/Gitea 等）；
+        # 中文源 feed 直接写 descZh，前端无需等待翻译，且与英文源一样都是逐条真实简介。
+        if it:
+            ds = _rss_unescape(g("description") or g("summary"))
+            if ds and len(ds) > 8:
+                _attach_desc(it, ds)
+        out.append(it)
     # Atom
     if not out:
         for blk in re.findall(r"<entry\b[^>]*>(.*?)</entry>", xml, re.S):
             t = re.search(r"<title\b[^>]*>(.*?)</title>", blk, re.S)
             l = re.search(r'<link[^>]+href="([^"]+)"', blk)
             if t and l:
-                out.append(mk_item(_rss_unescape(t.group(1)), l.group(1), None, "", ""))
+                it = mk_item(_rss_unescape(t.group(1)), l.group(1), None, "", "")
+                if it:
+                    sm = re.search(r"<summary\b[^>]*>(.*?)</summary>", blk, re.S)
+                    ds = _rss_unescape(sm.group(1)) if sm else ""
+                    if ds and len(ds) > 8:
+                        _attach_desc(it, ds)
+                out.append(it)
     if not out:
         raise RuntimeError("RSS 中未找到条目")
     return finish(out)[:60]     # V8.0.27：RSS 全量归档源（如 openai news）截到 60 条，别撑爆存储
@@ -5801,10 +6262,10 @@ def p_skillhub(url):
             bits.append("★%s" % star)
         if dl:
             bits.append("↓%s" % dl)
-        if desc:
-            bits.append(desc[:60])
         extra = " · ".join(bits)
-        out.append(mk_item(name, link, (to_heat(int(star)) if star else None), s.get("iconUrl") or "", extra, ""))
+        it = mk_item(name, link, (to_heat(int(star)) if star else None), s.get("iconUrl") or "", extra, "")
+        _attach_desc(it, desc)   # V8.2.3：逐条中文简介挂 desc/descZh，不再混进 extra
+        out.append(it)
     if not out:
         raise RuntimeError("SkillHub 接口没有返回技能")
     return finish(out)
@@ -5885,9 +6346,15 @@ def p_gh_commits(url):
         msg = _html.unescape(tm.group(1)).strip()
         if not msg:
             continue
-        out.append(mk_item("%s 提交：%s" % (repo_disp, msg[:60]),
-                           um.group(1), None, "",
-                           ("提交于 " + dm.group(1)) if dm else "", ""))
+        it = mk_item("%s 提交：%s" % (repo_disp, msg[:60]),
+                    um.group(1), None, "",
+                    ("提交于 " + dm.group(1)) if dm else "", "")
+        # V8.2.4：数据仓提交流——给真实中文介绍，不再显示「竞技场参评模型」
+        if repo_disp == "best-skills" or "best-skills" in url:
+            d = "LinklyAI 技能数据仓每日提交：" + msg[:50]
+            it["desc"] = d[:110]
+            it["descZh"] = d[:110]
+        out.append(it)
     if not out:
         raise RuntimeError("commits.atom 中没有条目")
     return finish(out)
@@ -5947,9 +6414,9 @@ def p_linkly_csv(url):
                     bits.append("%s=%s" % (c.replace("_skillssh", "").replace("_clawhub", "")
                                            .replace("_skillhub_cn", "@SkillHub").replace("_cn", ""), v))
             desc = gv(r, "description_zh") or gv(r, "description")
-            if desc:
-                bits.append(desc[:60])
-            out.append(mk_item(name, link, None, "", " · ".join(bits), ""))
+            it = mk_item(name, link, None, "", " · ".join(bits), "")
+            _attach_desc(it, desc)   # V8.2.3：逐条中文简介
+            out.append(it)
     if not out:
         raise RuntimeError("CSV 解析出 0 条")
     return finish(out)
@@ -5959,7 +6426,7 @@ def p_skillssh(url):
     """V8.1.2：skills.sh（SSR 页面）——锚点 href 为 /owner/repo/skill，条目文本
     「排名 技能名 owner/repo 安装量」。标题=技能名；小字=仓库 + 安装量。"""
     html = http_text(url, timeout=20)
-    out, seen = [], set()
+    out, seen, pairs = [], set(), []
     for m in re.finditer(r'<a\b[^>]*href="(/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+)"[^>]*>(.*?)</a>',
                          html, re.S):
         href, inner = m.group(1), m.group(2)
@@ -5974,12 +6441,60 @@ def p_skillssh(url):
         installs = parts[3] if len(parts) > 3 else ""
         seen.add(href)
         extra = " · ".join(x for x in (repo, installs) if x)
-        out.append(mk_item(name, "https://skills.sh" + href, None, "", extra, ""))
+        it = mk_item(name, "https://skills.sh" + href, None, "", extra, "")
+        out.append(it)
+        pairs.append((it, href))
         if len(out) >= 30:
             break
     if not out:
         raise RuntimeError("skills.sh 页面没有解析到条目")
+    # V8.2.3：列表页无简介——并发抓各技能详情页 og:description 作为逐条真实简介（带缓存，失败静默跳过）
+    _fetch_skillssh_descs(pairs)
     return finish(out)
+
+
+_SKILLSSH_DESC = {}   # key=href → 英文简介（进程内缓存，避免每次刷新重复抓详情页）
+
+
+def _fetch_skillssh_descs(pairs, workers=6):
+    """并发抓 skills.sh 详情页 og:description，逐条写入 it['desc']（英文，前端翻中文）。
+    只在缓存缺失时抓；单条失败静默跳过（不影响榜单主体）。"""
+    from concurrent.futures import ThreadPoolExecutor as _TPE
+    todo = [(it, href) for it, href in pairs if href not in _SKILLSSH_DESC]
+    if not todo:
+        for it, href in pairs:
+            if _SKILLSSH_DESC.get(href):
+                _attach_desc(it, _SKILLSSH_DESC[href])
+        return
+
+    def _one(pair):
+        it, href = pair
+        try:
+            h = http_text("https://skills.sh" + href, timeout=9)
+            m = re.search(r'<meta[^>]+(?:property="og:description"|name="description")[^>]*content="([^"]+)"', h, re.I)
+            if not m:
+                m = re.search(r'<meta[^>]+content="([^"]+)"[^>]+(?:property="og:description"|name="description")', h, re.I)
+            if m:
+                d = _html.unescape(m.group(1)).strip()
+                if len(d) > 8:
+                    _SKILLSSH_DESC[href] = d[:150]
+        except Exception:
+            pass
+
+    try:
+        with _TPE(max_workers=workers) as ex:
+            list(ex.map(_one, todo))
+    except Exception:
+        pass
+    for it, href in pairs:
+        d = _SKILLSSH_DESC.get(href)
+        if d:
+            _attach_desc(it, d)
+        else:
+            # 兜底：详情页也拿不到时，用「仓库 + 技能名」生成逐条不同的中文介绍（不写源级 note）
+            repo = str(it.get("extra") or "").split(" · ")[0]
+            it["descZh"] = ("安装 %s、来自 %s 的 Agent 技能" % (repo, it.get("title")))[:100]
+            it["desc"] = it["descZh"]
 
 
 def p_openskills(url):
@@ -6042,8 +6557,9 @@ def p_devsly(url):
         sm = re.search(r'bsk-tile-stars[^>]*>.*?<strong>([^<]+)</strong>', inner, re.S)
         bits = []
         if sm: bits.append("★%s" % sm.group(1).strip())
-        if desc: bits.append(desc[:60])
-        out.append(mk_item(name, "https://devsly.io/git/" + repo, None, "", " · ".join(bits), ""))
+        it = mk_item(name, "https://devsly.io/git/" + repo, None, "", " · ".join(bits), "")
+        _attach_desc(it, desc)   # V8.2.3
+        out.append(it)
         if len(out) >= 40:
             break
     if not out:
@@ -6101,8 +6617,9 @@ def p_skillhubnews(url):
         if x.get("hw"): bits.append(str(x["hw"]))
         if x.get("hi"): bits.append("热度 %s" % x["hi"])
         d = str(x.get("d") or "").strip()
-        if d: bits.append(d[:60])
-        out.append(mk_item(name, link, None, "", " · ".join(bits), ""))
+        it = mk_item(name, link, None, "", " · ".join(bits), "")
+        _attach_desc(it, d)   # V8.2.3
+        out.append(it)
     if not out:
         raise RuntimeError("SkillHub.news 解析出 0 条")
     return finish(out)
@@ -6135,9 +6652,9 @@ def p_clawhub(url):
         if mt.get("lifetimeInstalls"):
             bits.append("累计%s" % mt["lifetimeInstalls"])
         desc = str(x.get("summary") or x.get("description") or "").strip()
-        if desc:
-            bits.append(desc[:60])
-        out.append(mk_item(name, link, None, "", " · ".join(bits), ""))
+        it = mk_item(name, link, None, "", " · ".join(bits), "")
+        _attach_desc(it, desc)   # V8.2.3
+        out.append(it)
     if not out:
         raise RuntimeError("ClawHub API 解析出 0 条")
     return finish(out)
@@ -7018,8 +7535,29 @@ def _hf_fetch(url, sort_key):
             bits.append("收藏 " + format(lk, ","))
         if task:
             bits.append(task)
-        out.append(mk_item(mid, "https://huggingface.co/" + mid, heat, "",
-                           " · ".join(bits)))
+        it = mk_item(mid, "https://huggingface.co/" + mid, heat, "",
+                     " · ".join(bits))
+        # V8.2.3：HuggingFace 模型逐条中文简介（任务类型中文映射 + 作者 + 框架），
+        # 每条按模型真实元数据生成，互不重复；直接写 descZh，前端无需翻译。
+        if it:
+            tags = m.get("tags") or []
+            lib = str(m.get("library_name") or "").strip()
+            task_zh = _HF_TASK_ZH.get(task, "") if task else ""
+            parts = []
+            if task_zh:
+                parts.append(task_zh + "模型")
+            elif task:
+                parts.append(str(task).replace("-", " ") + " 模型")
+            if lib:
+                parts.append(lib + " 框架")
+            if mid and "/" in mid:
+                parts.append("作者 " + mid.split("/")[0])
+            elif tags:
+                parts.append(", ".join(str(x) for x in tags[:2]))
+            zh = " · ".join(parts) if parts else "HuggingFace 开源模型"
+            it["desc"] = zh[:150]
+            it["descZh"] = zh[:110]
+        out.append(it)
     if not out:
         raise RuntimeError("HuggingFace 未解析到模型（可能需要代理）")
     return finish(out, sort_by_heat=(sort_key != "trendingScore"))
@@ -7985,6 +8523,8 @@ def p_buzzing(url):
 
 PARSERS = {
     "baidu": p_baidu, "weibo": p_weibo, "bilibili": p_bilibili, "github": p_github,    "crossref": p_crossref, "pubmed": p_pubmed, "gitea": p_gitea,
+    # V8.2.5：GitHub Trending 变体（开发者榜 / 第三方 GitHub 榜）
+    "gh_dev": p_gh_dev, "gh_rank": p_gh_rank,
     "skillhub": p_skillhub, "skillhub_top": p_skillhub, "deepseek_news": p_deepseek_news,
     "gh_releases": p_gh_releases, "gh_commits": p_gh_commits, "linkly_csv": p_linkly_csv,
     "skillssh": p_skillssh, "openskills": p_openskills, "devsly": p_devsly,
@@ -8177,6 +8717,8 @@ def run_parser(src, url=None):
         _pua += sum(1 for _ch in _t if 0xE000 <= ord(_ch) <= 0xF8FF)
     if _tot and _pua / float(_tot) > 0.15:
         raise RuntimeError("该站标题用了字体加密（显示为方框），页面文字读不出来；可点「校对」换别的页面或地址")
+    # V8.2.3：无源站简介的 Skill榜/Agent榜源，按条目真实数据补逐条中文简介（不写源级 note）
+    items = _enrich_desc(src, items)
     return items
 
 
@@ -8202,6 +8744,9 @@ class Store:
                         continue
                     if len(_its) < len(v["items"]):
                         log("缓存源 %s 剔除混淆条目 %d 条" % (k, len(v["items"]) - len(_its)))
+                    # V8.2.3：缓存命中但无逐条简介的源（如反爬站点重抓失败），按条目真实数据补 descZh，
+                    # 避免旧缓存在前端回退到「源级说明」造成每行重复同一句。
+                    _enrich_desc({"id": k}, _its)
                     self.data[k] = {"items": _its, "ts": v.get("ts", 0), "error": ""}
         except Exception:
             pass
@@ -15320,6 +15865,16 @@ _TR_DISK = {}          # 标题 -> 中文译文
 _TR_KEYS_FILE_DATA = {}  # {baidu: "appid|secret", youdao: "appkey|secret"}
 
 
+def _tr_seed_dir():
+    """V8.2.4：内置翻译种子目录（须在 _tr_load_all 之前定义，故独立一份）"""
+    base = getattr(sys, "_MEIPASS", "") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    for p in (os.path.join(base, "seed_lab"), os.path.join(exe_dir(), "seed_lab"),
+              os.path.join(data_dir(), "seed_lab")):
+        if os.path.isdir(p):
+            return p
+    return os.path.join(base, "seed_lab")
+
+
 def _tr_load_all():
     global _TR_DISK, _TR_KEYS_FILE_DATA
     try:
@@ -15329,6 +15884,18 @@ def _tr_load_all():
             _TR_DISK = {k: v for k, v in d.items() if isinstance(k, str) and isinstance(v, str) and v}
     except Exception:
         _TR_DISK = {}
+    # V8.2.4：合并内置翻译种子（技能/开源榜简介），新装 EXE 无网也能显示中文小字
+    try:
+        _sp = os.path.join(_tr_seed_dir(), "translate_seed.json")
+        if os.path.isfile(_sp):
+            with open(_sp, encoding="utf-8") as f:
+                _sd = json.load(f)
+            if isinstance(_sd, dict):
+                for k, v in _sd.items():
+                    if isinstance(k, str) and isinstance(v, str) and k not in _TR_DISK:
+                        _TR_DISK[k] = v
+    except Exception:
+        pass
     try:
         with open(_TRANS_KEYS_FILE, encoding="utf-8") as f:
             d = json.load(f)
@@ -19118,6 +19685,67 @@ MANIFEST = _build_manifest()
 _BOOT_DONE = [False]
 
 
+# ============================================================ V8.2.2：内置科研种子数据
+# 新装 EXE / 新服务器 / 网页版首次启动时，研究工作台是空的——AI科研「缺口方向」「线索库」
+# 「文献流」全空，用户以为功能坏了。随包携带一份真实种子（lab.db + 期刊题目缓存），
+# 仅在目标目录没有有效数据时复制一次；绝不覆盖用户已有数据。
+def _seed_bundle_dir():
+    cands = []
+    if getattr(sys, "_MEIPASS", ""):
+        cands.append(os.path.join(sys._MEIPASS, "seed_lab"))
+    cands += [os.path.join(exe_dir(), "seed_lab"),
+              os.path.join(os.path.dirname(os.path.abspath(__file__)), "seed_lab")]
+    for d in cands:
+        if d and os.path.isdir(d):
+            return d
+    return ""
+
+
+def _seed_research_data():
+    """幂等：目标 lab.db 不存在或没有任何线索/题录时，从随包种子复制；不覆盖已有数据。"""
+    try:
+        bundle = _seed_bundle_dir()
+        if not bundle:
+            return
+        gurl = os.path.join(bundle, "lab.db")
+        if not os.path.exists(gurl):
+            return
+        root = research_dir()
+        dst_dir = os.path.join(root, "科研线索库")
+        os.makedirs(dst_dir, exist_ok=True)
+        dst_db = os.path.join(dst_dir, _LAB_DB_NAME)
+        need = True
+        if os.path.exists(dst_db) and os.path.getsize(dst_db) > 1024:
+            try:
+                cc = sqlite3.connect(dst_db)
+                n = 0
+                for t in ("leads", "radar_items", "pairs", "topics"):
+                    try:
+                        n += cc.execute("SELECT COUNT(*) FROM " + t).fetchone()[0]
+                    except Exception:
+                        pass
+                cc.close()
+                need = (n == 0)
+            except Exception:
+                need = True
+        if need:
+            with open(gurl, "rb") as fsrc, open(dst_db, "wb") as fdst:
+                shutil.copyfileobj(fsrc, fdst)
+            log("V8.2.2：已内置科研种子数据（lab.db）→ %s" % dst_db)
+        # 期刊题目缓存：只在整目录为空时复制（绝不全量覆盖）
+        dst_cache = os.path.join(root, "期刊题目缓存")
+        src_cache = os.path.join(bundle, "期刊题目缓存")
+        if os.path.isdir(src_cache) and not os.path.isdir(dst_cache):
+            os.makedirs(os.path.dirname(dst_cache), exist_ok=True)
+            try:
+                shutil.copytree(src_cache, dst_cache)
+                log("V8.2.2：已内置期刊题目缓存 → %s" % dst_cache)
+            except Exception as _e:
+                log("期刊题目缓存复制失败（不影响其他板块）: %r" % (_e,))
+    except Exception as _e:
+        log("内置科研种子数据失败（不影响其他板块）: %r" % (_e,))
+
+
 def _install_crash_guard():
     """V8.0.4：闪退不再「无声无息」——未捕获异常写崩溃日志；启动阶段失败弹窗告知用户。"""
     def _hook(exc_type, exc, tb):
@@ -19161,6 +19789,7 @@ def main():
     log("==== 启动 V%s (pid=%s frozen=%s) ====" % (APP_VER, os.getpid(),
                                                 bool(getattr(sys, "frozen", False))))
     titles_ensure_readme()          # V8.0.5：题目缓存目录 + 给 AI 的数据说明
+    _seed_research_data()           # V8.2.2：新装内置科研种子（lab.db + 期刊题目缓存），先于科研模块 init
     # V3.1：AI科研双通道模块初始化（幂等建表 + 行数守卫；失败不阻塞主程序）
     if _LABV31:
         try:

@@ -1,0 +1,1843 @@
+{
+ "version": 1,
+ "updated": "2026-12-01 15:39:43",
+ "scoring": {
+  "core": 10,
+  "ext": 4,
+  "soft": -6,
+  "thr": 6,
+  "thrEn": 8
+ },
+ "categories": [
+  {
+   "id": "rc_fam",
+   "name": "家庭金融·养老（默认）",
+   "nameEn": "Household Finance & Pensions",
+   "enabled": true,
+   "created": "2026-12-01 15:39:43",
+   "threshold": 6,
+   "threshold_en": 8,
+   "themes": [
+    {
+     "id": "family_finance",
+     "name": "家庭金融",
+     "nameEn": "Household Finance",
+     "core_zh": [
+      "家庭金融",
+      "家庭资产",
+      "家庭财富",
+      "家庭负债",
+      "家庭债务",
+      "家庭储蓄",
+      "家庭信贷",
+      "居民资产",
+      "居民储蓄",
+      "居民负债",
+      "居民杠杆",
+      "居民杠杆率",
+      "居民金融资产",
+      "家庭财务脆弱性",
+      "家庭资产负债表",
+      "家庭净资产",
+      "住户部门杠杆"
+     ],
+     "core_en": [
+      "household finance",
+      "household debt",
+      "household saving",
+      "household assets",
+      "household wealth",
+      "household portfolio",
+      "household leverage",
+      "household credit",
+      "household balance sheet",
+      "financial fragility",
+      "leverage ratio"
+     ],
+     "ext_zh": [
+      "居民收支",
+      "家庭收支",
+      "家庭流动性",
+      "家庭保险",
+      "居民金融参与",
+      "金融排斥",
+      "金融包容",
+      "家庭财务困境",
+      "家庭消费",
+      "家庭代际转移",
+      "家庭应急储蓄"
+     ],
+     "ext_en": [
+      "household income",
+      "household expenditure",
+      "financial inclusion",
+      "financial exclusion",
+      "liquidity constraint",
+      "net worth",
+      "asset allocation",
+      "precautionary saving",
+      "emergency fund",
+      "consumption smoothing"
+     ]
+    },
+    {
+     "id": "behavioral",
+     "name": "行为经济学与行为金融学",
+     "nameEn": "Behavioral Economics & Finance",
+     "core_zh": [
+      "行为金融",
+      "行为经济学",
+      "金融素养",
+      "金融知识",
+      "风险偏好",
+      "风险态度",
+      "风险认知",
+      "心理账户",
+      "行为偏差",
+      "认知偏差",
+      "有限理性",
+      "损失厌恶",
+      "框架效应",
+      "过度自信",
+      "前景理论",
+      "助推",
+      "默认选项"
+     ],
+     "core_en": [
+      "behavioral finance",
+      "behavioural finance",
+      "behavioral economics",
+      "financial literacy",
+      "financial knowledge",
+      "risk preference",
+      "risk attitude",
+      "risk perception",
+      "mental accounting",
+      "cognitive bias",
+      "behavioral bias",
+      "loss aversion",
+      "framing effect",
+      "overconfidence",
+      "bounded rationality",
+      "prospect theory",
+      "nudge",
+      "default option"
+     ],
+     "ext_zh": [
+      "从众行为",
+      "羊群效应",
+      "锚定效应",
+      "现时偏差",
+      "双曲贴现",
+      "时间偏好",
+      "储蓄动机",
+      "投资决策",
+      "决策偏差",
+      "金融教育",
+      "启发式",
+      "处置效应",
+      "模糊厌恶",
+      "选择架构"
+     ],
+     "ext_en": [
+      "herding",
+      "anchoring",
+      "present bias",
+      "hyperbolic discounting",
+      "time preference",
+      "savings motive",
+      "investment decision",
+      "disposition effect",
+      "ambiguity aversion",
+      "heuristic",
+      "financial education",
+      "choice architecture",
+      "reference point"
+     ]
+    },
+    {
+     "id": "pension_finance",
+     "name": "养老金融与家庭养老储蓄",
+     "nameEn": "Pension Finance & Retirement Saving",
+     "core_zh": [
+      "养老金融",
+      "养老储蓄",
+      "个人养老金",
+      "第三支柱",
+      "多层次养老",
+      "养老年金",
+      "企业年金",
+      "职业年金",
+      "养老理财",
+      "养老目标基金",
+      "养老资产",
+      "养老储备",
+      "退休储蓄",
+      "养老金缺口",
+      "养老资金缺口"
+     ],
+     "core_en": [
+      "pension finance",
+      "retirement saving",
+      "retirement savings",
+      "personal pension",
+      "third pillar",
+      "multi-pillar pension",
+      "occupational pension",
+      "enterprise annuity",
+      "pension asset",
+      "pension gap",
+      "retirement wealth",
+      "retirement preparedness",
+      "retirement adequacy"
+     ],
+     "ext_zh": [
+      "养老规划",
+      "养老缴费",
+      "养老投资",
+      "养老收入",
+      "居民养老储蓄",
+      "商业养老保险",
+      "税收递延",
+      "自动加入",
+      "养老金融产品",
+      "养老账户",
+      "养老储备率"
+     ],
+     "ext_en": [
+      "pension contribution",
+      "pension plan",
+      "tax-deferred",
+      "auto-enrollment",
+      "annuity product",
+      "retirement income",
+      "defined contribution",
+      "defined benefit",
+      "pension account",
+      "retirement portfolio",
+      "saving for retirement"
+     ]
+    },
+    {
+     "id": "housing_wealth",
+     "name": "住房财富与家庭跨期资产配置",
+     "nameEn": "Housing Wealth & Intertemporal Allocation",
+     "core_zh": [
+      "住房财富",
+      "房产财富",
+      "房产财富效应",
+      "住房资产",
+      "住房财富效应",
+      "房屋净值",
+      "家庭资产配置",
+      "跨期配置",
+      "跨期消费",
+      "房产占比",
+      "房产挤出效应",
+      "住房抵押",
+      "房产增值",
+      "住房资产占比"
+     ],
+     "core_en": [
+      "housing wealth",
+      "housing wealth effect",
+      "home equity",
+      "home equity withdrawal",
+      "housing asset",
+      "house price",
+      "portfolio allocation",
+      "intertemporal choice",
+      "intertemporal consumption",
+      "crowding-out effect",
+      "homeownership",
+      "mortgage",
+      "house price appreciation"
+     ],
+     "ext_zh": [
+      "房价预期",
+      "住房负债",
+      "住房贷款",
+      "住房消费",
+      "财富效应",
+      "资产再平衡",
+      "家庭代际转移",
+      "住房可支付性",
+      "首付比例",
+      "贷款价值比",
+      "住房资产流动性"
+     ],
+     "ext_en": [
+      "wealth effect",
+      "asset rebalancing",
+      "house price expectation",
+      "housing affordability",
+      "down payment",
+      "loan-to-value",
+      "LTV",
+      "intergenerational transfer",
+      "housing equity",
+      "consumption crowding out",
+      "reverse mortgage"
+     ]
+    },
+    {
+     "id": "pension_system",
+     "name": "养老保障体系",
+     "nameEn": "Pension & Old-Age Security",
+     "core_zh": [
+      "养老保障",
+      "养老保险",
+      "基本养老保险",
+      "养老体系",
+      "养老金制度",
+      "延迟退休",
+      "长期护理保险",
+      "社会保障",
+      "养老改革",
+      "养老金替代率",
+      "养老统筹",
+      "养老保险制度",
+      "多层次养老保障"
+     ],
+     "core_en": [
+      "pension system",
+      "public pension",
+      "social security",
+      "old-age security",
+      "pension reform",
+      "retirement age",
+      "delayed retirement",
+      "long-term care insurance",
+      "replacement rate",
+      "pension adequacy",
+      "social insurance",
+      "pension sustainability"
+     ],
+     "ext_zh": [
+      "养老参保",
+      "养老政策",
+      "养老服务",
+      "医疗保险",
+      "人口老龄化",
+      "居家养老",
+      "护理保障",
+      "养老基金可持续性",
+      "精算平衡",
+      "养老待遇",
+      "养老金并轨"
+     ],
+     "ext_en": [
+      "pension coverage",
+      "population aging",
+      "ageing",
+      "long-term care",
+      "actuarial balance",
+      "elderly care",
+      "social assistance",
+      "pension eligibility",
+      "pension benefit",
+      "retirement pension",
+      "social welfare"
+     ]
+    }
+   ],
+   "hard_zh": [
+    "楼盘",
+    "开盘",
+    "购房团购",
+    "楼市营销",
+    "中介佣金",
+    "房企暴雷",
+    "土地拍卖",
+    "现房销售",
+    "售楼处",
+    "样板间",
+    "房产中介"
+   ],
+   "hard_en": [
+    "property listing",
+    "real estate marketing",
+    "housing project launch",
+    "brokerage fee",
+    "open house",
+    "showroom"
+   ],
+   "soft_zh": [
+    "公司金融",
+    "企业融资",
+    "首次公开发行",
+    "并购重组",
+    "盈余管理",
+    "股价波动",
+    "股票收益率",
+    "市值管理",
+    "汇率",
+    "出口贸易",
+    "货币政策操作",
+    "财政赤字",
+    "产业政策",
+    "企业创新",
+    "供应链"
+   ],
+   "soft_en": [
+    "corporate finance",
+    "IPO",
+    "mergers and acquisitions",
+    "M&A",
+    "earnings management",
+    "stock return",
+    "market volatility",
+    "market capitalization",
+    "exchange rate",
+    "monetary policy operation",
+    "fiscal deficit",
+    "industrial policy",
+    "firm innovation",
+    "supply chain"
+   ],
+   "triples": {
+    "var_zh": [
+     "(.{2,14})对(.{2,14})的(?:影响|作用|效应|冲击)",
+     "(.{2,14})(?:与|和)(.{2,14})(?:的)?(?:关系|效应|互动|协同)",
+     "(.{2,14})(?:如何|何以|为何)(?:影响|作用于)?(.{2,14})",
+     "^(.{2,14})[、，,]\\s*(.{2,14})(?:[、，,]\\s*(.{2,14}))?",
+     "^(.{2,22}?)(?:的)?(?:影响)?(?:因素|机制|路径|效应)$",
+     "^(.{2,16}?)(?<![参给授赋交])与(?!会|议)(.{2,16}?)$"
+    ],
+    "var_en": [
+     "(?i)effects?\\s+of\\s+(.{3,45}?)\\s+on\\s+(.{3,45}?)(?:\\?|:|$)",
+     "(?i)(.{3,45}?)\\s+(?:affect|influence|impact)s?\\s+(.{3,45}?)(?:\\?|:|$)",
+     "(?i)relationship\\s+between\\s+(.{3,45}?)\\s+and\\s+(.{3,45}?)(?:\\?|:|$)",
+     "(?i)(?:impact|effects?)\\s+on\\s+(.{3,45}?)\\s*(?:\\?|:|$)"
+    ],
+    "data_zh": [
+     "(?:基于|采用|利用|使用|运用|依托|借助)\\s*([^，。；,;：:]{2,30}?)\\s*(?:数据|数据库|调查数据|追踪数据|微观数据|面板数据)",
+     "(?:来自|取自)\\s*([^，。；,;：:]{2,30}?)\\s*(?:数据|调查)",
+     "([^，。；,;：:]{2,20}?)\\s*(?:样本|子样本)"
+    ],
+    "data_en": [
+     "(?i)(?:using|based on|drawing on|employing|with|from)\\s+(?:the\\s+)?([A-Za-z0-9\\-&/ ]{2,60}?)\\s+(?:data|dataset|survey|panel|sample|micro-?data)"
+    ],
+    "method_zh": [
+     "(双重差分|三重差分|DID|DDD|倍差法|断点回归|RD|RDD|工具变量|IV|两阶段最小二乘|2SLS|倾向得分匹配|PSM|事件研究法?|合成控制法?|中介效应|调节效应|门槛回归|面板固定效应|随机对照试验?|RCT|田野实验|实验室实验|离散选择实验|联合分析|结构方程模型|生命周期模型|队列分析|生存分析|分位数回归|机器学习|文本分析|模糊集定性比较|QCA)"
+    ],
+    "method_en": [
+     "(?i)(difference-in-differences|DiD|triple difference|regression discontinuity|RDD|instrumental variable|IV|2SLS|propensity score matching|PSM|event study|synthetic control|mediation effect|moderation effect|threshold regression|fixed effects|randomized controlled trial|RCT|field experiment|lab experiment|discrete choice experiment|conjoint analysis|structural equation model|life-cycle model|cohort analysis|survival analysis|quantile regression|machine learning|text analysis|QCA)"
+    ],
+    "ctx_zh": [
+     "(?:来自|基于|针对|聚焦|以)\\s*([^，。；,;：:]{2,20}?)\\s*(?:的)?(?:证据|样本|家庭|群体|视角|情境)",
+     "((?:中国|我国)?(?:城镇|农村|城市|乡村)?(?:中老年|老年|青年|女性|男性|农民工|灵活就业|新市民|低收入|中等收入|高收入|失能|独居|空巢|单亲)?(?:家庭|居民|群体|样本|老年人|消费者|投资者))",
+     "(中国|我国)(?:城镇|农村|城市|乡村)?(?:家庭|居民|老年人)?"
+    ],
+    "ctx_en": [
+     "(?i)(?:evidence from|from|among|for|focusing on)\\s+(China|Chinese|urban China|rural China|OECD countries|Europe|the US|urban areas?|rural areas?|elderly|older adults?|low-income|middle-income|migrants|gig workers?|female|women|retirees?|single-person households?)",
+     "(?i)\\bin\\s+(China|urban China|rural China|Europe|the US|Germany|Japan)\\b"
+    ],
+    "ctx_dict": [
+     "中国",
+     "我国",
+     "城镇",
+     "农村",
+     "乡村",
+     "城市",
+     "老年",
+     "退休",
+     "女性",
+     "男性",
+     "青年",
+     "农民工",
+     "外来务工",
+     "灵活就业",
+     "新市民",
+     "低收入",
+     "中等收入",
+     "高收入",
+     "失能",
+     "独居",
+     "空巢",
+     "单亲",
+     "代际",
+     "家庭",
+     "个人",
+     "老年人",
+     "残疾人"
+    ],
+    "data_whitelist": [
+     "CHFS=中国家庭金融调查",
+     "CFPS=中国家庭追踪调查",
+     "CHARLS=中国健康与养老追踪调查",
+     "CGSS=中国综合社会调查",
+     "CHNS=中国健康与营养调查",
+     "UHS=中国城镇住户调查",
+     "CIRC=中国保险数据库",
+     "SHARE=欧洲健康老龄与退休调查",
+     "HRS=美国健康与退休研究",
+     "PSID=美国收入动态面板研究",
+     "ELSA=英国老龄化纵向研究",
+     "KLoSA=韩国退休与老龄化面板",
+     "CSMAR=国泰安数据库",
+     "CNKI=中国知网",
+     "Wind=万得"
+    ]
+   }
+  }
+ ],
+ "journals": [
+  {
+   "id": "jmcb",
+   "name": "Journal of Money, Credit and Banking",
+   "tier": "国际领域权威",
+   "tierW": 0.9,
+   "lang": "en",
+   "issn": "0022-2879",
+   "url": "https://onlinelibrary.wiley.com/journal/15384616",
+   "feed": [
+    "crossref",
+    "0022-2879"
+   ],
+   "note": "家庭债务、信贷约束、货币政策如何穿透到居民资产负债表",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 40,
+   "lastKept": 0
+  },
+  {
+   "id": "riw",
+   "name": "Review of Income and Wealth",
+   "tier": "国际领域权威",
+   "tierW": 0.9,
+   "lang": "en",
+   "issn": "0034-6586",
+   "url": "https://onlinelibrary.wiley.com/journal/00346586",
+   "feed": [
+    "crossref",
+    "0034-6586"
+   ],
+   "note": "财富分布测量方法（含住房资产口径）",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 40,
+   "lastKept": 0,
+   "lastErr": "2026-12-09 17:19 HTTP Error 429: Too Many Requests"
+  },
+  {
+   "id": "jei",
+   "name": "The Journal of Economic Inequality",
+   "tier": "国际领域刊",
+   "tierW": 0.75,
+   "lang": "en",
+   "issn": "1569-1721",
+   "url": "https://link.springer.com/journal/10888",
+   "feed": [
+    "crossref",
+    "1569-1721"
+   ],
+   "note": "家庭净资产 / 财富不平等，常与住房财富、养老金资产合并分析",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 40,
+   "lastKept": 0
+  },
+  {
+   "id": "cmjj",
+   "name": "财贸经济",
+   "tier": "国内权威",
+   "tierW": 0.8,
+   "lang": "zh",
+   "issn": "1002-8102",
+   "url": "https://cmjj.ajcass.com/",
+   "feed": [
+    "ajcass2",
+    "20160121001"
+   ],
+   "note": "家庭金融、个人养老金、养老消费的实证多",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "issn_source": "baseline",
+   "lastErr": "2026-12-16 20:36 当期目录为空"
+  },
+  {
+   "id": "tjyj",
+   "name": "统计研究",
+   "tier": "国内权威",
+   "tierW": 0.8,
+   "lang": "zh",
+   "issn": "1002-4565",
+   "url": "https://tjyj.cbpt.cnki.net/portal",
+   "feed": [
+    "cnki",
+    "https://tjyj.cbpt.cnki.net/portal"
+   ],
+   "note": "家庭资产配置、微观调查数据处理方法",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "issn_source": "baseline",
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 19,
+   "lastKept": 0
+  },
+  {
+   "id": "jjxdt",
+   "name": "经济学动态",
+   "tier": "国内权威",
+   "tierW": 0.8,
+   "lang": "zh",
+   "issn": "1002-8390",
+   "url": "https://jjxdt.ajcass.com/",
+   "feed": [
+    "ajcass2",
+    "201903080001"
+   ],
+   "note": "前沿综述为主，快速摸清一个议题的学术脉络",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "issn_source": "baseline",
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 9,
+   "lastKept": 0
+  },
+  {
+   "id": "jep",
+   "name": "Journal of Economic Psychology",
+   "tier": "国际领域权威",
+   "tierW": 0.9,
+   "lang": "en",
+   "issn": "0167-4870",
+   "url": "https://www.sciencedirect.com/journal/journal-of-economic-psychology/articles-in-press",
+   "feed": [
+    "crossref",
+    "0167-4870"
+   ],
+   "note": "风险认知、储蓄动机、金融素养的心理机制",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 40,
+   "lastKept": 0
+  },
+  {
+   "id": "jbf",
+   "name": "Journal of Behavioral Finance",
+   "tier": "国际领域刊",
+   "tierW": 0.75,
+   "lang": "en",
+   "issn": "1542-7560",
+   "url": "https://www.tandfonline.com/toc/hbhf20/current",
+   "feed": [
+    "crossref",
+    "1542-7560"
+   ],
+   "note": "投资者与市场行为，行为偏差的测度方法",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 40,
+   "lastKept": 0,
+   "lastErr": "2026-12-09 17:19 HTTP Error 429: Too Many Requests"
+  },
+  {
+   "id": "jbee",
+   "name": "Journal of Behavioral and Experimental Economics",
+   "tier": "国际领域刊",
+   "tierW": 0.75,
+   "lang": "en",
+   "issn": "2214-8043",
+   "url": "https://www.sciencedirect.com/journal/journal-of-behavioral-and-experimental-economics/articles-in-press",
+   "feed": [
+    "crossref",
+    "2214-8043"
+   ],
+   "note": "助推、默认选项、实验设计",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 40,
+   "lastKept": 2
+  },
+  {
+   "id": "jebo",
+   "name": "Journal of Economic Behavior & Organization",
+   "tier": "国际权威",
+   "tierW": 0.85,
+   "lang": "en",
+   "issn": "0167-2681",
+   "url": "https://www.sciencedirect.com/journal/journal-of-economic-behavior-and-organization/articles-in-press",
+   "feed": [
+    "crossref",
+    "0167-2681"
+   ],
+   "note": "行为经济学综合主阵地，家庭决策、偏好异质性",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 40,
+   "lastKept": 0,
+   "lastErr": "2026-12-09 17:19 HTTP Error 429: Too Many Requests"
+  },
+  {
+   "id": "jpef",
+   "name": "Journal of Pension Economics & Finance",
+   "tier": "国际领域权威",
+   "tierW": 0.9,
+   "lang": "en",
+   "issn": "1474-7472",
+   "url": "https://www.cambridge.org/core/journals/journal-of-pension-economics-and-finance/listing",
+   "feed": [
+    "crossref",
+    "1474-7472"
+   ],
+   "note": "本方向唯一对口的国际专刊，建议最高优先级",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 40,
+   "lastKept": 0,
+   "lastErr": "2026-12-09 17:19 HTTP Error 429: Too Many Requests"
+  },
+  {
+   "id": "shbzyj",
+   "name": "社会保障研究",
+   "tier": "国内权威",
+   "tierW": 0.8,
+   "lang": "zh",
+   "issn": "1674-4802",
+   "url": "https://csss.whu.edu.cn/list.jsp?urltype=tree.TreeTempUrl&wbtreeid=1421",
+   "feed": [
+    "none",
+    "官网目录页由 JS 渲染，暂不自动抓取；点标题可直达目录"
+   ],
+   "note": "武大社保中心主办，企业年金、养老保险基金、养老储蓄密集",
+   "enabled": false,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "issn_source": "baseline"
+  },
+  {
+   "id": "shbzpl",
+   "name": "社会保障评论",
+   "tier": "国内权威",
+   "tierW": 0.8,
+   "lang": "zh",
+   "issn": "2096-3211",
+   "url": "https://sbpl.cbpt.cnki.net/portal",
+   "feed": [
+    "cnki",
+    "https://sbpl.cbpt.cnki.net/portal"
+   ],
+   "note": "制度与政策取向强，养老保障体系章节的政策依据",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "issn_source": "baseline",
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 16,
+   "lastKept": 0
+  },
+  {
+   "id": "bxyj",
+   "name": "保险研究",
+   "tier": "国内权威",
+   "tierW": 0.8,
+   "lang": "zh",
+   "issn": "1004-3306",
+   "url": "https://www.isc-org.cn/qkzz/index.jhtml",
+   "feed": [
+    "isc",
+    "https://www.isc-org.cn/qkzz/index.jhtml"
+   ],
+   "note": "商业养老保险、长期护理保险、保险参与行为",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "issn_source": "baseline",
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 8,
+   "lastKept": 0
+  },
+  {
+   "id": "rkyj",
+   "name": "人口研究",
+   "tier": "国内顶刊",
+   "tierW": 0.85,
+   "lang": "zh",
+   "issn": "1000-6087",
+   "url": "https://rkyj.ruc.edu.cn/CN/1000-6087/current.shtml",
+   "feed": [
+    "magtech",
+    "https://rkyj.ruc.edu.cn/CN/1000-6087/current.shtml"
+   ],
+   "note": "老龄化、退休行为、代际支持，养老储蓄情景设定",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "issn_source": "baseline",
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 8,
+   "lastKept": 0,
+   "lastErr": "2026-12-04 17:52 当期目录未解析到文章"
+  },
+  {
+   "id": "jhe",
+   "name": "Journal of Housing Economics",
+   "tier": "国际领域权威",
+   "tierW": 0.9,
+   "lang": "en",
+   "issn": "1051-1377",
+   "url": "https://www.sciencedirect.com/journal/journal-of-housing-economics/articles-in-press",
+   "feed": [
+    "crossref",
+    "1051-1377"
+   ],
+   "note": "住房经济学对口专刊：房价、住房资产、财富效应",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 40,
+   "lastKept": 1
+  },
+  {
+   "id": "ree",
+   "name": "Real Estate Economics",
+   "tier": "国际领域权威",
+   "tierW": 0.9,
+   "lang": "en",
+   "issn": "1080-8620",
+   "url": "https://onlinelibrary.wiley.com/journal/15406229",
+   "feed": [
+    "crossref",
+    "1080-8620"
+   ],
+   "note": "AREUEA 会刊，住房与城市经济、房地产金融",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 40,
+   "lastKept": 0
+  },
+  {
+   "id": "rsue",
+   "name": "Regional Science and Urban Economics",
+   "tier": "国际权威",
+   "tierW": 0.85,
+   "lang": "en",
+   "issn": "0166-0462",
+   "url": "https://www.sciencedirect.com/journal/regional-science-and-urban-economics/articles-in-press",
+   "feed": [
+    "crossref",
+    "0166-0462"
+   ],
+   "note": "城市与区域视角的房价、迁移、住房供给",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 40,
+   "lastKept": 0
+  },
+  {
+   "id": "rof",
+   "name": "Review of Finance",
+   "tier": "国际顶刊",
+   "tierW": 1.0,
+   "lang": "en",
+   "issn": "1572-3097",
+   "url": "https://academic.oup.com/rof/advance-articles",
+   "feed": [
+    "crossref",
+    "1572-3097"
+   ],
+   "note": "跨期配置、主观预期、退休储蓄（欧洲金融学会会刊，不是 RFS）",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 40,
+   "lastKept": 0
+  },
+  {
+   "id": "jqte",
+   "name": "数量经济技术经济研究",
+   "tier": "国内顶刊",
+   "tierW": 0.85,
+   "lang": "zh",
+   "issn": "1000-3894",
+   "url": "http://www.jqte.net/",
+   "feed": [
+    "magtech",
+    "https://www.jqte.net/sljjjsjjyj/ch/reader/issue_list.aspx"
+   ],
+   "note": "因果识别规范、微观数据实证，投稿最可能的目标之一",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "issn_source": "baseline",
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 9,
+   "lastKept": 0
+  },
+  {
+   "id": "jpope",
+   "name": "Journal of Population Economics",
+   "tier": "国际权威",
+   "tierW": 0.85,
+   "lang": "en",
+   "issn": "0933-1433",
+   "url": "https://link.springer.com/journal/148",
+   "feed": [
+    "crossref",
+    "0933-1433"
+   ],
+   "note": "savings / pensions / social security / housing / aging 全覆盖",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 40,
+   "lastKept": 0
+  },
+  {
+   "id": "demo",
+   "name": "Demography",
+   "tier": "国际顶刊",
+   "tierW": 1.0,
+   "lang": "en",
+   "issn": "0070-3370",
+   "url": "https://read.dukeupress.edu/demography",
+   "feed": [
+    "crossref",
+    "0070-3370"
+   ],
+   "note": "老龄、家庭结构、代际转移，补齐保障体系的社会维度",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 40,
+   "lastKept": 0
+  },
+  {
+   "id": "ssb",
+   "name": "Social Security Bulletin",
+   "tier": "官方研究刊物",
+   "tierW": 0.8,
+   "lang": "en",
+   "issn": "0037-7910",
+   "url": "https://www.ssa.gov/policy/docs/ssb/archives-list.html",
+   "feed": [
+    "crossref",
+    "0037-7910"
+   ],
+   "note": "制度设计与微观数据结合，国际比较的制度事实来源",
+   "enabled": false,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "issn_source": "baseline"
+  },
+  {
+   "id": "zgrkkx",
+   "name": "中国人口科学",
+   "tier": "国内权威",
+   "tierW": 0.8,
+   "lang": "zh",
+   "issn": "1000-7881",
+   "url": "https://zgrkkx.ajcass.com/",
+   "feed": [
+    "ajcassmag",
+    "https://zgrkkx.ajcass.com/"
+   ],
+   "note": "老龄化、社会保障、养老服务，期期目录公开",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "issn_source": "baseline",
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 20,
+   "lastKept": 0
+  },
+  {
+   "id": "sle",
+   "name": "劳动经济研究",
+   "tier": "国内权威",
+   "tierW": 0.8,
+   "lang": "zh",
+   "issn": "2095-6703",
+   "url": "https://sle.ajcass.com/",
+   "feed": [
+    "ajcass2",
+    "201911110002"
+   ],
+   "note": "退休年龄、劳动参与、社保缴费，延迟退休主要阵地",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "issn_source": "baseline",
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 6,
+   "lastKept": 0
+  },
+  {
+   "id": "jheal",
+   "name": "Journal of Health Economics",
+   "tier": "国际权威",
+   "tierW": 0.85,
+   "lang": "en",
+   "issn": "0167-6296",
+   "url": "https://www.sciencedirect.com/journal/journal-of-health-economics/articles-in-press",
+   "feed": [
+    "crossref",
+    "0167-6296"
+   ],
+   "note": "长期护理、医疗支出与老年财务风险",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 40,
+   "lastKept": 0,
+   "lastErr": "2026-12-09 17:19 HTTP Error 429: Too Many Requests"
+  },
+  {
+   "id": "js_aer",
+   "name": "AER 美国经济评论",
+   "tier": "国际顶刊",
+   "tierW": 1.0,
+   "lang": "en",
+   "issn": "0002-8282",
+   "url": "https://api.crossref.org/journals/0002-8282/works?rows=20&sort=published&order=desc&select=title,DOI,published,published-online,issued&mailto=rebang-helper@outlook.com",
+   "feed": [
+    "crossref",
+    "0002-8282"
+   ],
+   "note": "最新论文 · Crossref 元数据（付费墙站也能取到标题）",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "fromEconCat": true,
+   "issn_source": "baseline",
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 40,
+   "lastKept": 0
+  },
+  {
+   "id": "js_qje",
+   "name": "QJE 经济学季刊",
+   "tier": "国际顶刊",
+   "tierW": 1.0,
+   "lang": "en",
+   "issn": "0033-5533",
+   "url": "https://api.crossref.org/journals/0033-5533/works?rows=20&sort=published&order=desc&select=title,DOI,published,published-online,issued&mailto=rebang-helper@outlook.com",
+   "feed": [
+    "crossref",
+    "0033-5533"
+   ],
+   "note": "最新论文 · Crossref 元数据（付费墙站也能取到标题）",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "fromEconCat": true,
+   "issn_source": "baseline",
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 40,
+   "lastKept": 0
+  },
+  {
+   "id": "js_jpe",
+   "name": "JPE 政治经济学杂志",
+   "tier": "国际顶刊",
+   "tierW": 1.0,
+   "lang": "en",
+   "issn": "0022-3808",
+   "url": "https://api.crossref.org/journals/0022-3808/works?rows=20&sort=published&order=desc&select=title,DOI,published,published-online,issued&mailto=rebang-helper@outlook.com",
+   "feed": [
+    "crossref",
+    "0022-3808"
+   ],
+   "note": "最新论文 · Crossref 元数据（付费墙站也能取到标题）",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "fromEconCat": true,
+   "issn_source": "baseline",
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 40,
+   "lastKept": 0,
+   "lastErr": "2026-12-09 17:19 TIMEOUT 抓取超时（该源响应慢，稍后可单独重试）"
+  },
+  {
+   "id": "js_econometrica",
+   "name": "Econometrica 计量经济学",
+   "tier": "国际顶刊",
+   "tierW": 1.0,
+   "lang": "en",
+   "issn": "0012-9682",
+   "url": "https://api.crossref.org/journals/1468-0262/works?rows=20&sort=published&order=desc&select=title,DOI,published,published-online,issued&mailto=rebang-helper@outlook.com",
+   "feed": [
+    "crossref",
+    "0012-9682"
+   ],
+   "note": "最新论文 · Crossref 元数据（付费墙站也能取到标题）",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "fromEconCat": true,
+   "issn_source": "baseline",
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 40,
+   "lastKept": 0,
+   "lastErr": "2026-12-09 17:19 TIMEOUT 抓取超时（该源响应慢，稍后可单独重试）"
+  },
+  {
+   "id": "js_restud",
+   "name": "REStud 经济研究评论",
+   "tier": "国际顶刊",
+   "tierW": 1.0,
+   "lang": "en",
+   "issn": "0034-6527",
+   "url": "https://api.crossref.org/journals/1467-937X/works?rows=20&sort=published&order=desc&select=title,DOI,published,published-online,issued&mailto=rebang-helper@outlook.com",
+   "feed": [
+    "crossref",
+    "0034-6527"
+   ],
+   "note": "最新论文 · Crossref 元数据（付费墙站也能取到标题）",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "fromEconCat": true,
+   "issn_source": "baseline",
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 40,
+   "lastKept": 0,
+   "lastErr": "2026-12-09 17:19 TIMEOUT 抓取超时（该源响应慢，稍后可单独重试）"
+  },
+  {
+   "id": "js_jfe",
+   "name": "JFE 金融经济学",
+   "tier": "国际权威",
+   "tierW": 0.85,
+   "lang": "en",
+   "issn": "0304-405X",
+   "url": "https://rss.sciencedirect.com/publication/science/0304405X",
+   "feed": [
+    "crossref",
+    "0304-405X"
+   ],
+   "note": "Elsevier RSS",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "fromEconCat": true,
+   "issn_source": "baseline",
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 40,
+   "lastKept": 0,
+   "lastErr": "2026-12-09 17:19 TIMEOUT 抓取超时（该源响应慢，稍后可单独重试）"
+  },
+  {
+   "id": "js_jpube",
+   "name": "J Public Economics",
+   "tier": "国际权威",
+   "tierW": 0.85,
+   "lang": "en",
+   "issn": "0047-2727",
+   "url": "https://rss.sciencedirect.com/publication/science/00472727",
+   "feed": [
+    "crossref",
+    "0047-2727"
+   ],
+   "note": "Elsevier RSS",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "fromEconCat": true,
+   "issn_source": "baseline",
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 40,
+   "lastKept": 0,
+   "lastErr": "2026-12-09 17:19 TIMEOUT 抓取超时（该源响应慢，稍后可单独重试）"
+  },
+  {
+   "id": "js_jde",
+   "name": "J Development Economics",
+   "tier": "国际权威",
+   "tierW": 0.85,
+   "lang": "en",
+   "issn": "",
+   "url": "https://rss.sciencedirect.com/publication/science/03043878",
+   "feed": [
+    "src",
+    "jde"
+   ],
+   "note": "Elsevier RSS",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "fromEconCat": true,
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 25,
+   "lastKept": 0
+  },
+  {
+   "id": "js_jie",
+   "name": "J International Economic",
+   "tier": "一般刊",
+   "tierW": 0.5,
+   "lang": "en",
+   "issn": "",
+   "url": "https://rss.sciencedirect.com/publication/science/00221996",
+   "feed": [
+    "src",
+    "jie"
+   ],
+   "note": "Elsevier RSS",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "fromEconCat": true,
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 25,
+   "lastKept": 0
+  },
+  {
+   "id": "js_rfs",
+   "name": "RFS 金融研究评论",
+   "tier": "国际顶刊",
+   "tierW": 1.0,
+   "lang": "en",
+   "issn": "0893-9454",
+   "url": "https://api.crossref.org/journals/1465-7368/works?rows=20&sort=published&order=desc&select=title,DOI,published,published-online,issued&mailto=rebang-helper@outlook.com",
+   "feed": [
+    "crossref",
+    "0893-9454"
+   ],
+   "note": "最新论文 · Crossref 元数据（付费墙站也能取到标题）",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "fromEconCat": true,
+   "issn_source": "baseline",
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 40,
+   "lastKept": 0,
+   "lastErr": "2026-12-09 17:19 TIMEOUT 抓取超时（该源响应慢，稍后可单独重试）"
+  },
+  {
+   "id": "js_mwm",
+   "name": "管理世界",
+   "tier": "国内顶刊",
+   "tierW": 0.85,
+   "lang": "zh",
+   "issn": "",
+   "url": "http://www.mwm.net.cn/",
+   "feed": [
+    "src",
+    "mwm"
+   ],
+   "note": "CSSCI 权威刊（HTML 列表页）",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "fromEconCat": true,
+   "lastErr": "2026-12-16 20:36 TIMEOUT 抓取超时（该源响应慢，稍后可单独重试）"
+  },
+  {
+   "id": "js_econ_iwep",
+   "name": "世界经济与政治研究所",
+   "tier": "一般刊",
+   "tierW": 0.5,
+   "lang": "zh",
+   "issn": "",
+   "url": "http://ejournaliwep.cssn.cn/",
+   "feed": [
+    "src",
+    "econ_iwep"
+   ],
+   "note": "最新文章（《世界经济》《国际经济评论》等），按发布时间排序",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "fromEconCat": true,
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 25,
+   "lastKept": 0
+  },
+  {
+   "id": "js_econ_erj",
+   "name": "经济研究",
+   "tier": "国内权威",
+   "tierW": 0.8,
+   "lang": "zh",
+   "issn": "",
+   "url": "https://api.ajcass.com/api/SiteWebApi/GetCurrentPeriod?JournalID=201803050001",
+   "feed": [
+    "src",
+    "econ_erj"
+   ],
+   "note": "当期目录（官方接口，含卷期与作者），按当期目录顺序",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "fromEconCat": true,
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 11,
+   "lastKept": 0
+  },
+  {
+   "id": "js_econ_jryj",
+   "name": "金融研究",
+   "tier": "国内权威",
+   "tierW": 0.8,
+   "lang": "zh",
+   "issn": "",
+   "url": "http://www.jryj.org.cn/CN/1002-7246/current.shtml",
+   "feed": [
+    "src",
+    "econ_jryj"
+   ],
+   "note": "当期目录（含出版日期），只取文章题目",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "fromEconCat": true,
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 11,
+   "lastKept": 2
+  },
+  {
+   "id": "js_econ_cie",
+   "name": "中国工业经济",
+   "tier": "国内权威",
+   "tierW": 0.8,
+   "lang": "zh",
+   "issn": "",
+   "url": "https://ciejournal.ajcass.com/",
+   "feed": [
+    "src",
+    "econ_cie"
+   ],
+   "note": "当期目录（文章页），只取文章题目",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "fromEconCat": true,
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 25,
+   "lastKept": 0,
+   "lastErr": "2026-12-13 13:42 TIMEOUT 抓取超时（该源响应慢，稍后可单独重试）"
+  },
+  {
+   "id": "js_econ_cfrn",
+   "name": "金融学术（CFRN）",
+   "tier": "一般刊",
+   "tierW": 0.5,
+   "lang": "zh",
+   "issn": "",
+   "url": "https://www.cfrn.com.cn/lw/index.html",
+   "feed": [
+    "src",
+    "econ_cfrn"
+   ],
+   "note": "「最新论文」栏目文章",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "fromEconCat": true,
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 10,
+   "lastKept": 0
+  },
+  {
+   "id": "js_econ_nopss",
+   "name": "哲学社会科学·通知公告",
+   "tier": "一般刊",
+   "tierW": 0.5,
+   "lang": "zh",
+   "issn": "",
+   "url": "http://www.nopss.gov.cn/GB/219469/index.html",
+   "feed": [
+    "src",
+    "econ_nopss"
+   ],
+   "note": "通知公告栏目，按发布时间倒序",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "fromEconCat": true,
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 25,
+   "lastKept": 0
+  },
+  {
+   "id": "js_econ_gjjryj",
+   "name": "国际金融研究",
+   "tier": "国内权威",
+   "tierW": 0.8,
+   "lang": "zh",
+   "issn": "",
+   "url": "http://www.gjjryj.org.cn/CN/home",
+   "feed": [
+    "src",
+    "econ_gjjryj"
+   ],
+   "note": "最新当期目录（含年/期），只取中文标题",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "fromEconCat": true,
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 8,
+   "lastKept": 0
+  },
+  {
+   "id": "js_econ_las",
+   "name": "智能制造·智库报告",
+   "tier": "一般刊",
+   "tierW": 0.5,
+   "lang": "zh",
+   "issn": "",
+   "url": "https://portal.las.ac.cn/reportFront/reportForIndustry?serverId=45",
+   "feed": [
+    "src",
+    "econ_las"
+   ],
+   "note": "中科院文献情报中心智库报告（浏览器渲染抓取，按时间倒序）",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "fromEconCat": true,
+   "lastErr": "2026-12-16 20:36 这个站需要浏览器渲染才能抓到（当前服务端无 Chrome/Edge；电脑客户端装了浏览器就能抓）"
+  },
+  {
+   "id": "js_econ_nstl",
+   "name": "全球产业统计（NSTL）",
+   "tier": "一般刊",
+   "tierW": 0.5,
+   "lang": "zh",
+   "issn": "",
+   "url": "https://nstl.facisp.cn/",
+   "feed": [
+    "src",
+    "econ_nstl"
+   ],
+   "note": "NSTL 产业统计·资源推荐（数据看板站，条目为馆藏报告）",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "fromEconCat": true,
+   "lastErr": "2026-12-16 20:36 这个站需要浏览器渲染才能抓到（当前服务端无 Chrome/Edge；电脑客户端装了浏览器就能抓）"
+  },
+  {
+   "id": "js_econ_kd",
+   "name": "国家自然科学基金·成果检索（经济）",
+   "tier": "一般刊",
+   "tierW": 0.5,
+   "lang": "zh",
+   "issn": "",
+   "url": "https://kd.nsfc.cn/resultSearchList?s=%E7%BB%8F%E6%B5%8E",
+   "feed": [
+    "src",
+    "econ_kd"
+   ],
+   "note": "基金成果题录（走站点检索接口，按发表年份倒序）",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "fromEconCat": true,
+   "lastErr": "2026-12-16 20:36 <urlopen error [Errno -3] Temporary failure in name resoluti"
+  },
+  {
+   "id": "js_econ_kd_re",
+   "name": "国家自然科学基金·成果检索（房地产）",
+   "tier": "一般刊",
+   "tierW": 0.5,
+   "lang": "zh",
+   "issn": "",
+   "url": "https://kd.nsfc.cn/resultSearchList?s=%E6%88%BF%E5%9C%B0%E4%BA%A7",
+   "feed": [
+    "src",
+    "econ_kd_re"
+   ],
+   "note": "基金成果题录（走站点检索接口，按发表年份倒序）",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "fromEconCat": true,
+   "lastErr": "2026-12-16 20:36 <urlopen error [Errno -3] Temporary failure in name resoluti"
+  },
+  {
+   "id": "js_econ_sci_jr",
+   "name": "SciEngine 检索·金融",
+   "tier": "一般刊",
+   "tierW": 0.5,
+   "lang": "zh",
+   "issn": "",
+   "url": "https://www.sciengine.com/plat/search?queryField_a=%E9%87%91%E8%9E%8D",
+   "feed": [
+    "src",
+    "econ_sci_jr"
+   ],
+   "note": "SciEngine 检索结果（走站点检索接口，按出版日期倒序）",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "fromEconCat": true,
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 25,
+   "lastKept": 0,
+   "lastErr": "2026-12-09 20:06 SciEngine 检索「金融」没有结果"
+  },
+  {
+   "id": "js_econ_sci_jj",
+   "name": "SciEngine 检索·经济",
+   "tier": "一般刊",
+   "tierW": 0.5,
+   "lang": "zh",
+   "issn": "",
+   "url": "https://www.sciengine.com/plat/search?queryField_a=%E7%BB%8F%E6%B5%8E",
+   "feed": [
+    "src",
+    "econ_sci_jj"
+   ],
+   "note": "SciEngine 检索结果（走站点检索接口，按出版日期倒序）",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "fromEconCat": true,
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 25,
+   "lastKept": 0,
+   "lastErr": "2026-12-09 20:06 SciEngine 检索「经济」没有结果"
+  },
+  {
+   "id": "js_econ_sci_sy",
+   "name": "SciEngine 检索·商业",
+   "tier": "一般刊",
+   "tierW": 0.5,
+   "lang": "zh",
+   "issn": "",
+   "url": "https://www.sciengine.com/plat/search?queryField_a=%E5%95%86%E4%B8%9A",
+   "feed": [
+    "src",
+    "econ_sci_sy"
+   ],
+   "note": "SciEngine 检索结果（走站点检索接口，按出版日期倒序）",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "fromEconCat": true,
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 25,
+   "lastKept": 0,
+   "lastErr": "2026-12-09 20:06 SciEngine 检索「商业」没有结果"
+  },
+  {
+   "id": "js_econ_sci_jtjj",
+   "name": "SciEngine·家庭经济",
+   "tier": "一般刊",
+   "tierW": 0.5,
+   "lang": "zh",
+   "issn": "",
+   "url": "https://www.sciengine.com/plat/search?queryField_a=%E5%AE%B6%E5%BA%AD%E7%BB%8F%E6%B5%8E",
+   "feed": [
+    "src",
+    "econ_sci_jtjj"
+   ],
+   "note": "期刊论文检索（研究台「家庭经济」定向通道）",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "fromEconCat": true,
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 25,
+   "lastKept": 0,
+   "lastErr": "2026-12-09 20:06 SciEngine 检索「家庭经济」没有结果"
+  },
+  {
+   "id": "js_econ_sci_xwjj",
+   "name": "SciEngine·行为经济",
+   "tier": "一般刊",
+   "tierW": 0.5,
+   "lang": "zh",
+   "issn": "",
+   "url": "https://www.sciengine.com/plat/search?queryField_a=%E8%A1%8C%E4%B8%BA%E7%BB%8F%E6%B5%8E",
+   "feed": [
+    "src",
+    "econ_sci_xwjj"
+   ],
+   "note": "期刊论文检索（研究台「行为经济」定向通道）",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "fromEconCat": true,
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 4,
+   "lastKept": 0,
+   "lastErr": "2026-12-09 20:06 SciEngine 检索「行为经济」没有结果"
+  },
+  {
+   "id": "js_econ_sci_yljr",
+   "name": "SciEngine·养老金融",
+   "tier": "一般刊",
+   "tierW": 0.5,
+   "lang": "zh",
+   "issn": "",
+   "url": "https://www.sciengine.com/plat/search?queryField_a=%E5%85%BB%E8%80%81%E9%87%91%E8%9E%8D",
+   "feed": [
+    "src",
+    "econ_sci_yljr"
+   ],
+   "note": "期刊论文检索（研究台「养老金融」定向通道）",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "fromEconCat": true,
+   "lastOk": "2026-12-08 09:46",
+   "lastScanN": 25,
+   "lastKept": 0,
+   "lastErr": "2026-12-16 20:36 该源大量标题被反爬混淆，可用条目不足；稍后自动重试"
+  },
+  {
+   "id": "js_econ_sci_zfcf",
+   "name": "SciEngine·住房财富",
+   "tier": "一般刊",
+   "tierW": 0.5,
+   "lang": "zh",
+   "issn": "",
+   "url": "https://www.sciengine.com/plat/search?queryField_a=%E4%BD%8F%E6%88%BF%E8%B4%A2%E5%AF%8C",
+   "feed": [
+    "src",
+    "econ_sci_zfcf"
+   ],
+   "note": "期刊论文检索（研究台「住房财富」定向通道）",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "fromEconCat": true,
+   "lastOk": "2026-12-08 09:46",
+   "lastScanN": 25,
+   "lastKept": 0,
+   "lastErr": "2026-12-16 20:36 SciEngine 检索「住房财富」没有结果"
+  },
+  {
+   "id": "js_econ_sci_ylbz",
+   "name": "SciEngine·养老保障体系",
+   "tier": "一般刊",
+   "tierW": 0.5,
+   "lang": "zh",
+   "issn": "",
+   "url": "https://www.sciengine.com/plat/search?queryField_a=%E5%85%BB%E8%80%81%E4%BF%9D%E9%9A%9C%E4%BD%93%E7%B3%BB",
+   "feed": [
+    "src",
+    "econ_sci_ylbz"
+   ],
+   "note": "期刊论文检索（研究台「养老保障体系」定向通道）",
+   "enabled": true,
+   "extra_core": [],
+   "threshold": null,
+   "cats": [
+    "rc_fam"
+   ],
+   "fromEconCat": true,
+   "lastOk": "2026-12-16 20:36",
+   "lastScanN": 2,
+   "lastKept": 0,
+   "lastErr": "2026-12-09 20:06 SciEngine 检索「养老保障体系」没有结果"
+  }
+ ],
+ "versions": [],
+ "lastFetch": "2026-12-16 20:36:40",
+ "lastExtract": {
+  "at": "2026-12-16 20:36:40",
+  "cand": 1286,
+  "tried": 15,
+  "pairKept": 13,
+  "kept": 5,
+  "drops": {
+   "R1": 39,
+   "R2": 6,
+   "R3": 6
+  },
+  "dropN": 51,
+  "years": 6
+ }
+}

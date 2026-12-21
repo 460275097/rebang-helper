@@ -159,7 +159,7 @@ body.rb-m .src-item .nm{white-space:normal;word-break:break-all;line-height:1.3;
 
 /* ---------- 主区 ---------- */
 .main{display:flex;flex-direction:column;min-width:0;min-height:0}
-.topbar{display:flex;align-items:center;gap:9px;padding:11px 18px;border-bottom:1px solid var(--line);
+.topbar{display:flex;align-items:center;gap:9px;padding:3px 18px;border-bottom:1px solid var(--line);
   background:color-mix(in srgb,var(--panel) var(--topMix,72%),transparent);backdrop-filter:blur(14px);
   position:relative;z-index:100}
 .tb-title{font-size:17px;font-weight:700;display:flex;align-items:baseline;gap:8px;min-width:0;max-width:34%}
@@ -250,6 +250,19 @@ body.rb-m .tb-title{max-width:42%}
 .row .ex{font-size:calc(var(--fs)*.767);color:var(--sub);max-width:28%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:none}
 /* V6.7：GitHub 条目标题后的中文简介（悬停 title 亦显示） */
 .ghzh{color:var(--sub);font-size:.82em;font-weight:400;margin-left:2px}
+/* V8.2.2：译文字体——「无」=与正常标题同字体同字号、不加粗；其余为系统内置字体 */
+.zh-tr.trf-none,.tr-zh.trf-none{font-family:inherit;font-size:1em!important;font-weight:400}
+.zh-tr.trf-song .tr-deco,.tr-zh.trf-song .tr-deco{font-family:"SimSun","宋体",serif}
+.zh-tr.trf-yahei .tr-deco,.tr-zh.trf-yahei .tr-deco{font-family:"Microsoft YaHei","微软雅黑",sans-serif}
+.zh-tr.trf-hei .tr-deco,.tr-zh.trf-hei .tr-deco{font-family:"SimHei","黑体",sans-serif}
+.zh-tr.trf-kai .tr-deco,.tr-zh.trf-kai .tr-deco{font-family:"KaiTi","楷体",serif}
+.zh-tr.trf-fang .tr-deco,.tr-zh.trf-fang .tr-deco{font-family:"FangSong","仿宋",serif}
+.zh-tr.trf-sourcehan .tr-deco,.tr-zh.trf-sourcehan .tr-deco{font-family:"Source Han Sans SC","Noto Sans CJK SC","思源黑体",sans-serif}
+.zh-tr.trf-pingfang .tr-deco,.tr-zh.trf-pingfang .tr-deco{font-family:"PingFang SC","苹方",sans-serif}
+.zh-tr.trf-arial .tr-deco,.tr-zh.trf-arial .tr-deco{font-family:Arial,Helvetica,sans-serif}
+.zh-tr.trf-georgia .tr-deco,.tr-zh.trf-georgia .tr-deco{font-family:Georgia,serif}
+.zh-tr.trf-times .tr-deco,.tr-zh.trf-times .tr-deco{font-family:"Times New Roman",serif}
+.zh-tr.trf-mono .tr-deco,.tr-zh.trf-mono .tr-deco{font-family:Consolas,"Courier New",monospace}
 /* V6.9：中英双显模式的译文小字 */
 .cntr{color:var(--blue);font-size:.8em;font-weight:400;margin-left:6px}
 .row .heat{flex:none;min-width:58px;text-align:right;font-size:calc(var(--fs)*.8)}
@@ -638,6 +651,9 @@ body.rb-m .player.wide{left:6px;right:6px}
 .pill.on{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:600}
 .mini{padding:5px 10px;border:1px solid var(--line);border-radius:7px;font-size:12px;color:var(--sub);background:var(--panel2)}
 .mini:hover{color:var(--text);border-color:color-mix(in srgb,var(--blue) 35%,var(--line))}
+/* V8.2.6：选中态按钮蓝底白字（翻译弹窗等，和设置界面主按钮一致） */
+.mini.primary{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:600}
+.mini.primary:hover{color:#fff;filter:brightness(1.06)}
 .mini.danger:hover{color:#fff;background:#f04438;border-color:#f04438}
 .srcrow{display:flex;align-items:center;gap:7px;padding:8px 9px;border:1px solid var(--line);border-radius:10px;
   margin-bottom:7px;background:var(--panel2)}
@@ -702,7 +718,7 @@ body.rb-m #updateBanner{bottom:calc(72px + env(safe-area-inset-bottom,0px))}
 
 /* ============ M8.2：手机 UA（Android / iPhone）自动套用 APK 版排版 ============ */
 /* V8.1.19：iPhone 刘海/底部安全区——顶栏与右下悬浮栏避开系统区域，观感与 APK 一致 */
-body.rb-m.ua-iphone .topbar{padding-top:calc(8px + env(safe-area-inset-top,0px))}
+body.rb-m.ua-iphone .topbar{padding-top:calc(3px + env(safe-area-inset-top,0px))}
 body.rb-m.ua-iphone #rbRail{bottom:calc(16px + env(safe-area-inset-bottom,0px))}
 body.rb-m.ua-iphone .content{padding-bottom:calc(84px + env(safe-area-inset-bottom,0px))}
 body.rb-m.ua-iphone input,body.rb-m.ua-iphone textarea,body.rb-m.ua-iphone select{font-size:16px} /* 防 iPhone 自动缩放 */
@@ -715,7 +731,7 @@ body.rb-m .side-resizer{display:none!important}
 body.rb-m #rbSideMask{z-index:55}
 body.rb-m .sidebar,body.rb-m.sidebar{z-index:130}
 body.rbSide .topbar,body.rbSide #rbTabs{z-index:1}
-body.rb-m .topbar{gap:6px;padding:8px 10px;position:relative}
+body.rb-m .topbar{gap:6px;padding:3px 10px;position:relative}
 body.rb-m .tb-title{font-size:15px;max-width:none;flex:1 1 auto;min-width:0}
 body.rb-m .tb-title .n{display:none}
 body.rb-m .spacer{display:none}
@@ -740,7 +756,7 @@ body.rb-m #rbRail .ri{width:38px;height:38px;border-radius:50%;display:grid;plac
   box-shadow:0 6px 18px -8px rgba(16,24,40,.5);backdrop-filter:blur(10px);position:relative}
 body.rb-m #rbRail .ri:active{transform:scale(.94)}
 body.rb-m #rbRail .ri svg{width:17px;height:17px}
-body.rb-m #rbRail .ri.on{color:#fff;background:linear-gradient(135deg,#3b6ef6,#69a6ff);border-color:transparent}
+body.rb-m #rbRail .ri.on{color:var(--sub);background:color-mix(in srgb,var(--panel) 92%,transparent);border-color:var(--line)}
 body.rbSide #rbRail{display:none!important}
 /* 看板/列表：手机上一律单列、卡片自然展开（与 APK 端一致） */
 body.rb-m .bgrid{grid-template-columns:1fr!important;gap:9px!important;justify-content:stretch!important;
@@ -749,6 +765,8 @@ body.rb-m .bcard{height:auto!important;min-height:0!important;width:100%;border-
 body.rb-m .bcard .bbody{max-height:none!important;overflow:visible!important}
 body.rb-m .bhead{padding:7px 10px!important}
 body.rb-m .bitem{padding:6px 10px!important;gap:6px!important}
+/* V8.2.7：总览看板「开源/Skill榜」逐条中文小字——标题后紧跟、浅灰、不换行（与单源视图一致） */
+body.rb-m .bitem .bt .ghzh{display:inline!important;color:var(--sub)!important;font-size:calc(var(--fs)*.78)!important;font-weight:400!important;margin-left:3px!important;white-space:normal!important}
 body.rb-m .bitem .bh{display:none!important}
 body.rb-m .bfoot{padding:6px 10px!important}
 body.rb-m .grid{grid-template-columns:1fr!important;gap:8px!important}
@@ -2420,7 +2438,7 @@ function rowHTML(it,showSrc){
   const wIt=isWatchView()&&it._watch;
   return `<div class="row" data-url="${esc(it.url)}" data-idx="${it._i}">
     <span class="rk ${rankCls(it.rank)}">${it.rank}</span>
-    <span class="tt"${zh?` title="${esc(zh)}"`:''}>${wIt?watchHL(it):trTitleHTML(it)}${ghZhHTML(it)}${srcNoteHTML(it)}${tTrHTML(it)}</span>
+    <span class="tt"${zh?` title="${esc(zh)}"`:''}>${wIt?watchHL(it):trTitleHTML(it)}${srcNoteHTML(it)}${tTrHTML(it)}</span>
     ${it.extra?`<span class="ex">${esc(it.extra)}</span>`:''}
     ${wIt&&wIt.score>0?`<span class="heat" title="命中：${esc(wIt.hits.join('、'))}" style="background:#fdf0e3;color:#b05c0e;border-radius:8px;padding:1px 8px">⚡${wIt.score} ${esc(wIt.hits.slice(0,3).join('/'))}</span>`:''}
     ${it.heatText?`<span class="heat">${esc(it.heatText)}</span>`:''}
@@ -2502,6 +2520,9 @@ function titleTrOn(){ return (state.cfg.settings||{}).titleTrans!==false; }
 function trMode(){ const m=(state.cfg.settings||{}).titleTransMode; return m==='zh'?'zh':'both'; }
 function trStyle(){ const s=(state.cfg.settings||{}).titleTransStyle; return s||'none'; }
 const TR_STYLE_OPTS=[['none','无'],['solid','下划直线'],['dotted','下滑点状线'],['dashed','下划虚线'],['dashed-bold','下划虚线加粗'],['wavy','下划波浪线'],['wavy-bold','下划波浪线加粗'],['box','下划线框'],['box-bold','虚线框加粗']];
+/* V8.2.2：译文字体——默认「无」=与正常新闻标题同字体同字号、不加粗。内置字体随 EXE/APK/网页统一。 */
+function trFont(){ const f=(state.cfg.settings||{}).titleTransFont; return f||'none'; }
+const TR_FONT_OPTS=[['none','无'],['yahei','微软雅黑'],['pingfang','苹方'],['sourcehan','思源黑体'],['song','宋体'],['hei','黑体'],['kai','楷体'],['fang','仿宋'],['arial','Arial'],['georgia','Georgia'],['times','Times New Roman'],['mono','等宽字体']];
 /* V8.0.13：标题疑似被源站反爬混淆（??、+++、===、单字重复）→ 不翻、不套译文，避免一串标题
    共用同一句译文（翻译缓存按标题做 key，混淆标题会撞 key） */
 function isGarbledTitle(t){
@@ -2586,9 +2607,12 @@ try{
 const _tIndex={};        /* hash -> 原始英文标题，供 DOM 扫描补翻时反查 */
 /* V8.1.43：译文内部 HTML——统一走这里，回填 DOM 时也用，确保下划线样式不丢 */
 function trInner(z){
-  const st=trStyle();
-  return `<span class="tr-deco trs-${st}">${esc(z)}</span><span class="tr-tag">（机翻）</span>`;
+  const st=trStyle(), ft=trFont();
+  /* V8.2.6：按用户要求，译文后不再追加「（机翻）」字样，只显示译文本身 */
+  return `<span class="tr-deco trs-${st}">${esc(z)}</span>`;
 }
+/* V8.2.2：把译文字体类打到外层容器（.zh-tr / .tr-zh），CSS 再作用到里面的 .tr-deco */
+function trFontCls(){ return 'trf-'+trFont(); }
 function tTrHTML(it){
   if(!titleTrOn()) return '';
   if(/^https:\/\/github\.com\//.test(it.url||'')) return '';   /* GitHub 板块不参与（它有自己的简介翻译） */
@@ -2600,7 +2624,7 @@ function tTrHTML(it){
   if(trMode()==='zh') return '';   /* 仅译文模式：译文已在主标题位，不再重复一行 */
   const z=fixRep(tCache()[t]||'');
   const inner=z?trInner(z):'';
-  return `<span class="zh-tr" data-ttr="${h}">${inner}</span>`;
+  return `<span class="zh-tr ${trFontCls()}" data-ttr="${h}">${inner}</span>`;
 }
 /* 渲染后收集当前屏未翻译的英文标题：排队（不丢），批量交给后端（缓存 → 离线模型 → 在线），
    回来的结果直接回填 DOM；一轮下来还有没翻成的，退避后再补两轮，避免「只翻前几条」。 */
@@ -2724,7 +2748,8 @@ function trTitleHTML(it){
     /* 仅译文模式：主标题位直接显示中文译文（带样式），英文原文收进 title 悬浮提示 */
     const t=(it.title||'').trim(), z=fixRep(tCache()[t]||pgTrOf(it)||'');
     const h=tHash(t); _tIndex[h]=t;
-    return `<span class="tr-zh" title="${esc(t)}" data-ttr="${h}">${z?trInner(z):''}</span>`;
+    /* V8.2.2：仅译文模式翻译未就绪时，回退显示英文原文，不再出现整块空白标题（新装 EXE 截图问题） */
+    return `<span class="tr-zh ${trFontCls()}" title="${esc(t)}" data-ttr="${h}">${z?trInner(z):raw}</span>`;
   }
   return raw;   /* 双语对照：上方英文原文；下方由 tTrHTML 补带样式的中文译文 */
 }
@@ -2784,11 +2809,23 @@ async function llmTrBatch(texts){
   (texts||[]).forEach(t=>{ if(typeof o[t]==='string'&&o[t].trim()) r[t]=o[t]; });
   return r;
 }
+/* V8.2.7：翻译按钮 = 单击直接打开「翻译设置」弹窗（原来要长按 0.5s，用户要求单击即出）。
+   按钮本身不再变色（不挂 .on 蓝底）；是否开启只看设置弹窗里被选中的项蓝底白字。 */
+function syncTrBtn(){
+  const b=$('#btnTr'); if(!b) return;
+  b.classList.remove('on');                 /* V8.2.7：按钮恒为普通底色，不用颜色表示开关 */
+  b.title='翻译设置：单击打开（开启/关闭、显示模式、译文样式、字体）';
+}
+function bindTrButton(){
+  const b=$('#btnTr'); if(!b||b.__trBound) return; b.__trBound=1;
+  b.onclick=e=>{ e.stopPropagation(); syncTrBtn(); toggleTrPop(); };
+  syncTrBtn();
+}
 function toggleTrPop(){
   const old=$('#trPop'); if(old){ old.remove(); return; }
   const S=(state.cfg.settings||{});
   const on=S.titleTrans!==false;  /* V8.1.42：默认翻译，只有显式关闭才算关 */
-  const mode=trMode(), st=trStyle();
+  const mode=trMode(), st=trStyle(), ft=trFont();
   const isAnd=!!(window.RebangNative&&RebangNative.mlStatus);
   const offModel=S.offModel||(isAnd?'mlkit':'argos');
   const pop=document.createElement('div'); pop.id='trPop';
@@ -2807,8 +2844,12 @@ function toggleTrPop(){
       <button class="mini ${mode==='zh'?'primary':''}" data-tm="zh" title="只显示中文译文">仅译文</button>
     </div>
     <div style="color:var(--sub);font-size:11px;margin-bottom:4px">译文样式</div>
-    <select id="trStyleSel" style="width:100%;box-sizing:border-box;margin-bottom:10px;padding:5px 7px;border-radius:7px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font-size:12px">
+    <select id="trStyleSel" style="width:100%;box-sizing:border-box;margin-bottom:8px;padding:5px 7px;border-radius:7px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font-size:12px">
       ${TR_STYLE_OPTS.map(o=>`<option value="${o[0]}" ${st===o[0]?'selected':''}>${o[1]}</option>`).join('')}
+    </select>
+    <div style="color:var(--sub);font-size:11px;margin-bottom:4px">译文字体</div>
+    <select id="trFontSel" style="width:100%;box-sizing:border-box;margin-bottom:10px;padding:5px 7px;border-radius:7px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font-size:12px">
+      ${TR_FONT_OPTS.map(o=>`<option value="${o[0]}" ${ft===o[0]?'selected':''}>${o[1]}</option>`).join('')}
     </select>
     <div style="color:var(--sub);font-size:11.5px;margin-bottom:3px">离线翻译模型 <span id="trOffSt" style="opacity:.85">读取中…</span></div>
     <select id="trModelSel" style="width:100%;box-sizing:border-box;margin-bottom:6px;padding:5px 7px;border-radius:7px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font-size:12px">
@@ -2827,7 +2868,7 @@ function toggleTrPop(){
         _tQ=[]; _tMiss=[]; _tRound=0;
       }catch(e){}
       S.titleTrans=false; saveCfg();
-      paintOff(); render(); toggleTrPop(); toggleTrPop();
+      syncTrBtn(); paintOff(); render(); toggleTrPop(); toggleTrPop();
       toast('已恢复英文原标题（翻译缓存已清空）');
       return;
     }
@@ -2835,7 +2876,7 @@ function toggleTrPop(){
     S.titleTrans=v;
     if(v && (S.pageTrModel||'auto')==='auto' && (S.offModel||'argos')==='argos') S.pageTrModel='offline';
     saveCfg();
-    paintOff(); render(); toggleTrPop(); toggleTrPop();
+    syncTrBtn(); paintOff(); render(); toggleTrPop(); toggleTrPop();
     toast(v?'已开启：英文标题下方显示中文（本机离线翻译）':'已关闭英文标题翻译');
   });
   /* V8.1.43：显示模式切换（双语对照 / 仅译文） */
@@ -2851,6 +2892,13 @@ function toggleTrPop(){
     render();
     toast('译文样式：'+((TR_STYLE_OPTS.find(o=>o[0]===ssel.value)||[])[1]||ssel.value));
   };
+  /* V8.2.2：译文字体（默认「无」=与正常标题同字体同字号、不加粗） */
+  const fsel=pop.querySelector('#trFontSel');
+  if(fsel) fsel.onchange=()=>{
+    S.titleTransFont=fsel.value; saveCfg();
+    render();
+    toast('译文字体：'+((TR_FONT_OPTS.find(o=>o[0]===fsel.value)||[])[1]||fsel.value));
+  };
   /* 离线模型状态：桌面读 /api/offline/status，安卓读 ML Kit 状态 */
   const stEl=pop.querySelector('#trOffSt'), actEl=pop.querySelector('#trOffAct');
   const paintOff=()=>{
@@ -2859,11 +2907,11 @@ function toggleTrPop(){
         try{
           const st=JSON.parse(RebangNative.mlStatus()||'{}');
           stEl.textContent='· 安卓 ML Kit';
-          actEl.innerHTML=st.ready?'<span style="color:#0e9f6e">✓ 语言包已就绪，可完全离线</span>'
-            :'语言包未下载（约 35MB，走 Google 服务器）。<a href="#" id="trMlDl" style="color:var(--blue)">点这里下载</a>'
-             +'<div style="color:var(--sub);font-size:11px;margin-top:3px">国内直连常失败；若卡住，去「设置→网络代理」填代理后再下，或直接用在线翻译。</div>';
-          const dl=pop.querySelector('#trMlDl');
-          if(dl) dl.onclick=ev=>{ ev.preventDefault(); try{ RebangNative.mlPrewarm(); }catch(e){} toast('已开始下载，下载完成后自动翻译'); };
+          /* V8.2.6：翻译本来就用「在线翻译 + 内置词库」，端侧模型是可选增强；
+             不再提示「未下载」，避免用户误以为翻译不可用。已下载则显示就绪。 */
+          actEl.innerHTML=st.ready?'<span style="color:#0e9f6e">✓ 端侧模型已就绪，可完全离线</span>'
+            :'<span style="color:#0e9f6e">✓ 翻译已可用（在线翻译 + 内置词库）</span>'
+             +'<div style="color:var(--sub);font-size:11px;margin-top:3px">端侧模型为可选增强，下载需 Google 服务；不影响正常翻译，无需下载。</div>';
         }catch(e){ stEl.textContent='· 安卓 ML Kit'; }
       }else{
         stEl.textContent='· 仅安卓可用';
@@ -2906,14 +2954,42 @@ function toggleTrPop(){
 }
 document.addEventListener('click',e=>{ const p=$('#trPop'); if(p&&!p.contains(e.target)&&e.target.closest&&!e.target.closest('#btnTr')) p.remove(); });
 
-function isGh(it){ return !!it && /^https:\/\/github\.com\//.test(it.url||'') && !!(it.desc||'').trim(); }
-function ghZh(it){ if(!isGh(it)) return ''; return fixRep(trCache()[it.desc.trim()]||''); }
+/* V8.2.2：isGh 放宽为「条目自带英文简介」——不再限 github.com，覆盖 HuggingFace/GitHub Blog/
+   Phoronix/Gitea 等 RSS 源；中文简介走同一份 hb_tr_zh 缓存。 */
+/* V8.2.3：逐条真实简介——优先用后端 descZh（源站自带的中文简介，无需等待翻译），
+   其次用译文缓存；翻译未就绪时显示逐条英文原文，绝不回退到「源说明」（那样每行重复同一句）。
+   已带 descZh 的条目不再进翻译队列，避免无谓请求。 */
+function isGh(it){ return !!it && !it.descZh && !!(it.desc||'').trim(); }
+function ghZh(it){
+  if(!it) return '';
+  if(it.descZh) return fixRep(it.descZh);
+  const d=String(it.desc||'').trim();
+  if(!d) return '';
+  const z=fixRep(trCache()[d]||'');
+  return z || d.slice(0,96);
+}
 function ghZhHTML(it){ const z=ghZh(it); return z?`<span class="ghzh">&emsp;${esc(z)}</span>`:''; }
-/* V8.0.26 [2]：AI智能体Skill榜——标题后跟一句小字介绍「这个项目有什么用」。
-   V8.1.1：同一源的 note 会一模一样地重复在每一行标题后面（用户截图圈出），改成
-   不再渲染任何行内小字（源说明保留在源行的 hover title 与设置里）。 */
+/* V8.2.2：用户点名这些源标题后要跟一层浅灰中文介绍小字（同 GitHub今日上升）——
+   GitHub 技能周上升榜、HuggingFace模型榜、GitHub Blog、Phoronix 硬件开源、Gitea 发布，
+   以及 Skill榜 分类下所有源。优先逐条英文简介的译文；没有则用源说明（中文）。 */
+const ZH_NOTE_SIDS=new Set(['github','skill_gh_week','hf_models','hf_trending','github_blog','phoronix','gitea_blog']);
+function needZhNote(it){
+  const sid=(it&&it.srcId)||'';
+  if(ZH_NOTE_SIDS.has(sid)) return true;
+  const s=(state.cfg.sources||[]).find(x=>x.id===sid);
+  if(!s) return false;
+  const cats=String(s.cat||'').split(',').map(x=>x.trim());
+  /* V8.2.6：Skill榜 + 开源分类下的所有源，标题后都跟逐条中文简介小字 */
+  return cats.indexOf('Skill榜')>=0 || cats.indexOf('开源')>=0;
+}
 function srcNoteHTML(it){
-  return '';
+  if(!needZhNote(it)) return '';
+  /* V8.2.3：只展示逐条真实简介（descZh 或 desc 译文/原文）。移除旧的 it.srcNote 兜底——
+     那是「源级说明」，同一个源每一行都一样，正是用户看到的重复中文介绍。 */
+  let z=ghZh(it);
+  if(!z || z===String(it.title||'').trim()) return '';
+  if(z.length>96) z=z.slice(0,96)+'…';
+  return `<span class="ghzh">&emsp;${esc(z)}</span>`;
 }
 async function translateGh(list){
   const c=trCache(), need=[];
@@ -2949,7 +3025,7 @@ function currentList(){
   const s=state.cfg.sources.find(x=>x.id===state.view);
   const d=state.data[state.view]||{};
   const per=s?Math.min(s.count||30,999):30;
-  return (d.items||[]).filter(match).slice(0,per).map((it,i)=>{it._i=i;it.srcName=it.srcName||(s&&s.name)||'';it.srcNote=(s&&s.note)||'';return it;});
+  return (d.items||[]).filter(match).slice(0,per).map((it,i)=>{it._i=i;it.srcId=it.srcId||(s&&s.id)||state.view;it.srcName=it.srcName||(s&&s.name)||'';it.srcNote=(s&&s.note)||'';return it;});
 }
 
 /* V8.0.9：这些源天生难抓（要登录/字体加密/接口改版），失败时不弹粉色通知打扰；
@@ -6077,10 +6153,14 @@ function v53TitleTr(x){
   if(!titleTrOn()) return link;
   const t=String((x&&(x.title||x.name))||'').trim();
   if(isGarbledTitle(t)||!isEnTitle(t)) return link;
+  /* V8.2.7：AI科研是独立视图，不走热榜 render() 末尾的 collectTitleTr；
+     「仅译文」模式的 .tr-zh 节点里带英文原文（非空），MutationObserver 的 :empty
+     判定也命不中——必须在这里主动入队，否则点了翻译期刊/文献题目仍显示英文。 */
+  try{ if(!tCache()[t]){ tEnqueue([t]); if(_tQ.length) runTQueue(); } }catch(e){}
   if(trMode()==='zh'){
     const z=fixRep(tCache()[t]||''), h=tHash(t); _tIndex[h]=t;
     const deco=z?trInner(z):'';
-    return `<a href="#" class="tr-zh" data-ttr="${h}" title="${esc(t)}" onclick="return false">${deco||esc(t)}</a>`;
+    return `<a href="#" class="tr-zh ${trFontCls()}" data-ttr="${h}" title="${esc(t)}" onclick="return false">${deco||esc(t)}</a>`;
   }
   return link+tTrHTML(x);
 }
@@ -8401,13 +8481,16 @@ function render(){
           <span class="bdot"></span><span class="bnm">${esc(s.name)}</span>
           <span class="bbadge">${esc(catLabel(s))}</span><span class="bcnt">${per} 条</span>
           <span class="bact"><button data-edit="${esc(s.id)}" title="修改新闻源：校准提取规则/地址">✎</button><button data-more="${esc(s.id)}" data-murl="${esc(srcHomeUrl(s))}" title="在浏览器打开「${esc(s.name)}」的网站">⋯</button></span></div>
-        <div class="bbody">${(s.id==='ai_aa'&&fm.length) ? aaChartHTML(fm,false) : (fm.slice(0,per).map((it,i)=>`
-        <div class="bitem" title="${esc(it.title)}" data-url="${esc(it.url)}" data-tt="${esc(it.title)}"
+        <div class="bbody">${(s.id==='ai_aa'&&fm.length) ? aaChartHTML(fm,false) : (fm.slice(0,per).map((it,i)=>{
+          /* V8.2.7：总览看板条目也要带 srcId，才能让「开源 / Skill榜」分类的逐条中文小字显示。
+             之前看板 it 直接来自 state.data，没有 srcId，needZhNote() 查不到源 → 红框空白。 */
+          const _bi=Object.assign({},it,{srcId:s.id,srcName:s.name,srcNote:s.note||''});
+          return `<div class="bitem" title="${esc(it.title)}" data-url="${esc(it.url)}" data-tt="${esc(it.title)}"
              data-src="${esc(s.name)}" data-ht="${esc(it.heatText||'')}">
           <span class="rk ${i<3?'t'+(i+1):''}">${i+1}</span>
-          <span class="bt${tTrHTML(it)?' hast':''}">${trTitleHTML(it)}${tTrHTML(it)}</span>
+          <span class="bt${tTrHTML(_bi)?' hast':''}">${trTitleHTML(_bi)}${srcNoteHTML(_bi)}${tTrHTML(_bi)}</span>
           ${it.heatText?`<span class="bh">${esc(it.heatText)}</span>`:''}
-        </div>`).join('') || (bad
+        </div>`; }).join('') || (bad
           ? `<div class="bempty" style="color:#e04438;line-height:1.6">抓取失败：${esc(bad.slice(0,70))}<br><span style="color:var(--sub);font-size:11.5px">点右上角 ✎ 校对，或稍后重试</span></div>`
           : '<div class="bempty">暂无内容</div>'))}</div>
         <div class="bfoot" data-sid="${esc(s.id)}" title="查看该源全部新闻">浏览更多 →</div>
@@ -9091,13 +9174,14 @@ $('#btnSet2').onclick=e=>{ e.stopPropagation(); openModal('general'); };
 $('#btnAdd').onclick=()=>{ state.addOpen=true; openModal('sources'); };
 /* V8.0.8：侧边栏头部「校」按钮已移除（校准入口保留在设置→新闻源 每行的「校」） */
 $('#btnFb').onclick=e=>{ e.stopPropagation(); openModal('feedback'); };
-$('#btnTr').onclick=e=>{ e.stopPropagation(); toggleTrPop(); };
+/* V8.2.6：翻译按钮改为全局开关（单击）/长按进设置，见 bindTrButton */
+bindTrButton();
 
 function setS(k,v){ state.cfg.settings[k]=v; saveCfg(); applyLook(); renderModal(); render(); renderSidebar();
   // 全局每源条数：同步到所有源（单个源之后仍可在「新闻源」里单独改）并立即重新抓取生效
   if(k==='perSource'){ state.cfg.sources.forEach(s=>{ s.count=v; }); saveCfg(); refreshAll(true); } }
 
-const APP_VER='V8.2.1';
+const APP_VER='V8.2.7';
 /* V8.0.4：版本号单一来源——页面里所有 .ver 占位和标题栏都从 APP_VER 填充，
    以后只改这一处，标题/侧栏/关于页永远一致，不会再出现「还显示上一代版本」。 */
 function fillVer(){
@@ -10987,42 +11071,36 @@ function _renderModal(){
     const S2=state.cfg.settings;
     const dir0=String(S2.researchDir||'');
     B.innerHTML=`
-      <div style="font-size:12.5px;color:var(--sub);line-height:1.9;margin-bottom:10px">
-        左侧导航的 <b>「AI 科研」</b> 是独立于热榜的科研工作区，里面分四块：
-        <b>每日晨报</b>（按 5 个研究方向分组，12 条以内，可点原文）、<b>每周综述</b>（主线议题 + 可选 AI 选题提示）、
-        <b>线索库</b>（打分入池、去重合并、专题池、收藏备注）、<b>新闻词库</b>（系统按你的研究方向自动配词、阈值按“每天几条”自动校准 + 全局排除词）。
-        每建一个新闻词库分类，左侧「我的研究分类」就会多一个分类。LLM 可选：不填 Key，前三块照常工作。
-      </div>
       <div class="field"><div class="lb">科研线索库（AI 科研）<div class="hint">热榜的杂新闻不会进线索池；线索只按你的研究方向入库。点左侧「AI科研」进入工作台。</div></div>
         <div class="ctl" style="flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px">
           <span style="flex:0 0 88px;font-size:12.5px;color:var(--text)">后台自动匹配</span>
-          <button class="pill ${S2.labEnabled!==false?'on':''}" data-k="labEnabled" data-v="1">开启（推荐）</button>
+          <button class="pill ${S2.labEnabled!==false?'on':''}" data-k="labEnabled" data-v="1">开启</button>
           <button class="pill ${S2.labEnabled===false?'on':''}" data-k="labEnabled" data-v="0">关闭</button>
         </div>
         <div class="ctl" style="flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px">
           <span style="flex:0 0 88px;font-size:12.5px;color:var(--text)">定向检索</span>
-          <button class="pill ${S2.labHarvest!==false?'on':''}" data-k="labHarvest" data-v="1">开启（推荐）</button>
+          <button class="pill ${S2.labHarvest!==false?'on':''}" data-k="labHarvest" data-v="1">开启</button>
           <button class="pill ${S2.labHarvest===false?'on':''}" data-k="labHarvest" data-v="0">只用热榜缓存</button>
           <span style="font-size:11.5px;color:var(--sub)">每次检索
             <select id="aiLabHarvestN" style="font-size:12px;padding:4px 6px;border-radius:8px;border:1px solid var(--line,#ddd);background:var(--card,#fff);color:var(--text,#222)">
               ${[1,2,3,4].map(n=>`<option value="${n}" ${Number(S2.labHarvestN||3)===n?'selected':''}>${n}</option>`).join('')}
             </select> 个核心词</span>
         </div>
-        <div class="hint" style="margin-top:6px">热榜里几乎不会出现「家庭金融」这类学术词，只靠缓存挖掘晨报会长期空白；开启后按词库核心词定向检索新闻，命中同样过清洗、排除词、6 分阈值才入池。</div></div>
+        </div>
       <div class="field"><div class="lb">期刊库通道<div class="hint">把「经济期刊」分类下的国内外期刊也接进线索库（与相关期刊同一份期刊清单）</div></div>
         <div class="ctl" style="flex-wrap:wrap;gap:8px;align-items:center">
           <span style="flex:0 0 88px;font-size:12.5px;color:var(--text)">期刊接入</span>
-          <button class="pill ${S2.labJournals!==false?'on':''}" data-k="labJournals" data-v="1">开启（推荐）</button>
+          <button class="pill ${S2.labJournals!==false?'on':''}" data-k="labJournals" data-v="1">开启</button>
           <button class="pill ${S2.labJournals===false?'on':''}" data-k="labJournals" data-v="0">关闭</button>
         </div>
         <div class="ctl" style="margin-top:8px;flex-wrap:wrap;gap:8px;align-items:center">
           <span style="flex:0 0 88px;font-size:12.5px;color:var(--text)">抓取节奏</span>
           <select id="aiJournalEvery" class="btn2" style="padding:5px 8px">
-            ${[[7,'每周（推荐）'],[14,'每两周'],[1,'每天']].map(x=>`<option value="${x[0]}" ${Number(S2.labJournalEvery||7)===x[0]?'selected':''}>${x[1]}</option>`).join('')}
+            ${[[7,'每周'],[14,'每两周'],[1,'每天']].map(x=>`<option value="${x[0]}" ${Number(S2.labJournalEvery||7)===x[0]?'selected':''}>${x[1]}</option>`).join('')}
           </select>
           <span style="font-size:11.5px;color:var(--sub)">上次抓取：${esc(String(S2.labJournalLast||'—'))}${S2.labJournalStat?('｜'+esc(S2.labJournalStat)):''}</span>
         </div>
-        <div class="hint" style="margin-top:6px">新刊目录一周才更新一次，日推只是天天看同一批标题；周推结果在「相关期刊 · 周期速览」按主题看。</div></div>
+        </div>
       <div class="field"><div class="lb">每日科研简报<div class="hint">到点自动生成（软件开着即可）；打开软件时如果当天简报已生成，会轻提醒一次</div></div>
         <div class="ctl" style="flex-wrap:wrap;gap:8px;align-items:center">
           <span style="flex:0 0 88px;font-size:12.5px;color:var(--text)">生成时间</span>
@@ -11551,9 +11629,9 @@ function _renderModal(){
         ② 点任意标题用浏览器打开原文，点「★」收藏；<br>
         ③ 顶栏 ${k('▦ 总览')} / ${k('☰ 列表')} 切换排版；<br>
         ④ 右上角 ${k('⚙ 设置')} 改所有配置，本页就是使用说明。`)}
-      ${sec('🌐','英文标题怎么翻译',`英文标题下方会自动出现一行${k('浅灰色小字')}中文翻译，末尾标「(机翻)」，原文不受影响。<br>
+      ${sec('🌐','英文标题怎么翻译',`英文标题下方会自动出现一行${k('浅灰色小字')}中文翻译，直接显示译文、不加任何标注，原文不受影响。<br>
         · 只翻${k('英文标题')}（中文占比很低的才算），${k('GitHub 板块')}不翻译；<br>
-        · 开关：顶栏 ${k('译')} 按钮 → ${k('英文标题翻译显示')} 开启 / 关闭；<br>
+        · 开关：点一下顶栏/右下角 ${k('译')} 按钮即可全局开启/关闭（蓝色=已开启，全软件所有分类统一生效）；长按该按钮进入详细设置；<br>
         · 引擎：只用${k('本机离线模型')}（Marian + CTranslate2），不联网；<br>
         · ${k('怎么下载离线模型')}：顶栏 ${k('译')} → 「离线翻译模型」点下载（约 68MB），下完自动开始翻译，之后永久离线、秒出中文；<br>
         
@@ -12282,6 +12360,7 @@ api('/api/config').then(cfg=>{
         boardCols:4, boardRows:2,   // 看板 4 列 2 行
         translate:'off', titleTrans:true,             // V8.1.42：按用户要求默认翻译（英文标题下方显示中文）
         titleTransMode:'both', titleTransStyle:'none', // V8.1.46：双语对照（上原文下译文）+ 默认无下划线；需要时再到翻译弹窗选样式
+        titleTransFont:'none',                       // V8.2.2：译文字体默认「无」=与正常标题同字体同字号不加粗
         perSource:20, boardCount:15,                 // 每源 20 / 看板每源 15
         notifySec:0,                                 // 抓取失败提示条默认关闭
         showOnlyOk:false, startupCheck:true,         // V8.0.8：只显示可用源默认关闭（否则隐藏了就在侧栏找不到源）/ 启动自动检测默认开启

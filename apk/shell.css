@@ -125,6 +125,9 @@ body.rbSide .toast { opacity: 0 !important; pointer-events: none !important; }
   opacity: .92;
 }
 #rbRail .ri:active { opacity: 1; transform: scale(.94); background: rgba(120, 134, 156, .14); }
+/* V8.2.6：翻译按钮全局开关——已开启时蓝底白字，清楚表示「已选中」 */
+/* V8.2.7：翻译按键本身不再变色；选中态只在翻译设置弹窗里用蓝底白字表示 */
+#rbRail .ri.on { color: inherit; background: rgba(120, 134, 156, .10); opacity: 1; }
 #rbRail .ri svg { width: 17px; height: 17px; }
 #rbRail.dim { opacity: .16; }
 #rbRail.dim .ri { pointer-events: none; }
@@ -234,7 +237,15 @@ body.rbSide .toast { opacity: 0 !important; pointer-events: none !important; }
 }
 .row .ex, .row .heat, .row .badge { display: none !important; }
 .row .acts { display: none !important; }
-.row .tt .ghzh { display: none !important; }
+/* V8.2.6：Skill榜/开源分类的逐条中文简介小字——紧跟标题同一行、浅灰、不换行。
+   之前整条 display:none 会把这类小字全部隐藏，用户明确要求在 APK 壳里显示。 */
+.row .tt .ghzh {
+  display: inline !important;
+  color: var(--sub, #68707d) !important;
+  font-size: calc(var(--fs) * 0.78) !important;
+  font-weight: 400 !important;
+  margin-left: 3px !important;
+}
 
 /* 卡片（单源 / 收藏） */
 .card { border-radius: 12px; }
@@ -269,6 +280,15 @@ body.rbSide .toast { opacity: 0 !important; pointer-events: none !important; }
 .bitem { padding: 6px 10px !important; gap: 6px !important; }
 .bitem .rk { width: 16px !important; min-width: 16px; font-size: calc(var(--fs) * 0.7333) !important; height: 16px; border-radius: 5px; }
 .bitem .bt { font-size: calc(var(--fs) * 0.8667) !important; line-height: 1.36 !important; }
+/* V8.2.7：总览看板「开源/Skill榜」逐条中文小字——紧跟标题、浅灰、不换行（对齐单源视图） */
+.bitem .bt .ghzh {
+  display: inline !important;
+  color: var(--sub, #68707d) !important;
+  font-size: calc(var(--fs) * 0.78) !important;
+  font-weight: 400 !important;
+  margin-left: 3px !important;
+  white-space: normal !important;
+}
 .bitem .bt .zh-tr { font-size: calc(var(--fs) * 0.7333) !important; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bitem .bh { display: none !important; }
 .bfoot { padding: 7px 10px !important; font-size: calc(var(--fs) * 0.7667) !important; }

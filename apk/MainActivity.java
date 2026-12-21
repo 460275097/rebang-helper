@@ -82,9 +82,9 @@ public class MainActivity extends Activity {
     /** 网页版入口（与电脑端同一套页面，服务端渲染数据）
      *  V8.1.21：主通道走 Cloudflare HTTPS 域名（国内手机直连美国 IP 常被干扰，不开代理会白屏）；
      *  主通道打不开时自动切 HTTP 直连 IP 兜底，两条通道都写死在此，无代理也能出内容。 */
-    public static final String WEB_URL = "https://rebang.nvd.de5.net/?v=821";
-    public static final String WEB_URL_FALLBACK = "http://198.44.11.254/?v=821";
-    public static final String APP_VER = "8.2.1";
+    public static final String WEB_URL = "https://rebang.nvd.de5.net/?v=827";
+    public static final String WEB_URL_FALLBACK = "http://198.44.11.254/?v=827";
+    public static final String APP_VER = "8.2.7";
 
     private static final int REQ_FILE = 1001;
 
@@ -332,6 +332,8 @@ public class MainActivity extends Activity {
             }
         } catch (Throwable ignored) {}
         web.loadUrl(startUrl);
+        // V8.2.6：启动后真实检测设备上的模型下载状态——已下载就回报 ready，不再提示「未下载」
+        checkModelReadyOnStart();
     }
 
     @Override
@@ -763,12 +765,19 @@ public class MainActivity extends Activity {
 
         /** 预下载语言包（约 35MB），只需一次，之后完全离线。
          *  V8.1.22：JS 桥接跑在 WebView 的 JavaBridge 线程（无 Looper），直接在这里调 ML Kit
-         *  会因 native 层 Handler 缺失导致整个 APP 闪退（catch 不住）。改投递到 UI 主线程执行。 */
+         *  会因 native 层 Handler 缺失导致整个 APP 闪退（catch 不住）。改投递到 UI 主线程执行。
+         *  V8.2.6：部分国产 ROM 无 Google Play 服务，Translation.getClient()/downloadModelIfNeeded()
+         *  会在 native 层直接崩溃（Java catch 不住）→ 先用反射检查 GoogleApiAvailability，
+         *  不可用就回调 unavailable 并立即返回，绝不触碰 ML Kit native，彻底消除闪退。 */
         @JavascriptInterface
         public void mlPrewarm() {
             ui.post(new Runnable() {
                 public void run() {
                     try {
+                        if (!googlePlayAvailable()) {
+                            jsStatus("unavailable", "本机无 Google Play 服务，无法下载端侧模型");
+                            return;
+                        }
                         ensureTranslator();
                         if (modelReady) { jsStatus("ready", ""); return; }
                         jsStatus("downloading", "");
@@ -789,6 +798,19 @@ public class MainActivity extends Activity {
                     }
                 }
             });
+        }
+
+        /** V8.2.6：反射检测 Google Play 服务是否可用（返回 SUCCESS=0）。
+         *  不直接 import 类，避免个别精简 ROM 缺类导致 NoClassDefFoundError。 */
+        private boolean googlePlayAvailable() {
+            try {
+                Class<?> c = Class.forName("com.google.android.gms.common.GoogleApiAvailability");
+                Object inst = c.getMethod("getInstance").invoke(null);
+                Object r = c.getMethod("isGooglePlayServicesAvailable", android.content.Context.class).invoke(inst, MainActivity.this);
+                return r instanceof Integer && ((Integer) r) == 0;
+            } catch (Throwable t) {
+                return false;
+            }
         }
 
         /** 保存/清除下载代理：hp 形如 127.0.0.1:7890，空字符串=直连 */
@@ -1123,6 +1145,46 @@ public class MainActivity extends Activity {
 
     private void jsStatus(final String st, final String msg) {
         js("window.__mlStatus&&__mlStatus(" + JSONObject.quote(st) + "," + JSONObject.quote(msg == null ? "" : msg) + ")");
+    }
+
+    /** V8.2.6：启动时真实检测设备上是否已下载端侧模型（RemoteModelManager 查询，非下载、不碰 native 危险路径）。
+     *  解决「其实早就下载过、但 modelReady 只是内存变量，App 重启后归 false → 一直提示未下载」的问题。 */
+    private void checkModelReadyOnStart() {
+        ui.post(new Runnable() {
+            public void run() {
+                try {
+                    if (!googlePlayAvailableNative()) return;
+                    TranslateRemoteModel model = new TranslateRemoteModel.Builder(TranslateLanguage.CHINESE).build();
+                    RemoteModelManager.getInstance().isModelDownloaded(model)
+                            .addOnSuccessListener(new OnSuccessListener<Boolean>() {
+                                public void onSuccess(Boolean downloaded) {
+                                    if (Boolean.TRUE.equals(downloaded)) {
+                                        modelReady = true;
+                                        jsStatus("ready", "");
+                                    }
+                                }
+                            })
+                            .addOnFailureListener(new OnFailureListener() {
+                                public void onFailure(Exception e) {
+                                    /* 查询失败就保持 idle，不影响在线翻译 */
+                                }
+                            });
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+    }
+
+    /** 与 NativeBridge.googlePlayAvailable() 同逻辑，供 MainActivity 自身调用 */
+    private boolean googlePlayAvailableNative() {
+        try {
+            Class<?> c = Class.forName("com.google.android.gms.common.GoogleApiAvailability");
+            Object inst = c.getMethod("getInstance").invoke(null);
+            Object r = c.getMethod("isGooglePlayServicesAvailable", android.content.Context.class).invoke(inst, this);
+            return r instanceof Integer && ((Integer) r) == 0;
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     private String readAll(InputStream is) {

@@ -2,8 +2,8 @@
 <!-- 热榜助手 安卓版 · 清单（纯系统 API，不依赖 AndroidX） -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.qidu.rebang"
-    android:versionCode="80201"
-    android:versionName="8.2.1">
+    android:versionCode="80207"
+    android:versionName="8.2.7">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />

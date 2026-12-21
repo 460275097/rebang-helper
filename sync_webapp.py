@@ -79,6 +79,15 @@ def main():
         shutil.copyfile(src, dst)
         print("同步 %s" % name)
 
+    # V8.2.2：内置科研种子数据（lab.db + 期刊题目缓存）随网页版同步；新装首次启动自动落盘
+    src_seed = os.path.join(BASE, "seed_lab")
+    dst_seed = os.path.join(WEB, "seed_lab")
+    if os.path.isdir(src_seed):
+        if os.path.isdir(dst_seed):
+            shutil.rmtree(dst_seed)
+        shutil.copytree(src_seed, dst_seed)
+        print("同步 seed_lab/（内置科研种子数据）")
+
     # V5.3：预置素材包目录（用户下载的 11 份 md）随网页版同步
     src_pack = os.path.join(BASE, "material_packs")
     dst_pack = os.path.join(WEB, "material_packs")

@@ -293,11 +293,12 @@
   window.__mlStatus = function (st, msg) {
     mlState = st || 'idle';
     mlMsg = msg || '';
-    if (st === 'error') mlState = 'error';
+    if (st === 'error' || st === 'unavailable') mlState = st;
     try { refreshOffBox(); } catch (e) {}
     try {
       if (st === 'ready') toast('离线翻译模型已就绪，英文标题可离线翻译了');
-      else if (st === 'error') toast('离线模型下载失败：' + (msg || '请检查网络'));
+      /* V8.2.6：unavailable/error 不再弹「下载失败」恐吓——翻译本来就能用（在线+内置词库） */
+      else if (st === 'unavailable') toast('本机无 Google 服务，端侧模型不可下载；翻译已用在线+内置词库');
     } catch (e) {}
   };
   try {
@@ -377,7 +378,7 @@
         size: ml ? 35 * 1024 * 1024 : 0,
         engine: ml ? 'Google ML Kit 英→中（端侧离线）' : '内置英汉词库（在线翻译优先）',
         runtime: true,
-        msg: ml ? '模型已就绪' : (mlState === 'downloading' ? '正在下载模型…' : '未下载离线模型'),
+        msg: ml ? '模型已就绪' : (mlState === 'downloading' ? '正在下载模型…' : '翻译已就绪（在线翻译 + 内置词库）'),
         pct: ml ? 100 : 0,
         got: ml ? 35 * 1024 * 1024 : 0,
         total: 35 * 1024 * 1024
@@ -1127,11 +1128,15 @@
   function mlStatusText() {
     if (mlState === 'ready') return '✅ 已就绪：Google ML Kit 英→中 端侧模型（完全离线，不耗流量）';
     if (mlState === 'downloading') return '⏳ 正在下载模型…（约 35MB，请保持联网，别退出应用）';
-    if (mlState === 'error') {
-      return '⚠ 下载失败：' + (mlMsg || '网络不通') +
-        '<br><span class="rb-off-tip">模型托管在 Google 服务器，国内网络多半连不上：可以在下面填代理（如 Clash 的 127.0.0.1:7890）后重试；不填也能用「在线翻译 + 内置词库」，只是没有端侧模型那么准。</span>';
+    /* V8.2.6：翻译本来就由「在线翻译 + 内置词库」保证可用，端侧模型只是可选的增强。
+       不再提示「未下载」，也不弹下载失败恐吓；无 Google 服务时如实说明并引导用在线翻译。 */
+    if (mlState === 'unavailable') {
+      return '✅ 翻译已可用：在线翻译 + 内置英汉词库。<br><span class="rb-off-tip">本机没有 Google Play 服务，无法下载端侧增强模型；不影响正常翻译，无需任何操作。</span>';
     }
-    return 'ℹ 尚未下载：现在用「内置词库 + 在线翻译」，下载模型后英文标题翻译更准、且断网可用';
+    if (mlState === 'error') {
+      return '✅ 翻译已可用：在线翻译 + 内置英汉词库。<br><span class="rb-off-tip">端侧增强模型下载失败（' + (mlMsg || '网络不通') + '），不影响正常翻译，可继续用在线翻译。</span>';
+    }
+    return '✅ 翻译已可用：在线翻译 + 内置英汉词库（无需下载模型即可正常翻译）；端侧模型为可选增强，下载后断网也能翻。';
   }
 
   function refreshOffBox() {
@@ -1144,8 +1149,8 @@
       '<div class="rb-off-btns">' +
       (mlState === 'ready'
         ? '<button class="rb-off-b" id="rbOffDel">删除模型</button>'
-        : '<button class="rb-off-b primary" id="rbOffDl"' + (mlState === 'downloading' ? ' disabled' : '') + '>' +
-          (mlState === 'downloading' ? '下载中…' : '下载模型（约 35MB）') + '</button>') +
+        : '<button class="rb-off-b' + (mlState === 'idle' ? ' primary' : '') + '" id="rbOffDl"' + (mlState === 'downloading' ? ' disabled' : '') + '>' +
+          (mlState === 'downloading' ? '下载中…' : '下载端侧模型（可选，约 35MB）') + '</button>') +
       '<button class="rb-off-b" id="rbOffRe">重新检测</button>' +
       '<button class="rb-off-b" id="rbOffNet">网络自检</button>' +
       '</div>' +

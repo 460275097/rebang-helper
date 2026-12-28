@@ -593,6 +593,23 @@ def pairs(include_invalid=False):
                 d.update({"tier": "white", "basis": "", "cert_vacuum": 0,
                           "cert_reality": 0, "cert_data": 0, "cert_mech": 0, "total": 0})
             rows.append(d)
+        # V8.3.4：好题工坊「有效变量对」并入 Codex 文献题录提炼的 172 对（独立表，不干扰 recompute_gaps）
+        try:
+            has_cdx = c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='codex_pairs'").fetchone()
+            if has_cdx:
+                for r in c.execute("SELECT * FROM codex_pairs ORDER BY id"):
+                    d = dict(r)
+                    rows.append({
+                        "id": d["id"], "label": "%s ↔ %s" % (d["x"], d["y"]),
+                        "var_a": d["x"], "var_b": d["y"],
+                        "cat": d["cat"], "primary_cat": d["cat_primary"] or d["cat"],
+                        "tier": d["tier"], "status": "active",
+                        "query_en": d["query_en"], "query_zh": d["query_zh"],
+                        "basis": d["basis"], "verified": 0,
+                        "total": int(d["hit_n"] or 0),
+                    })
+        except Exception:
+            pass
         return {"pairs": rows}
     finally:
         c.close()

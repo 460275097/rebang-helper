@@ -312,65 +312,148 @@ def _preset_pack_texts():
     return out
 
 
+_SIDE_CACHE = {"key": None, "data": None}
+
+
+def _lead_gram_index(texts):
+    """V8.3.6：给线索正文建 2–5 字字符 n-gram 倒排索引，让 178 个题目的
+    词频/命中统计从 O(题目×候选词×线索) 降到 O(索引构建 + 集合并)，
+    根治 /api/labv53/side 耗时 27 秒被代理 502 导致侧栏五分类置顶丢失的问题。"""
+    idx = {}
+    for i, tx in enumerate(texts):
+        n = len(tx)
+        if n < 2:
+            continue
+        seen = set()
+        for k in range(2, 6):
+            for p in range(n - k + 1):
+                g = tx[p:p + k]
+                if g in seen:
+                    continue
+                seen.add(g)
+                s = idx.get(g)
+                if s is None:
+                    idx[g] = {i}
+                else:
+                    s.add(i)
+    return idx
+
+
 def side():
-    """侧栏：五类目置顶（行为经济学第一），候选题按历史资料命中数排序。"""
+    """侧栏：五类目永远置顶（行为经济学第一），候选题按历史资料命中数排序。
+
+    V8.3.2：文献数改为 SQL 精确统计（五分类按 radar_items.cat，候选题按
+    topic_evidence 真实挂接），不再用 `_load_rows(..., 6000)` 截断后做关键词
+    模糊命中——上万条内置文献曾被 6000 上限截断，导致侧栏数字与文献流不符。
+    V8.3.6：倒排索引提速 + 结果短缓存，保证外网不 502、五分类永远置顶。
+    """
+    try:
+        stamp = "%s:%s" % (round(os.path.getmtime(_DB), 2) if os.path.exists(_DB) else "0",
+                           len(_preset_pack_texts()))
+    except Exception:
+        stamp = "0"
+    if _SIDE_CACHE["key"] == stamp and _SIDE_CACHE["data"] is not None:
+        return _SIDE_CACHE["data"]
     c = _conn()
     try:
         topics = []
         if _have(c, "topics"):
             topics = [dict(r) for r in c.execute("SELECT * FROM topics")]
         leads = _load_rows(c, "leads", 6000)
-        papers = _load_rows(c, "pair_evidence", 6000)
+        cat_lit, te_lit = {}, {}
         if _have(c, "radar_items"):
-            papers += _load_rows(c, "radar_items", 6000)
+            for r in c.execute("SELECT cat, COUNT(*) n FROM radar_items GROUP BY cat"):
+                cat_lit[str(r[0] or "")] = int(r[1] or 0)
+        if _have(c, "topic_evidence"):
+            for r in c.execute("SELECT topic_id, COUNT(*) n FROM topic_evidence "
+                               "WHERE source_table='radar_items' GROUP BY topic_id"):
+                te_lit[str(r[0] or "")] = int(r[1] or 0)
     finally:
         c.close()
     pack_texts = _preset_pack_texts()
-
-    direct = {}
-    pending = {}
-    for r in leads:
+    lead_norm = [_norm(" ".join(str(r.get(k) or "") for k in
+                                ("title", "title_human", "name", "summary", "abstract", "abstract_quote", "inds", "hits"))[:260])
+                 for r in leads]
+    pack_norm = [_norm(str(r.get("title") or "") + " " + str(r.get("summary") or "")[:12000])
+                 for r in pack_texts]
+    gram_idx = _lead_gram_index(lead_norm)
+    n_leads = max(1, len(lead_norm))
+    direct_idx, pending_idx = {}, {}
+    for i, r in enumerate(leads):
         tid = str(r.get("topic") or "")
-        direct[tid] = direct.get(tid, 0) + 1
+        direct_idx.setdefault(tid, set()).add(i)
         if not str(r.get("pool") or ""):
-            pending[tid] = pending.get(tid, 0) + 1
+            pending_idx.setdefault(tid, set()).add(i)
 
     out = []
     for t in topics:
         tid = str(t.get("id") or "")
+        builtin = int(t.get("builtin") or 0) == 1
         name = str(t.get("name") or t.get("title_human") or t.get("title") or tid)
+        if builtin:
+            # 与文献流五分类筛选口径完全一致
+            name = {"t1": "家庭金融与养老金融", "t2": "行为经济学与行为金融学",
+                    "t3": "养老金融、家庭养老储蓄", "t4": "住房财富、家庭跨期资产配置",
+                    "t5": "养老保障体系"}.get(tid, name)
         if not name or name == tid:
             continue
-        terms = _topic_terms(t, leads + papers + pack_texts)
-        # 直接归入 + 历史关键词命中（同一条不重复）
-        d = direct.get(tid, 0)
-        kw = kw_pending = 0
-        for r in leads:
-            if str(r.get("topic") or "") == tid:
+        explicit = {_norm(x) for x in _base_terms(t)}
+        scored = []
+        for x in dict.fromkeys(_base_terms(t) + _candidate_terms(t)):
+            k = _norm(x)
+            if len(k) < 2:
                 continue
-            if _hit_text(r, terms):
-                kw += 1
-                if not str(r.get("pool") or ""):
-                    kw_pending += 1
-        lit = sum(1 for r in papers if _hit_text(r, terms))
-        pack_hit = sum(1 for r in pack_texts if _hit_text(r, terms))
-        builtin = int(t.get("builtin") or 0) == 1
-        pinned = builtin
+            df = len(gram_idx.get(k, ()))
+            if not df:
+                # 显式词保留可追溯；自动词必须真实出现过
+                if k not in explicit:
+                    continue
+            elif k not in explicit and (len(k) < 3 or df > max(4, n_leads * 0.30)):
+                continue
+            scored.append((df * (1 + 0.35 * min(len(k), 8)), x))
+        scored.sort(key=lambda z: (-z[0], -len(z[1])))
+        terms, term_keys = [], []
+        for _, x in scored:
+            k = _norm(x)
+            if any(k in ck for ck in term_keys):
+                continue
+            terms.append(x)
+            term_keys.append(k)
+            if len(terms) >= 10:
+                break
+        if not terms:
+            terms = _topic_terms(t, None)
+            term_keys = [_norm(x) for x in terms]
+        # 直接归入 + 历史关键词命中（同一条不重复），用倒排集合并
+        dset = direct_idx.get(tid, set())
+        hit = set()
+        for k in term_keys:
+            if not k:
+                continue
+            hit |= gram_idx.get(k, set())
+        kw = len(hit - dset)
+        kw_pending = len((hit - dset) - pending_idx.get(tid, set()))
+        d = len(dset)
+        lit = cat_lit.get(name, 0) if builtin else te_lit.get(tid, 0)
+        pack_hit = sum(1 for tx in pack_norm if any(k and k in tx for k in term_keys))
+        extra = d + kw + pack_hit     # 线索侧命中（正文小字 +N，不混进文献数）
         out.append({
-            "id": tid, "name": name, "builtin": builtin, "pinned": pinned,
-            "count": d + kw + lit + pack_hit, "direct": d, "keyword": kw,
+            "id": tid, "name": name, "builtin": builtin, "pinned": builtin,
+            "count": lit, "direct": d, "keyword": extra,
             "literature": lit, "pack_hit": pack_hit,
-            "pending": pending.get(tid, 0) + kw_pending,
-            "countSource": "直接归入 %d · 历史关键词命中 %d · 文献命中 %d · 素材包命中 %d" % (d, kw, lit, pack_hit),
+            "pending": len(pending_idx.get(tid, set())) + kw_pending,
+            "countSource": "文献 %d 篇 · 直接归入线索 %d · 历史关键词命中 %d · 素材包命中 %d" % (lit, d, kw, pack_hit),
             "terms": terms[:8],
         })
     # 行为经济学置顶；其余内建类目随后；候选题按（线索+文献）降序
     out.sort(key=lambda x: (0 if "行为经济学" in x["name"] else (1 if x["pinned"] else 2),
                             -(x["count"] + min(x["literature"], 99)), x["name"]))
     weekly = sorted(out, key=lambda x: (-x["pending"], -x["count"]))[:14]
-    return {"ok": True, "topics": out, "weekly": weekly,
-            "note": "计数=直接归入+历史关键词命中；文献命中另计，所有命中均保留原条文，不改用户归类。",
-            "at": now_s()}
+    res = {"ok": True, "topics": out, "weekly": weekly,
+           "note": "五分类文献数按 radar_items.cat 精确统计，候选题按 topic_evidence 真实挂接统计；线索命中另计。",
+           "at": now_s()}
+    _SIDE_CACHE["key"], _SIDE_CACHE["data"] = stamp, res
+    return res
 
 
 # ---------------------------------------------------------------- 预置 / 生成素材包
@@ -413,6 +496,42 @@ def packs():
 
 def pack_read(pid):
     pid = str(pid or "")
+    # V8.3.6：按题目实时装配的专用素材包（候选选题详情 ③ 素材包入口）
+    if pid.startswith("topic:"):
+        tid = pid[6:]
+        title = ""
+        try:
+            c = _conn()
+            try:
+                r = c.execute("SELECT title_human,title,name FROM topics WHERE id=?", (tid,)).fetchone()
+                if r:
+                    title = str(r["title_human"] or r["title"] or r["name"] or "")
+            finally:
+                c.close()
+        except Exception:
+            pass
+        if not title:
+            return {"ok": False, "error": "未找到该候选题的题名，无法装配专用素材包"}
+        safe = re.sub(r"[^\w\u4e00-\u9fff-]", "", title)[:28] or "选题"
+        base = os.path.join(_RES, "素材包")
+        # 同一题目复用最近一次已落盘的专用包，避免重复生成
+        if os.path.isdir(base):
+            hits = sorted((f for f in os.listdir(base)
+                           if f.startswith("素材包-" + safe + "-") and f.lower().endswith(".md")), reverse=True)
+            if hits:
+                p = os.path.join(base, hits[0])
+                try:
+                    md = open(p, encoding="utf-8", errors="ignore").read()
+                    return {"ok": True, "id": pid, "kind": "本题专用素材包", "name": hits[0],
+                            "title": title, "path": p, "md": md, "at": now_s()}
+                except Exception:
+                    pass
+        j = pack_generate({"id": tid, "title": title})
+        if not j.get("ok"):
+            return {"ok": False, "error": j.get("error") or "装配失败"}
+        return {"ok": True, "id": pid, "kind": "本题专用素材包",
+                "name": os.path.basename(j.get("path") or ("素材包-" + safe + ".md")),
+                "title": title, "path": j.get("path"), "md": j.get("md"), "at": now_s()}
     for root, kind in _pack_roots():
         if not os.path.isdir(root):
             continue
@@ -493,7 +612,7 @@ def pack_generate(body):
         leads = _load_rows(c, "leads", 4000)
         papers = _load_rows(c, "pair_evidence", 4000)
         if _have(c, "radar_items"):
-            papers += _load_rows(c, "radar_items", 4000)
+            papers += _load_rows(c, "radar_items", 30000)
         vars_rows = _load_rows(c, "vars_map", 1000)
         terms = _topic_terms(t, leads + papers + vars_rows)
         for r in leads:

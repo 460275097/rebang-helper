@@ -67,6 +67,50 @@ except Exception as _e:
     _LABV53 = None
     print("lab_v53 模块加载失败: %r" % (_e,))
 
+# V8.3.2：五分类详情 / 候选选题主区详情 / 近十年文献重算方向缺口
+try:
+    import lab_v54 as _LABV54
+except Exception as _e:
+    _LABV54 = None
+    print("lab_v54 模块加载失败: %r" % (_e,))
+
+# V8.3.6：周期速览 = 本期新到文献的初筛值班表（入库时间基准 / 本期新增 / 三档分层）
+try:
+    import lab_v55 as _LABV55
+except Exception as _e:
+    _LABV55 = None
+    print("lab_v55 模块加载失败: %r" % (_e,))
+
+# V8.3.3：国家哲学社会科学文献中心（NCPSSD）国内文献检索与 14 字段解析
+try:
+    import ncpssd as _NCPSSD
+except Exception as _e:
+    _NCPSSD = None
+    print("ncpssd 模块加载失败: %r" % (_e,))
+
+# V8.3.9：GitHub 商店独立一级分类（细分 100 榜单 + 系统/用途 16，每周提取一次）
+try:
+    import ghstore as _GHSTORE
+except Exception as _e:
+    _GHSTORE = None
+    print("ghstore 模块加载失败: %r" % (_e,))
+
+# V8.4.0：Hugging Face 模型独立一级分类（8 主要任务 × 按星标/按下载，每周提取一次）
+try:
+    import hfstore as _HFSTORE
+except Exception as _e:
+    _HFSTORE = None
+    print("hfstore 模块加载失败: %r" % (_e,))
+
+# V8.3.5：期刊 JCR / 中科院分区参考与「新提取」标识
+try:
+    import journal_meta as _JMETA
+    import new_marks as _NMARKS
+except Exception as _e:
+    _JMETA = None
+    _NMARKS = None
+    print("journal_meta / new_marks 模块加载失败: %r" % (_e,))
+
 # V8.1.37：国家自然科学基金委 kd.nsfc.cn 检索接入（五分类衍生词→基金/论文→缺口方向）——只增路由
 try:
     import nsfc as _NSFC
@@ -97,7 +141,11 @@ except Exception as _e:
     print("litmeta 模块加载失败: %r" % (_e,))
 
 APP_NAME = "热榜助手"
-APP_VER = "8.2.7"
+APP_VER = "8.4.2"
+# V8.2.9：跨端「已见指纹」同步中心——三端共享 radar_seen（DOI 主键），
+# 换设备不再重抓已抓过的文献。服务端(REBANG_SERVER=1)是中心，本身不做 pull/push。
+FP_SYNC_SERVER = os.environ.get("REBANG_FP_SERVER") or "https://rebang.nvd.de5.net"
+FP_SYNC_CODE = "2SURQEZFNL"
 PRESET_VER = "8.1.20"   # 内置源清单版本：变化时启动会把内置源的新地址/说明同步进用户已有配置（V8.1.20：删 AO3 同人 / Epic 喜加一 / 国务院文件，新智元换文章列表页——老配置自动迁移）
 AUTHOR = "七度"
 # 安装包下载页（云托管静态页，手机浏览器可直接下载 exe/apk）
@@ -131,6 +179,7 @@ def data_dir():
 CONFIG_PATH = os.path.join(data_dir(), "热榜助手配置.json")
 CACHE_PATH = os.path.join(data_dir(), "热榜缓存.json")
 LOG_PATH = os.path.join(data_dir(), "热榜助手.log")
+NEW_MARKS = _NMARKS.NewMarks(os.path.join(data_dir(), "new_seen.json")) if _NMARKS else None
 
 
 def log(msg):
@@ -397,10 +446,11 @@ def _rotate_log():
 # ---------------------------------------------------------------- 源清单
 
 def S(sid, name, url, parser="auto", sel=None, count=30, enabled=True, note="", search="",
-      cat="综合", alt=None):
+      cat="综合", alt=None, ghaxis="", ghgroup=""):
     return {"id": sid, "name": name, "url": url, "parser": parser, "sel": sel or {},
             "count": count, "enabled": enabled, "note": note, "search": search, "cat": cat,
-            "alt": [str(a).strip() for a in (alt or []) if str(a or "").strip()][:5]}
+            "alt": [str(a).strip() for a in (alt or []) if str(a or "").strip()][:5],
+            "ghaxis": ghaxis, "ghgroup": ghgroup}
 
 
 def split_cat(raw):
@@ -430,7 +480,7 @@ def join_cat(raw):
 # 分类：综合 / 财经 / 娱乐 / 科技 / 社区 / 小说（M8.2：国际新闻、币圈整类下线）
 # V8.1.2：「Agent」分类删除——4 个 Agent 竞技榜源并入「Skill榜」（用户 11-28 指定）
 CATS = ["综合", "财经", "娱乐", "科技", "社区", "小说", "资源",
-        "医学顶刊", "运动科学", "经济期刊", "开源", "推广", "科研基金"]
+        "医学顶刊", "运动科学", "经济期刊", "开源", "推广", "科研基金", "github商店", "huggingface"]
 
 CAT_MAX = 24          # V8.1.13：单个分类名最大长度（原 12 会截断「住房财富、家庭跨期资产配置」这类长名，改名看起来像没生效）
 CAT_MAXN = 60         # 最多分类数
@@ -2227,6 +2277,10 @@ if _BAKED_SOURCES_819:
 # V8.1.48：烘焙块会整体覆盖 CATS，必须在它之后补回「科研基金」分类（否则前端分类树里看不到）
 if "科研基金" not in CATS:
     CATS.append("科研基金")
+# V8.3.9 / V8.4.0：烘焙块之后补「github商店」「huggingface」独立一级分类
+for _c in ("github商店", "huggingface"):
+    if _c not in CATS:
+        CATS.append(_c)
 # V8.1.11：内置分类全集——_refresh_builtins 只在源分类全部属于此集合时才
 # 跟随内置清单更新；用户改名后的自定义分类不在此集合 → 永不被覆盖
 _BUILTIN_CAT_SET = frozenset(CATS)
@@ -2354,6 +2408,29 @@ _GH_EXTRA = [
 ]
 DEFAULT_SOURCES += _GH_EXTRA
 _SRC_BY_ID.update({s["id"]: s for s in _GH_EXTRA})
+# V8.3.3：用户点名删除的失败/告警源——放在所有 _EXTRA 追加之后统一过滤，
+# 确保烘焙清单、运动科学、科研基金、GitHub 扩展里的同 id 源全部移除。
+_REMOVED_SRC_833 = frozenset([
+    "econ_sci_yljr", "econ_sci_zfcf", "jr_cmjj", "zgty", "bsu", "sus_qk",
+    "fn_nhc_notice", "fn_onsgep_notice", "fn_mohrss_notice", "fn_shaanxi_kjt",
+    "ghr_gitstars", "dangdang", "nov_dangdang", "mwm",
+    "econ_las", "econ_nstl", "econ_kd", "econ_kd_re",
+    "ai_venturebeat", "agent_atease", "rss-lowendtalk",
+    # V8.3.7：用户点名删除的两本经济期刊
+    "jr_jeoa", "jr_popa",
+])
+_REMOVED_SRC = _REMOVED_SRC | _REMOVED_SRC_833
+DEFAULT_SOURCES = [s for s in DEFAULT_SOURCES if s.get("id") not in _REMOVED_SRC_833]
+# V8.3.5：删 Gitstar仓库榜（兼容旧配置残留）、补 16 本经济期刊源、加 JCR/中科院分区前缀、按分区排序
+if _JMETA:
+    DEFAULT_SOURCES = _JMETA.apply_sources(DEFAULT_SOURCES, _REMOVED_SRC)
+# V8.3.9：GitHub商店独立一级分类——轴A 100 细分榜单 + 轴B 系统8/用途8，放在所有源之后
+_GHSTORE_EXTRA = _GHSTORE.build_sources(S) if _GHSTORE else []
+DEFAULT_SOURCES += _GHSTORE_EXTRA
+# V8.4.0：Hugging Face 模型 16 源（8 主要分类 × 按星标/按下载）
+_HFSTORE_EXTRA = _HFSTORE.build_sources(S) if _HFSTORE else []
+DEFAULT_SOURCES += _HFSTORE_EXTRA
+_SRC_BY_ID = {s["id"]: s for s in DEFAULT_SOURCES}
 # M8.4：原来「抓不到但挂着」的那批源已被用户点名删除（见 REMOVED_SOURCES），
 # 清单清空；保留这个集合给以后需要强制停用的源用。
 _FORCE_OFF = frozenset()
@@ -2539,12 +2616,12 @@ DEFAULT_SETTINGS = {
     # ---------------- V8.1.0：科研线索库（AI 研究台） ----------------
     "labEnabled": True,              # 后台自动挖掘/生成简报
     "labBriefTime": "20:00",         # 每日科研简报生成时间（晚间推送）
-    "labPush": True,                 # 打开软件时提醒当日简报（低打扰，只一次）
+    "labPush": False,                # V8.4.2：三端仅 APK 默认开启启动提醒；EXE/网页默认不提醒
     "labPushEvery": 1,               # 推送频率：1=每天 / 2=隔天 / 3=每三天
     "labHarvest": True,              # V8.0.16：按词库核心词做定向检索（热榜源没有学术/政策内容时保底）
     "labHarvestN": 3,                # 每个词库每次检索几个核心词（1~4）
     "labJournals": True,             # V8.0.22：期刊库通道——经济期刊分类下的国内/国外期刊也进线索库
-    "labJournalEvery": 7,            # V8.0.24：期刊通道间隔（天）。期刊是慢流，周推比日推贴合
+    "labJournalEvery": 7,            # V8.0.24 / V8.3.2：期刊通道默认每周一次，不每日自动检索；0=仅使用者手动检索
     # ---- V8.0.24：文献卡数据源（Crossref / OpenAlex）----
     "litMailto": "",                 # 礼貌池邮箱；空则两家直接跳过并在界面提示
     "litCacheDays": 90,              # 缓存有效期（被引数允许陈旧）
@@ -3739,12 +3816,12 @@ PUBLIC_CATS = ["综合", "科技", "宏观政策", "财经", "小说", "经济�
                "天文", "前沿 AI", "环境生态刊", "公共卫生刊", "神经科学刊", "化学化工刊",
                "农林食品刊", "计算机理论刊", "法学与治理刊", "药学与药理刊", "心理学刊",
                "汽车产业", "历史深度", "创业", "学术刊", "城规刊", "能源", "Skill榜",
-               "优惠白嫖", "推广", "游戏", "资源", "生物", "运动科学", "医学顶刊", "材料科学刊", "科研基金"]
+               "优惠白嫖", "推广", "游戏", "资源", "生物", "运动科学", "医学顶刊", "材料科学刊", "科研基金", "github商店", "huggingface"]
 PUBLIC_HIDE_CATS = ["公共卫生刊", "神经科学刊", "化学化工刊", "农林食品刊", "计算机理论刊",
                     "法学与治理刊", "药学与药理刊", "环境生态刊"]
 PUBLIC_UNHIDE_CATS = ["前沿 AI", "天文", "生物", "心理学刊", "历史深度", "学术刊",
                       "汽车产业", "城规刊", "能源", "创业", "运动科学", "宏观政策",
-                      "Skill榜", "医学顶刊", "材料科学刊", "科研基金"]
+                      "Skill榜", "医学顶刊", "材料科学刊", "科研基金", "github商店", "huggingface"]
 PUBLIC_CFG_KEYS = ("cats", "hideCats", "unhideCats", "orderVer")
 
 
@@ -3944,6 +4021,9 @@ class Config:
             self._sync_gh_825()
             self.settings["_v825ghsync"] = 1
             self.save()
+        # V8.3.9：幂等补齐 GitHub商店 116 源 + 一级分类（不依赖一次性标记，老配置必补齐）
+        if self._sync_ghstore_839():
+            self.save()
         # M8.2：一次性摘掉「国际新闻」「币圈」两个分类（含隐藏清单里的记录）
         # 每次加载都无条件剔除（旧客户端保存设置时会把它们塞回来，所以不能只做一次）
         _c = strip_drop_cats(self.settings.get("cats"))
@@ -4099,7 +4179,7 @@ class Config:
         added = []
         for d in _SPORTS_EXTRA:
             sid = d.get("id")
-            if sid in have or sid in gone:
+            if sid in have or sid in gone or sid in _REMOVED_SRC_833:
                 continue
             self.sources.append(deep_copy(d))
             added.append(sid)
@@ -4115,7 +4195,7 @@ class Config:
         added = []
         for d in _FUND_EXTRA:
             sid = d.get("id")
-            if sid in have or sid in gone:
+            if sid in have or sid in gone or sid in _REMOVED_SRC_833:
                 continue
             self.sources.append(deep_copy(d))
             added.append(sid)
@@ -4133,12 +4213,57 @@ class Config:
         added = []
         for d in _GH_EXTRA:
             sid = d.get("id")
-            if sid in have or sid in gone:
+            if sid in have or sid in gone or sid in _REMOVED_SRC_833:
                 continue
             self.sources.append(deep_copy(d))
             added.append(sid)
         if added:
             log("V8.2.5 补齐 GitHub 开源榜 %d 个：%s" % (len(added), ",".join(added)))
+
+    def _sync_ghstore_839(self):
+        """V8.3.9 幂等补齐「github商店」一级分类（轴A 100 + 轴B 16 = 116 源）。
+        按 id 追加缺失项，不碰用户已有源的开关/顺序/条数；分类补进 cats/unhideCats。"""
+        gone = set(self.settings.get("srcDeleted") or [])
+        have = {s.get("id") for s in self.sources if isinstance(s, dict)}
+        added = []
+        changed = False
+        # V8.4.0：去掉「轴A·」「轴B·」前缀，同步迁移已存在客户端配置
+        for s in self.sources:
+            if not isinstance(s, dict):
+                continue
+            ax = str(s.get("ghaxis") or "")
+            if ax.startswith("轴A·"):
+                s["ghaxis"] = _GHSTORE.AXIS_A if _GHSTORE else "细分"
+                changed = True
+            elif ax.startswith("轴B·"):
+                s["ghaxis"] = _GHSTORE.AXIS_B if _GHSTORE else "系统/用途"
+                changed = True
+            nt = str(s.get("note") or "")
+            if "轴A·细分榜单" in nt:
+                s["note"] = nt.replace("轴A·细分榜单", "细分")
+                changed = True
+            elif "轴B·系统/用途" in nt:
+                s["note"] = nt.replace("轴B·系统/用途", "系统/用途")
+                changed = True
+        for d in list(_GHSTORE_EXTRA) + list(_HFSTORE_EXTRA):
+            sid = d.get("id")
+            if sid in have or sid in gone:
+                continue
+            self.sources.append(deep_copy(d))
+            added.append(sid)
+        cats = self.settings.get("cats")
+        unh = self.settings.get("unhideCats")
+        for c in ([_GHSTORE.CAT if _GHSTORE else "github商店"]
+                  + ([_HFSTORE.CAT] if _HFSTORE else [])):
+            if isinstance(cats, list) and c not in cats:
+                cats.append(c)
+                changed = True
+            if isinstance(unh, list) and c not in unh:
+                unh.append(c)
+                changed = True
+        if added:
+            log("V8.4.0 补齐 GitHub商店/HuggingFace 源 %d 个（每周更新一次）" % len(added))
+        return bool(added or changed)
 
     def _catfix_8110(self):
         """V8.1.10 一次性分类找回：把被污染成「综合」的源恢复成内置干净清单里的分类。
@@ -4324,7 +4449,7 @@ class Config:
                     s = dict(s)
                     s["cat"] = _ref["cat"]
             out.append({
-                "id": sid, "name": str(s.get("name") or "未命名")[:24],
+                "id": sid, "name": str(s.get("name") or "未命名")[:64],
                 "url": str(s["url"]).strip(), "parser": str(s.get("parser") or "auto"),
                 "sel": s.get("sel") or {},
                 # V8.1：校准元数据（校准地址/时间/样例哈希），随配置保存与云同步
@@ -4340,7 +4465,16 @@ class Config:
                 # V6.2：分类不再限定内置清单，用户可自定义任意分类
                 # V8.0.2：支持一个源多个分类（逗号分隔，最多 4 个）
                 "cat": join_cat(s.get("cat")),
+                # V8.3.5：期刊分区参考 / 适配方向 / Latest Articles 入口
+               "jcr": int(s.get("jcr") or 0), "cas": int(s.get("cas") or 0),
+               "fit": str(s.get("fit") or "")[:120], "brief": str(s.get("brief") or "")[:240],
+               "latest": str(s.get("latest") or "")[:400],
+               # V8.3.9：GitHub商店轴A/轴B层级标记（随配置保存与云同步）
+               "ghaxis": str(s.get("ghaxis") or "")[:40],
+               "ghgroup": str(s.get("ghgroup") or "")[:40],
             })
+        if _JMETA:
+            out = _JMETA.apply_sources(out, _REMOVED_SRC)
         return out
 
     @staticmethod
@@ -5865,6 +5999,20 @@ def p_gh_dev(url):
     return finish(out)
 
 
+def p_ghstore(url):
+    """V8.3.9：GitHub 商店（git.hiwiki.org）精简解析——仅 4 字段 title/url/desc/stars，按星标降序。"""
+    if not _GHSTORE:
+        raise RuntimeError("ghstore 模块未加载")
+    return _GHSTORE.parse(url)
+
+
+def p_hfstore(url):
+    """V8.4.0：Hugging Face 模型精简解析——标题/链接/中文简介 + likes 或 downloads 降序，无图片。"""
+    if not _HFSTORE:
+        raise RuntimeError("hfstore 模块未加载")
+    return _HFSTORE.parse(url)
+
+
 def p_gh_rank(url):
     """V8.2.5：第三方 GitHub 榜单通用解析器（Trendshift / GitHub Rankings /
     git-star-ranking 等）。从原始 HTML 正则抽 github.com/owner/repo（很多是 JS
@@ -5948,22 +6096,41 @@ def _crossref_throttle(min_gap=0.4):
         _CROSSREF_LAST[0] = time.time()
 
 
-def _radar_crossref_deep(issn, years=6, cap=300):
-    """V8.1.3（专修文档 二）：按刊按年整段拉近 N 年论文 —— 旧版 rows=20 只拿最新
-    20 条，54 本启用刊 39 本 0 条入库（SCOPE_TRUNCATED 实测确认）。
-    Crossref 支持 from-pub-date 过滤 + cursor 深分页：rows=100、节流串行，
-    单刊上限 cap 条（6 年 × ~8 篇/年 ≈ 50 条，cap 富余 6 倍防失控）。
-    返回 [{title,url,doi,pub,abstract}]，abstract 供变量对抽取的摘要通道。"""
+def _date_back(s, days):
+    """把 YYYY-MM-DD 回退 days 天（用于水位线重叠窗口，防回溯更新漏抓）。"""
+    try:
+        t = time.mktime(time.strptime(str(s)[:10], "%Y-%m-%d"))
+        return time.strftime("%Y-%m-%d", time.localtime(t - int(days) * 86400))
+    except Exception:
+        return str(s or "")
+
+
+def _radar_crossref_deep(issn, years=10, cap=0, seen=None, wm_sink=None):
+    """V8.2.9：按刊深抓近 N 年论文 + 【前置去重 + 增量水位线】。
+    - seen：radar_seen 已见指纹集合；命中的 DOI 解析后立即跳过（省打分/匹配/写库）。
+    - wm_sink：list，函数把本轮抓到的最新 deposited 日期写入，供外层落 radar_wm。
+    水位线：有 last_deposited 时加 from-deposit-date=水位-30天，只抓增量；
+    回退 30 天窗口兜住 Crossref 回溯更新，不漏新记录。首次无水位线仍全量翻 15 年。
+    仍翻页到无 next-cursor（提取完毕），cap<=0 不限条数；60 页仅死循环护栏。"""
     from_date = "%s-01-01" % (int(time.strftime("%Y")) - max(1, int(years)) + 1)
+    wm_date = ""
+    if wm_sink is not None and isinstance(wm_sink, dict):
+        wm_date = str(wm_sink.get("date") or "")
+    filters = ["from-pub-date:" + from_date]
+    if wm_date:
+        filters.append("from-deposit-date:" + _date_back(wm_date, 30))
     base = ("https://api.crossref.org/journals/" + str(issn) + "/works"
             "?rows=100&order=desc&sort=deposited"
-            "&select=title,DOI,published,published-online,issued,abstract"
-            "&filter=from-pub-date:" + from_date +
+            "&select=title,DOI,published,published-online,issued,abstract,deposited"
+            "&filter=" + ",".join(filters) +
             "&mailto=rebang-helper@outlook.com&cursor=")
     # 注：sort=published 与 cursor 深分页组合会返回 400（Crossref 限制），用 deposited
     cursor = "*"
     out, seen_doi = [], set()
-    for _page in range(4):   # V8.1.29：6→4 页（rows=100×4=400 已远超 cap=300），少 2 次慢请求提速
+    max_dep = wm_date
+    seen = seen or {}
+    max_pages = 60
+    for _page in range(max_pages):
         try:
             data = _crossref_json(base + urllib.parse.quote(cursor, safe=""))
         except Exception:
@@ -5981,6 +6148,19 @@ def _radar_crossref_deep(issn, years=6, cap=300):
             if re.match(r"(?i)^(back ?matter|front ?matter|issue information|correction|erratum)", title):
                 continue
             seen_doi.add(doi)
+            # 记录 deposited（水位线）——即使该条已见也推进水位，避免卡在旧日期反复抓
+            dep = ""
+            dp = (it.get("deposited") or {}).get("date-parts") or []
+            if dp and dp[0] and dp[0][0]:
+                seq = dp[0]
+                dep = "-".join("%04d" % seq[0] if i == 0 else "%02d" % int(x)
+                               for i, x in enumerate(seq[:3]) if x)
+            if dep > max_dep:
+                max_dep = dep
+            # 前置去重：已抓过的 DOI 直接跳过，不做打分/匹配/写库（省无用功）
+            fk = _fp_norm(doi, "https://doi.org/" + doi)
+            if fk in seen:
+                continue
             day = ""
             for kk in ("published", "published-online", "issued"):
                 parts = (it.get(kk) or {}).get("date-parts") or []
@@ -5993,10 +6173,12 @@ def _radar_crossref_deep(issn, years=6, cap=300):
                         "pub": day,
                         "abstract": re.sub(r"<[^>]+>", " ", str(it.get("abstract") or "")).strip()})
         nc = msg.get("next-cursor") or ""
-        if not items or not nc or len(out) >= cap:
+        if not items or not nc or (cap > 0 and len(out) >= cap):
             break
         cursor = nc
-        time.sleep(0.25)   # V8.1.29：0.5→0.25s
+        time.sleep(0.25)
+    if wm_sink is not None and isinstance(wm_sink, dict):
+        wm_sink["date"] = max_dep
     return out
 
 
@@ -6032,6 +6214,34 @@ def p_crossref(url):
         out.append(mk_item(title, "https://doi.org/" + doi, None, "", day))
     if not out:
         raise RuntimeError("Crossref 未返回论文条目")
+    return finish(out, sort_by_heat=False)
+
+
+def p_cambridge_listing(url):
+    """V8.3.5：Cambridge Core「Latest articles / FirstView」按最新发布日期取文章标题。
+    用于《Journal of Pension Economics & Finance》(jr_jpef) 等 Cambridge 刊。"""
+    base = "https://www.cambridge.org"
+    html = http_text(url, timeout=22)
+    if len(html) < 5000:
+        raise RuntimeError("Cambridge 页面内容过短")
+    out, seen = [], set()
+    pat = re.compile(r'<a[^>]+href="(/core/journals/[^"]+/article/[^"]+)"[^>]*>(.*?)</a>', re.S | re.I)
+    for m in pat.finditer(html):
+        t = re.sub(r"<[^>]+>", " ", m.group(2))
+        t = re.sub(r"\s+", " ", clean_text(t)).strip()
+        link = base + m.group(1)
+        if len(t) < 18 or link in seen:
+            continue
+        if re.match(r"(?i)^(front matter|back matter|issue information|editorial board|corrigendum)", t):
+            continue
+        seen.add(link)
+        it = mk_item(t, link, None, "", "", base)
+        if it:
+            out.append(it)
+        if len(out) >= 30:
+            break
+    if not out:
+        raise RuntimeError("Cambridge 未解析到文章条目")
     return finish(out, sort_by_heat=False)
 
 
@@ -8523,8 +8733,11 @@ def p_buzzing(url):
 
 PARSERS = {
     "baidu": p_baidu, "weibo": p_weibo, "bilibili": p_bilibili, "github": p_github,    "crossref": p_crossref, "pubmed": p_pubmed, "gitea": p_gitea,
+    "cambridge": p_cambridge_listing,   # V8.3.5：Cambridge Core Latest articles
     # V8.2.5：GitHub Trending 变体（开发者榜 / 第三方 GitHub 榜）
     "gh_dev": p_gh_dev, "gh_rank": p_gh_rank,
+    "ghstore": p_ghstore,   # V8.3.9：GitHub商店独立一级分类（每周提取一次）
+    "hfstore": p_hfstore,   # V8.4.0：Hugging Face 模型独立一级分类（每周提取一次）
     "skillhub": p_skillhub, "skillhub_top": p_skillhub, "deepseek_news": p_deepseek_news,
     "gh_releases": p_gh_releases, "gh_commits": p_gh_commits, "linkly_csv": p_linkly_csv,
     "skillssh": p_skillssh, "openskills": p_openskills, "devsly": p_devsly,
@@ -8773,6 +8986,30 @@ class Store:
 
 
 STORE = Store()
+# V8.3.5：首次启用「新.」标识时把当前已有缓存的期刊题目全部记为历史（firstSeen=0），
+# 避免升级瞬间把旧题全标成新；之后新抓到的题才带「新.」。
+if NEW_MARKS and not NEW_MARKS.state.get("seeded"):
+    try:
+        with STORE.lock:
+            for _sid, _d in list(STORE.data.items()):
+                _s = _SRC_BY_ID.get(_sid)
+                if _s and _JMETA and _JMETA.is_journal_src(_s):
+                    _its = _d.get("items") or []
+                    for _it in _its:
+                        NEW_MARKS.state["seen"].setdefault(_NMARKS.key_of(_sid, _it), 0)
+                    if _its:
+                        NEW_MARKS.state.setdefault("inited", {})[_sid] = True
+        NEW_MARKS.state["seeded"] = True
+        NEW_MARKS._dirty = True
+        NEW_MARKS.save()
+    except Exception as _e:
+        print("new_marks 初始化失败: %r" % (_e,))
+# V8.3.7：历史基线（firstSeen=0）重置为 7 天前，让「仅查看新提取到的文献」列出近 30 天已抓题目
+if NEW_MARKS:
+    try:
+        NEW_MARKS.reseed_recent(7)
+    except Exception as _e:
+        print("new_marks reseed 失败: %r" % (_e,))
 REFRESH_GAP = 150
 
 
@@ -9031,6 +9268,75 @@ def radar_titles_log(j, cat_id, items, pooled_flags=None, scores=None, langs=Non
                 _RT_QUEUE.extend(rows)
     except Exception:
         pass
+
+
+def _rt_load_seen_all():
+    """V8.2.9：跨天去重——扫描题录缓存根目录下所有日期目录的 jsonl，汇总已落盘 url。
+    只在目录内容变化时重载（用目录 mtime 粗判），避免每次抓取全量扫盘。"""
+    root = radar_titles_dir()
+    try:
+        stamps = 0
+        for dn in os.listdir(root):
+            dp = os.path.join(root, dn)
+            if os.path.isdir(dp):
+                stamps += int(os.path.getmtime(dp))
+    except Exception:
+        stamps = 0
+    if _RT_SEEN.get("all_stamp") == stamps and _RT_SEEN.get("all_dir") == root:
+        return _RT_SEEN.get("all_urls") or set()
+    urls = set()
+    try:
+        for dn in os.listdir(root):
+            dp = os.path.join(root, dn)
+            if not os.path.isdir(dp):
+                continue
+            for fn in os.listdir(dp):
+                if not fn.endswith(".jsonl"):
+                    continue
+                with open(os.path.join(dp, fn), "r", encoding="utf-8") as f:
+                    for line in f:
+                        try:
+                            u = json.loads(line).get("url")
+                            if u:
+                                urls.add(u)
+                        except Exception:
+                            pass
+    except Exception:
+        pass
+    _RT_SEEN["all_stamp"], _RT_SEEN["all_dir"], _RT_SEEN["all_urls"] = stamps, root, urls
+    return urls
+
+
+def _rt_write_rows_direct(rows):
+    """V8.2.9：题录直接落盘 + 【跨天去重】（扫描所有历史日期目录的 url，不只当天）。
+    rows 每项为 14 元组：(day, ts, jid, jname, cat, title, url, doi, pub, pooled, score, lang, themes, detail)。"""
+    if not rows:
+        return
+    try:
+        root = radar_titles_dir()
+        seen = _rt_load_seen_all()      # V8.2.9：跨天已见 url
+        by_file = {}
+        for row in rows:
+            (day, ts, jid, jname, cat, title, url, doi, pub, pooled, sc, lg, th) = row[:13]
+            if url and url in seen:
+                continue
+            if url:
+                seen.add(url)
+            detail = row[13] if len(row) > 13 and isinstance(row[13], dict) else {}
+            rec = {"ts": ts, "jid": jid, "jname": jname, "cat": cat,
+                   "title": title, "url": url, "doi": doi, "pub": pub,
+                   "pooled": pooled, "score": sc, "lang": lg, "themes": th,
+                   "abstract": str(detail.get("abstract") or "")[:1500]}
+            line = json.dumps(rec, ensure_ascii=False)
+            by_file.setdefault((day, "_all"), []).append(line)
+            by_file.setdefault((day, _rt_safe_name(jname)), []).append(line)
+        for (day, fn), lines in by_file.items():
+            d = os.path.join(root, day)
+            os.makedirs(d, exist_ok=True)
+            with open(os.path.join(d, fn + ".jsonl"), "a", encoding="utf-8") as f:
+                f.write("\n".join(lines) + "\n")
+    except Exception as e:
+        log("期刊题录直接落盘失败: %r" % (e,))
 
 
 def radar_titles_ensure_readme():
@@ -10927,13 +11233,16 @@ def _lab_sciengine_rows(terms=None):
 
 
 def _lab_journal_due():
-    """V8.0.24：期刊是慢流，按周推更贴合（日推只会天天看到同一批新刊目录）。
-    labJournalEvery=7 表示每 7 天跑一次；=1 退回每天。"""
+    """V8.0.24 / V8.3.2：期刊是慢流，默认每周自动一次，不每日检索；
+    日常以使用者自行检索为主。labJournalEvery=7 每周；=0 仅手动；=1 每天。"""
     try:
-        every = int(CFG.settings.get("labJournalEvery") or 7)
+        raw = CFG.settings.get("labJournalEvery", 7)
+        every = 7 if raw is None else int(raw)
     except Exception:
         every = 7
-    if every <= 1:
+    if every <= 0:
+        return False
+    if every == 1:
         return True
     last = str(_lab_meta_get("last_journal_day", "") or "")[:10]
     if not last:
@@ -10953,7 +11262,9 @@ def _lab_journal_rows(per=8, max_journals=60, ttl=None, force=False):
     now = time.time()
     if ttl is None:
         try:
-            ttl = max(3600, int(CFG.settings.get("labJournalEvery") or 7) * 86400)
+            _ev = CFG.settings.get("labJournalEvery", 7)
+            _ev = 7 if _ev is None else int(_ev)
+            ttl = (max(3600, _ev * 86400) if _ev > 0 else 10 ** 9)
         except Exception:
             ttl = 7 * 86400
     if not force and _LAB_JR_CACHE["rows"] and now - _LAB_JR_CACHE["ts"] < ttl:
@@ -12553,6 +12864,15 @@ def _words(s):
     return [w.strip() for w in re.split(r"[、,，;；\n]+", str(s or "")) if w.strip()]
 
 
+# V8.2.8：长期返回 EMPTY 的失败期刊，抓取时一律跳过（默认配置 + 加载迁移共用）。
+# 财贸经济=ajcass2 当期目录为空；8×SciEngine=站点检索接口失效返回空。
+_RADAR_DISABLED_JIDS = {
+    "cmjj", "js_econ_sci_jr", "js_econ_sci_jj", "js_econ_sci_sy",
+    "js_econ_sci_jtjj", "js_econ_sci_xwjj", "js_econ_sci_yljr",
+    "js_econ_sci_zfcf", "js_econ_sci_ylbz",
+}
+
+
 def _radar_default_cfg():
     now = time.strftime("%Y-%m-%d %H:%M:%S")
     themes = []
@@ -12565,10 +12885,12 @@ def _radar_default_cfg():
         journals.append({"id": jid, "name": name, "tier": tier,
                          "tierW": _RADAR_TIER_W.get(tier, 0.6), "lang": lang,
                          "issn": issn, "url": url, "feed": [feed[0], feed[1]],
-                         "note": why, "enabled": feed[0] != "none",
+                         "note": why, "enabled": feed[0] != "none" and jid not in _RADAR_DISABLED_JIDS,
                          "extra_core": [], "threshold": None, "cats": ["rc_fam"]})
     for _j in _radar_extra_journals():
         _j["cats"] = ["rc_fam"]
+        if _j.get("id") in _RADAR_DISABLED_JIDS:
+            _j["enabled"] = False
         journals.append(_j)
     cat = {
         "id": "rc_fam", "name": "家庭金融与养老金融", "nameEn": "Household Finance & Pensions",
@@ -12641,6 +12963,20 @@ def _radar_load():
             pass
     cfg.setdefault("scoring", {"core": 10, "ext": 4, "soft": -6, "thr": 6, "thrEn": 8})
     cfg.setdefault("versions", [])
+    # V8.2.8：移除 9 个长期 EMPTY 的失败期刊（财贸经济 ajcass2 当期目录为空；
+    # 8 个 SciEngine 检索词站点检索接口已失效返回空）。设 enabled=False 而非物理删除，
+    # 避免被上面的 seed 补齐逻辑复活，也不破坏主程序「经济期刊」新闻源分类。
+    _changed = False
+    for _j in (cfg.get("journals") or []):
+        if str(_j.get("id") or "") in _RADAR_DISABLED_JIDS and _j.get("enabled", True):
+            _j["enabled"] = False
+            _j["disabledReason"] = "V8.2.8 移除：抓取长期返回空（EMPTY），适配器失效"
+            _changed = True
+    if _changed:
+        try:
+            _radar_write(cfg)
+        except Exception:
+            pass
     return cfg
 
 
@@ -12998,6 +13334,7 @@ def _vp_check(x, y, lang, title="", src="title"):
 
 
 _VP_DROPS = {}          # V8.1.3：抽取丢弃归因计数 {R1_EMPTY: n, ...}，radar_fetch 每轮 reset
+_VP_DROPS_LK = threading.Lock()   # V8.2.8：并行匹配时多线程累加，加锁防竞态
 
 
 def _vp_drop_count(why):
@@ -13008,7 +13345,8 @@ def _vp_drop_count(why):
         key = "R2_SOFT(保留)"
     else:
         key = why.split("_")[0] if "_" in why else why
-    _VP_DROPS[key] = _VP_DROPS.get(key, 0) + 1
+    with _VP_DROPS_LK:
+        _VP_DROPS[key] = _VP_DROPS.get(key, 0) + 1
 
 
 def _canon_add(alias, canon):
@@ -13460,9 +13798,171 @@ def _radar_init():
                 c.execute(_sql)
             except Exception:
                 pass
+        # ---- V8.2.9：跨端共享「已见指纹库」+ 每刊增量水位线 ----
+        # radar_seen：DOI 主键，一条文献全库唯一；pooled=是否曾入池，cats=曾归入的专题集合。
+        # 作用：①抓取前认出已抓过的 DOI 直接跳过（省下载/打分/匹配）；②题录缓存跨天去重；
+        # ③入池判重的权威源（同 DOI 同 cat 唯一，跨 cat 允许一稿多专题）。
+        try:
+            c.execute("""CREATE TABLE IF NOT EXISTS radar_seen(
+                doi TEXT PRIMARY KEY, title TEXT, url TEXT, pooled INT DEFAULT 0,
+                cats TEXT DEFAULT '', score INT DEFAULT 0, pub TEXT DEFAULT '',
+                first_seen TEXT, last_seen TEXT, src TEXT DEFAULT '')""")
+            c.execute("CREATE INDEX IF NOT EXISTS idx_seen_last ON radar_seen(last_seen)")
+        except Exception:
+            pass
+        # radar_wm：每刊水位线。last_deposited=上次抓到的最新 Crossref deposited 日期，
+        # 下轮 from-deposit-date 从此日期回退几天抓增量，避免全量重翻 15 年。
+        try:
+            c.execute("""CREATE TABLE IF NOT EXISTS radar_wm(
+                jid TEXT PRIMARY KEY, last_deposited TEXT, last_pub TEXT,
+                last_run TEXT, n_seen INT DEFAULT 0)""")
+        except Exception:
+            pass
         c.commit()
     finally:
         c.close()
+
+
+def _fp_norm(doi, url=""):
+    """V8.2.9：文献指纹——DOI 优先（小写去前缀），无 DOI 回退 url 的 md5。
+    返回 ('doi', 值) 或 ('url', 值)；调用方用它拼 radar_seen 的 doi 主键。"""
+    d = str(doi or "").strip().lower()
+    if d.startswith("https://doi.org/"):
+        d = d[len("https://doi.org/"):]
+    if d.startswith("doi:"):
+        d = d[4:]
+    if d:
+        return "doi:" + d
+    u = str(url or "").strip()
+    return "url:" + hashlib.md5(u.encode("utf-8")).hexdigest()[:24] if u else ""
+
+
+def _radar_seen_load():
+    """加载全库已见指纹 {doi_key: (pooled, cats)}，抓取前一次读入内存供 O(1) 查重。"""
+    out = {}
+    try:
+        c = _lab_conn()
+        for doi, pooled, cats in c.execute("SELECT doi,pooled,cats FROM radar_seen"):
+            out[doi] = (int(pooled or 0), str(cats or ""))
+        c.close()
+    except Exception:
+        pass
+    return out
+
+
+def _radar_seen_upsert(rows):
+    """把新指纹写入 radar_seen（本地权威）。rows: [(doi,title,url,pooled,cats,score,pub,src),...]
+    冲突时 pooled/cats 取并集（一稿多专题），last_seen 更新。"""
+    if not rows:
+        return
+    try:
+        c = _lab_conn()
+        now = time.strftime("%Y-%m-%d %H:%M:%S")
+        for doi, title, url, pooled, cats, score, pub, src in rows:
+            old = c.execute("SELECT pooled,cats FROM radar_seen WHERE doi=?", (doi,)).fetchone()
+            if old:
+                _p = int(old[0] or 0) | int(pooled or 0)
+                _cs = set(filter(None, str(old[1] or "").split(","))) | set(filter(None, str(cats or "").split(",")))
+                c.execute("UPDATE radar_seen SET pooled=?,cats=?,last_seen=?,score=MAX(score,?) WHERE doi=?",
+                          (_p, ",".join(sorted(_cs)), now, int(score or 0), doi))
+            else:
+                c.execute("INSERT INTO radar_seen(doi,title,url,pooled,cats,score,pub,first_seen,last_seen,src) "
+                          "VALUES(?,?,?,?,?,?,?,?,?,?)",
+                          (doi, str(title or "")[:200], str(url or ""), int(pooled or 0), str(cats or ""),
+                           int(score or 0), str(pub or ""), now, now, str(src or "")))
+        c.commit()
+        c.close()
+    except Exception as e:
+        log("radar_seen 写入失败: %r" % (e,))
+
+
+def _radar_wm_get(jid):
+    """读某刊水位线（上次抓到的最新 deposited 日期）。"""
+    try:
+        c = _lab_conn()
+        r = c.execute("SELECT last_deposited FROM radar_wm WHERE jid=?", (jid,)).fetchone()
+        c.close()
+        return str(r[0] or "") if r else ""
+    except Exception:
+        return ""
+
+
+def _radar_wm_set(jid, deposited, n_seen):
+    try:
+        c = _lab_conn()
+        c.execute("INSERT OR REPLACE INTO radar_wm(jid,last_deposited,last_run,n_seen) VALUES(?,?,?,?)",
+                  (jid, str(deposited or ""), time.strftime("%Y-%m-%d %H:%M:%S"), int(n_seen or 0)))
+        c.commit()
+        c.close()
+    except Exception:
+        pass
+
+
+def _radar_fp_sync_pull():
+    """V8.2.9：客户端从中心服务器拉取已见指纹，合并进本地 radar_seen。
+    服务端(REBANG_SERVER=1)是中心，跳过。失败静默，不影响抓取。"""
+    if os.environ.get("REBANG_SERVER"):
+        return 0
+    try:
+        url = FP_SYNC_SERVER + "/api/radar/fp/pull?sharecode=" + FP_SYNC_CODE
+        req = urllib.request.Request(url, headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            data = json.loads(r.read().decode("utf-8") or "{}")
+        fps = data.get("fps") or []
+        if not fps:
+            return 0
+        c = _lab_conn()
+        now = time.strftime("%Y-%m-%d %H:%M:%S")
+        n = 0
+        for row in fps:
+            doi = str(row[0] or "")
+            if not doi:
+                continue
+            old = c.execute("SELECT pooled,cats FROM radar_seen WHERE doi=?", (doi,)).fetchone()
+            if old:
+                _p = int(old[0] or 0) | int(row[2] or 0)
+                _cs = set(filter(None, str(old[1] or "").split(","))) | set(filter(None, str(row[3] or "").split(",")))
+                c.execute("UPDATE radar_seen SET pooled=?,cats=?,last_seen=? WHERE doi=?", (_p, ",".join(sorted(_cs)), now, doi))
+            else:
+                c.execute("INSERT INTO radar_seen(doi,title,pooled,cats,score,pub,first_seen,last_seen,src) "
+                          "VALUES(?,?,?,?,?,?,?,?,?)",
+                          (doi, str(row[1] or "")[:200], int(row[2] or 0), str(row[3] or ""),
+                           int(row[4] or 0), str(row[5] or ""), now, now, "sync"))
+                n += 1
+        c.commit()
+        c.close()
+        return n
+    except Exception:
+        return 0
+
+
+def _radar_fp_sync_push():
+    """V8.2.9：客户端把本地新指纹推给中心服务器（幂等 upsert）。服务端跳过。"""
+    if os.environ.get("REBANG_SERVER"):
+        return 0
+    try:
+        c = _lab_conn()
+        # 只推本地新增（src != 'sync'），避免把刚拉下来的又推回去
+        rows = c.execute("SELECT doi,title,pooled,cats,score,pub FROM radar_seen "
+                         "WHERE src!='sync' OR src IS NULL LIMIT 50000").fetchall()
+        c.close()
+        if not rows:
+            return 0
+        fps = [[r[0], r[1], r[2], r[3], r[4], r[5]] for r in rows]
+        body = json.dumps({"fps": fps, "sharecode": FP_SYNC_CODE}).encode("utf-8")
+        req = urllib.request.Request(FP_SYNC_SERVER + "/api/radar/fp/push", data=body,
+                                     headers={"Content-Type": "application/json", "User-Agent": UA}, method="POST")
+        with urllib.request.urlopen(req, timeout=30) as r:
+            out = json.loads(r.read().decode("utf-8") or "{}")
+        # 推成功后把本地标记为已同步，避免每轮重复推全量
+        if out.get("ok"):
+            c = _lab_conn()
+            c.execute("UPDATE radar_seen SET src='sync' WHERE src!='sync' OR src IS NULL")
+            c.commit()
+            c.close()
+        return len(fps)
+    except Exception:
+        return 0
 
 
 def _radar_src_feed(sid, limit=20):
@@ -13481,17 +13981,16 @@ def _radar_src_feed(sid, limit=20):
     return out
 
 
-def _radar_feed(j, limit=20, years=6):
+def _radar_feed(j, limit=20, years=10, seen=None, wm_sink=None):
     """按期刊 feed 形态取最新文章 → [{title,url,pub,doi,abstract?}]
-    V8.1.3：crossref 走深抓（from-pub-date 近 years 年 + cursor 深分页），
-    其余清单型源维持最新一批（体检条会如实显示覆盖刊数）。"""
+    V8.2.9：crossref 深抓带 seen（前置去重）+ wm_sink（水位线回写），其余源不变。"""
     kind, arg = (j.get("feed") or ["none", ""])[0], (j.get("feed") or ["none", ""])[1]
     if kind == "none":
         return []
     if kind == "src":
         items = _radar_src_feed(arg, limit)
     elif kind == "crossref":
-        items = _radar_crossref_deep(arg, years=years)   # V8.1.3：深抓，不看 limit
+        items = _radar_crossref_deep(arg, years=years, seen=seen, wm_sink=wm_sink)   # V8.2.9：前置去重+水位线
         if not items:                                    # 深抓失败退回「最新 20 条」
             u = CROSSREF_API % arg
             items = p_crossref(u)
@@ -13552,7 +14051,11 @@ def radar_fetch(cid="", limit=25, jids=None):
     if cid:
         cats = [c for c in cats if c.get("id") == cid]
     if not cats:
+        if _LABV55:
+            _LABV55.set_status("error", "没有启用的雷达分类")
         return {"ok": False, "error": "没有启用的雷达分类", "code": "NO_CAT"}
+    if _LABV55:
+        _LABV55.set_status("running", "抓取最新期刊中…")
     jobs = []
     only = set(str(x) for x in (jids or []) if str(x).strip())
     for j in cfg.get("journals") or []:
@@ -13564,12 +14067,20 @@ def radar_fetch(cid="", limit=25, jids=None):
             continue
         jobs.append(j)
     if not jobs:
-        return {"ok": False, "error": ("指定的期刊已不存在或已停用" if only else "这个分类下还没有启用的期刊源（去「期刊源」勾选）"),
-                "code": "NO_JOURNALS"}
+        _msg = ("指定的期刊已不存在或已停用" if only else "这个分类下还没有启用的期刊源（去「期刊源」勾选）")
+        if _LABV55:
+            _LABV55.set_status("error", _msg)
+        return {"ok": False, "error": _msg, "code": "NO_JOURNALS"}
     _radar_init()
-    years = 6
+    # V8.2.9：跨端同步——先从中心服务器拉取已见指纹合并进本地，再加载全库 seen 供前置去重。
+    # 服务端(REBANG_SERVER)是中心，pull 内部直接跳过；失败静默不影响抓取。
+    _pull_n = _radar_fp_sync_pull()
+    _seen = _radar_seen_load()          # {doi_key: (pooled, cats)}
+    _wm_by_jid = {j["id"]: _radar_wm_get(j["id"]) for j in jobs}
+    _wm_sinks = {}                       # jid -> {"date": 本轮最新 deposited}，写库阶段落盘
+    years = 10
     try:
-        years = max(2, min(10, int(cfg.get("radarYears") or 6)))   # 专修文档：可配 5–10，默认 6
+        years = max(2, min(15, int(cfg.get("radarYears") or 10)))   # V8.2.8：可配 5–15，默认 10
     except Exception:
         pass
     results, added, scanned = [], 0, 0
@@ -13580,130 +14091,233 @@ def radar_fetch(cid="", limit=25, jids=None):
     _total = len(jobs)
     _report_fetch_progress(0, _total)
 
-    def work(j):
-        try:
-            items = _radar_feed(j, limit, years)
-            if not items:
-                return j, [], "该源本次没有返回可用条目（适配器可能已失效）"
-            return j, items, ""
-        except Exception as e:
-            return j, [], str(e)[:90]
-        finally:
-            with _PROGRESS_LK:
-                _done[0] += 1
-                _report_fetch_progress(_done[0], _total)
-
+    # ================= V8.2.8 流水线：抓取(producer) → 并行匹配 → 单写者批量落库 =================
+    # 抓取阶段保留快慢道分离（网络IO、易429的源慢走），匹配阶段用线程池并行（纯CPU正则），
+    # 写库阶段单线程 executemany 批量提交（SQLite 单写者），题录缓存直接落盘（子进程内）。
     from concurrent.futures import ThreadPoolExecutor, wait
-    # V8.1.3：慢道/快道分离——crossref / ajcass2 这类共享 API 的刊并发一高就 429/SSL 掐断
-    # （实测 44/54 本刊 lastErr 全是这两类），单独 2 线程慢走；站点清单类保持 6 线程。
+    from threading import Thread as _Thread
+    from queue import Queue as _Queue
+
     slow_kinds = {"crossref", "ajcass2"}
     slow = [j for j in jobs if (j.get("feed") or ["none"])[0] in slow_kinds]
     fast = [j for j in jobs if (j.get("feed") or ["none"])[0] not in slow_kinds]
 
-    def run_lane(lane, workers, timeout):
+    # 共享计数（加锁）
+    _stat_lk = threading.Lock()
+    scan_n = [0]
+    tried_n = [0]
+    kept_n = [0]
+
+    # 匹配 worker：纯 CPU 正则打分 + 三元组抽取，不碰数据库
+    def match_items(j, items):
+        cat = _radar_cat(cfg, (j.get("cats") or ["rc_fam"])[0])
+        now = time.strftime("%Y-%m-%d %H:%M:%S")
+        rows = []          # 待写 radar_items
+        rt_rows = []       # 全量题录缓存（含未入池）
+        seen_rows = []     # V8.2.9：待写 radar_seen 指纹（含未入池）
+        _tried = _kept = 0
+        for it in items:
+            r = _radar_match(it["title"], cfg, cat["id"], j,
+                             abstract=it.get("abstract") or "")
+            rt_rows.append((bool(r.get("pass")), r.get("score"), r.get("lang") or "", r.get("theme") or ""))
+            # V8.2.9：每条（含未入池）都登记已见指纹，供跨端/跨天去重。
+            fk = _fp_norm(it.get("doi"), it.get("url"))
+            if fk:
+                seen_rows.append((fk, it.get("title", ""), it.get("url", ""),
+                                  1 if r.get("pass") else 0, cat["id"], r.get("score", 0),
+                                  it.get("pub", ""), j["id"]))
+            if not r["pass"]:
+                continue
+            # V8.2.9：入池键 = md5(DOI指纹|专题)，同 DOI 同 cat 唯一，跨 cat 允许一稿多专题。
+            # 无 DOI 用 url 兜底（指纹已含 url: 前缀），保证旧行为不退化。
+            _key = (fk or ("url:" + hashlib.md5(it["url"].encode("utf-8")).hexdigest()[:24]))
+            rid = hashlib.md5((_key + "|" + cat["id"]).encode("utf-8")).hexdigest()[:16]
+            t3 = r.get("triple") or {}
+            if (t3.get("var") or "").strip() or (t3.get("why") or "").strip():
+                _tried += 1
+            if (t3.get("var") or "").strip():
+                _kept += 1
+            ins_score = r["score"]
+            if not (t3.get("var") or "").strip():
+                ins_score = min(ins_score, 6)
+            elif str(t3.get("why") or "").startswith("R2_SOFT"):
+                ins_score = max(1, round(ins_score * 0.9))
+            rows.append((
+                rid, cat["id"], j["id"], j["name"], j.get("tier", ""), r["lang"],
+                it["title"], it["url"], it["doi"], it["pub"], ins_score,
+                json.dumps([r.get("theme")], ensure_ascii=False),
+                json.dumps(r.get("hits") or [], ensure_ascii=False),
+                t3.get("var", ""), t3.get("evidence", ""), t3.get("method", ""),
+                t3.get("context", ""), now, t3.get("vtype", ""),
+                (it.get("abstract") or "")[:1500]))
+        return j, cat["id"], rows, rt_rows, _tried, _kept, seen_rows
+
+    # 写库队列：匹配完一本就投递，单写者消费
+    _write_q = _Queue()
+    _SENTINEL = object()
+    _items_by_jid = {}   # jid -> items，供写库阶段拼全量题录详情
+    _items_lk = threading.Lock()
+
+    def match_pool(lane, workers):
+        """并发匹配一批刊；每本匹配完立即把结果投进写库队列。"""
+        def do(j, items):
+            try:
+                res = match_items(j, items)
+                _write_q.put(res)
+            except Exception as e:
+                _write_q.put((j, "", [], [], 0, 0, [], "匹配失败: %s" % str(e)[:60]))
+        ex = ThreadPoolExecutor(max_workers=workers)
+        try:
+            futs = [ex.submit(do, j, items) for j, items in lane]
+            for f in futs:
+                f.result()
+        finally:
+            ex.shutdown(wait=True)
+
+    def fetch_lane(lane, workers, timeout):
+        """抓取一批刊（网络IO），每抓完一本立即交给匹配线程池；返回 (jid, err) 列表。"""
+        def work(j):
+            try:
+                _sink = {"date": _wm_by_jid.get(j["id"], "")}
+                _wm_sinks[j["id"]] = _sink
+                items = _radar_feed(j, limit, years, seen=_seen, wm_sink=_sink)
+                if not items:
+                    return j, [], "该源本次没有返回可用条目（适配器可能已失效）"
+                return j, items, ""
+            except Exception as e:
+                return j, [], str(e)[:90]
+            finally:
+                with _PROGRESS_LK:
+                    _done[0] += 1
+                    _report_fetch_progress(_done[0], _total)
+
+        handed = []   # 已成功抓取并交给匹配的 (j, items)
         ex = ThreadPoolExecutor(max_workers=workers)
         try:
             futs = [(j, ex.submit(work, j)) for j in lane]
             wait([f for _, f in futs], timeout=timeout)
-            ordered = []
+            errs = []
             for j, f in futs:
                 if f.done():
                     try:
-                        ordered.append(f.result())
+                        _j, items, err = f.result()
                     except Exception as e:
-                        ordered.append((j, [], str(e)[:90]))
+                        _j, items, err = j, [], str(e)[:90]
                 else:
                     f.cancel()
-                    ordered.append((j, [], "TIMEOUT 抓取超时（该源响应慢，稍后可单独重试）"))
-            return ordered
+                    _j, items, err = j, [], "TIMEOUT 抓取超时（该源响应慢，稍后可单独重试）"
+                if err:
+                    errs.append((_j, err))
+                else:
+                    handed.append((_j, items))
+                    with _items_lk:
+                        _items_by_jid[_j["id"]] = items
+            return handed, errs
         finally:
             ex.shutdown(wait=False)
 
-    # V8.1.23：慢道/快道并行（之前串行 300+200=500s，前端 480s 轮询超时先到 →
-    # 明明抓完了却报 TIMEOUT，三端都「抓不到最新期刊」）。两道各跑各的线程池，
-    # 总耗时 = max(慢道, 快道) ≈ 慢道 300s，稳在 480s 内。慢道线程 2→3 提速。
-    from threading import Thread as _Thread
+    # 两道抓取并行跑；每道抓完把 handed 交给匹配线程池（流水线重叠）
     _lane_out = {}
+    _lane_errs = []
     _lanes = []
     if slow:
-        _lanes.append(("slow", lambda: run_lane(slow, 3, 420)))
+        _lanes.append(("slow", slow, 3, 420))
     if fast:
-        _lanes.append(("fast", lambda: run_lane(fast, 6, 200)))
+        _lanes.append(("fast", fast, 6, 200))
 
-    def _run(name, fn):
-        try:
-            _lane_out[name] = fn()
-        except Exception:
-            _lane_out[name] = []
+    def _run_lane(name, lane, workers, timeout):
+        handed, errs = fetch_lane(lane, workers, timeout)
+        _lane_out[name] = handed
+        _lane_errs.extend(errs)
+        if handed:
+            match_pool(handed, max(2, min(4, workers)))   # 匹配并发 2–4
 
-    _ths = [_Thread(target=_run, args=(n, f), daemon=True) for n, f in _lanes]
+    _ths = [_Thread(target=_run_lane, args=(n, l, w, t), daemon=True) for n, l, w, t in _lanes]
     for _t in _ths:
         _t.start()
     for _t in _ths:
         _t.join()
-    ordered = []
-    if slow:
-        ordered += _lane_out.get("slow") or []
-    if fast:
-        ordered += _lane_out.get("fast") or []
-    if True:
-        for j, items, err in ordered:
-            if err:
-                results.append({"jid": j["id"], "name": j["name"], "n": 0, "kept": 0,
-                                "err": err, "code": _fetch_err_code(err)})
-                continue
-            cat = _radar_cat(cfg, (j.get("cats") or ["rc_fam"])[0])
-            keep = 0
-            now = time.strftime("%Y-%m-%d %H:%M:%S")
-            # V8.1.6：全量题录缓存标记——不管入没入池，每条抓到的题都记录 pooled/score/lang/theme
-            _rt_pooled, _rt_scores, _rt_langs, _rt_themes = [], [], [], []
-            with _LAB_WLOCK:
-                c = _lab_conn()
-                try:
-                    for it in items:
-                        scanned += 1
-                        r = _radar_match(it["title"], cfg, cat["id"], j,
-                                         abstract=it.get("abstract") or "")
-                        # V8.1.6：缓存标记先记（含未入池的），与是否写 radar_items 无关
-                        _rt_pooled.append(bool(r.get("pass")))
-                        _rt_scores.append(r.get("score"))
-                        _rt_langs.append(r.get("lang") or "")
-                        _rt_themes.append(r.get("theme") or "")
-                        if not r["pass"]:
-                            continue
-                        rid = hashlib.md5((cat["id"] + "|" + it["url"]).encode("utf-8")).hexdigest()[:16]
-                        t3 = r.get("triple") or {}
-                        if (t3.get("var") or "").strip() or (t3.get("why") or "").strip():
-                            _pair_tried[0] += 1          # 参与过变量对抽取（成功或被规则拦下）
-                        if (t3.get("var") or "").strip():
-                            _pair_kept[0] += 1
-                        # V8.0.25 P1-4：三元组未抽到的条目仍可入库，但分数上限 6 分，
-                        # 不允许"抽不到还 10 分"（卡片会显示 2/3（缺方法））
-                        ins_score = r["score"]
-                        if not (t3.get("var") or "").strip():
-                            ins_score = min(ins_score, 6)
-                        elif str(t3.get("why") or "").startswith("R2_SOFT"):
-                            ins_score = max(1, round(ins_score * 0.9))   # V8.1.3：泛化词单侧 → 降权 0.9 保留
-                        cur = c.execute(
-                            "INSERT OR IGNORE INTO radar_items(id,cat,jid,journal,tier,lang,title,url,"
-                            "doi,pub,score,themes,hits,vpair,evidence,method,context,created,vtype,abstract) "
-                            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                            (rid, cat["id"], j["id"], j["name"], j.get("tier", ""), r["lang"],
-                             it["title"], it["url"], it["doi"], it["pub"], ins_score,
-                             json.dumps([r.get("theme")], ensure_ascii=False),
-                             json.dumps(r.get("hits") or [], ensure_ascii=False),
-                             t3.get("var", ""), t3.get("evidence", ""), t3.get("method", ""),
-                             t3.get("context", ""), now, t3.get("vtype", ""),
-                             (it.get("abstract") or "")[:1500]))
-                        if cur.rowcount:
-                            keep += 1
-                    c.commit()
-                finally:
-                    c.close()
-            added += keep
-            # V8.1.6：把本刊**全部**题录（含未入池）排入期刊题目缓存写盘队列
-            radar_titles_log(j, cat["id"], items, _rt_pooled, _rt_scores, _rt_langs, _rt_themes)
-            results.append({"jid": j["id"], "name": j["name"], "n": len(items), "kept": keep})
+    _write_q.put(_SENTINEL)
+
+    # 单写者：批量写 radar_items + 全量题录直接落盘
+    err_by_jid = {j["id"]: e for j, e in _lane_errs}
+    _INS_SQL = ("INSERT OR IGNORE INTO radar_items(id,cat,jid,journal,tier,lang,title,url,"
+                "doi,pub,score,themes,hits,vpair,evidence,method,context,created,vtype,abstract) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+    _keep_by_jid = {}
+    _now0 = time.strftime("%Y-%m-%d %H:%M:%S")
+    with _LAB_WLOCK:
+        c = _lab_conn()
+        try:
+            while True:
+                item = _write_q.get()
+                if item is _SENTINEL:
+                    break
+                j, cat_id, rows, rt_rows, _tried, _kept = item[:6]
+                seen_rows = item[6] if len(item) > 6 and isinstance(item[6], list) else []
+                err = item[7] if len(item) > 7 else ""
+                scanned += len(rt_rows)
+                tried_n[0] += _tried
+                kept_n[0] += _kept
+                _keep_by_jid[j["id"]] = _keep_by_jid.get(j["id"], 0) + (len(rows) if rows else 0)
+                if rows:
+                    c.executemany(_INS_SQL, rows)   # 批量写，一次 executemany
+                # V8.2.9：登记已见指纹到 radar_seen（含未入池），同连接同事务
+                for (fk, _title, _url, _pooled, _cat, _score, _pub, _src) in seen_rows:
+                    try:
+                        old = c.execute("SELECT pooled,cats FROM radar_seen WHERE doi=?", (fk,)).fetchone()
+                        if old:
+                            _p = int(old[0] or 0) | int(_pooled or 0)
+                            _cs = set(filter(None, str(old[1] or "").split(","))) | {_cat}
+                            c.execute("UPDATE radar_seen SET pooled=?,cats=?,last_seen=?,score=MAX(score,?) WHERE doi=?",
+                                      (_p, ",".join(sorted(_cs)), _now0, int(_score or 0), fk))
+                        else:
+                            c.execute("INSERT INTO radar_seen(doi,title,url,pooled,cats,score,pub,first_seen,last_seen,src) "
+                                      "VALUES(?,?,?,?,?,?,?,?,?,?)",
+                                      (fk, str(_title or "")[:200], str(_url or ""), int(_pooled or 0), _cat,
+                                       int(_score or 0), str(_pub or ""), _now0, _now0, _src))
+                        _seen[fk] = (int(_pooled or 0), _cat)   # 更新内存 seen，供本轮后续刊前置去重
+                    except Exception:
+                        pass
+                # V8.2.9：落本刊水位线（最新 deposited），下轮只抓增量
+                _sk = _wm_sinks.get(j["id"])
+                if _sk and _sk.get("date"):
+                    try:
+                        c.execute("INSERT OR REPLACE INTO radar_wm(jid,last_deposited,last_run,n_seen) VALUES(?,?,?,?)",
+                                  (j["id"], _sk["date"], _now0, len(rt_rows)))
+                    except Exception:
+                        pass
+                if err:
+                    err_by_jid[j["id"]] = err
+                # 全量题录（含未入池 + 详情）直接落盘
+                rt_full = []
+                _now = time.strftime("%Y-%m-%d %H:%M:%S")
+                _day = time.strftime("%Y-%m-%d")
+                for i, (pooled, sc, lg, th) in enumerate(rt_rows):
+                    it = _items_by_jid.get(j["id"], [])[i] if i < len(_items_by_jid.get(j["id"], [])) else {}
+                    rt_full.append((_day, _now, j["id"], j["name"], cat_id,
+                                    it.get("title", "")[:200], it.get("url", ""),
+                                    it.get("doi", ""), it.get("pub", ""),
+                                    pooled, sc, lg, th,
+                                    {"abstract": it.get("abstract", "")}))
+                _rt_write_rows_direct(rt_full)
+            c.commit()
+        finally:
+            c.close()
+    added = sum(_keep_by_jid.values())
+    _pair_tried[0], _pair_kept[0] = tried_n[0], kept_n[0]
+
+    # 汇总结果（按 jobs 原顺序，保证报告稳定）
+    for j in jobs:
+        jid = j["id"]
+        if jid in err_by_jid:
+            err = err_by_jid[jid]
+            results.append({"jid": jid, "name": j["name"], "n": 0, "kept": 0,
+                            "err": err, "code": _fetch_err_code(err)})
+        else:
+            n_items = len(_items_by_jid.get(jid, []))
+            results.append({"jid": jid, "name": j["name"], "n": n_items,
+                            "kept": _keep_by_jid.get(jid, 0)})
     cfg["lastFetch"] = time.strftime("%Y-%m-%d %H:%M:%S")
     # V8.1.3（专修文档 六）：抽取归因落盘 —— 每轮写「抽取N→通过M→丢弃K(R1–R6分布)」，
     # 通过率看得见，不再只有一句"已弃 6 条"
@@ -13734,8 +14348,17 @@ def radar_fetch(cid="", limit=25, jids=None):
         _radar_write(cfg)
     except Exception:
         pass
+    # V8.2.9：把本地新指纹推给中心服务器（三端共享已见，客户端生效，服务端跳过）
+    _push_n = _radar_fp_sync_push()
     ok_j = [x for x in results if not x.get("err")]
     err_j = [x for x in results if x.get("err")]
+    # V8.3.6 R10：周期速览抓取状态机——成功写 idle（允许算本期新增），全失败写 error（不得静默显示旧数据）
+    if _LABV55:
+        if ok_j:
+            _LABV55.set_status("idle", "")
+        else:
+            _LABV55.set_status("error", "本次抓取 %d 本刊全部失败：%s" % (
+                len(err_j), "；".join(str(x.get("err") or "")[:40] for x in err_j[:3])))
     # V8.0.26 [26]：报告卡按 code 分组 + 失败期刊 id 列表（供「只重试失败」）
     by_code = {}
     for x in err_j:
@@ -13744,6 +14367,7 @@ def radar_fetch(cid="", limit=25, jids=None):
             "okN": len(ok_j), "errN": len(err_j),
             "byCode": {k: len(v) for k, v in by_code.items()},
             "failedJids": [x.get("jid") for x in err_j],
+            "fpSync": {"pulled": _pull_n, "pushed": _push_n},
             "msg": "成功 %d 本 · 失败 %d 本 · %d 条入池" % (len(ok_j), len(err_j), added)}
 
 
@@ -13920,9 +14544,9 @@ def radar_stats():
                            "lastAdd": last_add, "noChange": no_change,
                            "delta": delta, "lastFetch": lf,
                            "lastExtract": cfg.get("lastExtract") or {},
-                           "years": max(2, min(10, int(cfg.get("radarYears") or 6)))
+                           "years": max(2, min(15, int(cfg.get("radarYears") or 10)))
                            if str(cfg.get("radarYears") or "").strip().isdigit()
-                           else (cfg.get("radarYears") or 6)}}
+                           else (cfg.get("radarYears") or 10)}}
     finally:
         c.close()
 
@@ -13939,9 +14563,9 @@ def radar_gap(cid="", days=None, fmt="", debug=False):
     _works_init()
     cfg = _radar_load()
     try:
-        years = max(2, min(10, int(cfg.get("radarYears") or 6)))
+        years = max(2, min(15, int(cfg.get("radarYears") or 10)))
     except Exception:
-        years = 6
+        years = 10
     if not days:
         days = years * 365
     pools_all = lab_pool_list()
@@ -15687,10 +16311,84 @@ def refresh_bg(sources, force=False):
     return len(todo)
 
 
+_STORE_WK_LK = {"github商店": threading.Lock(), "huggingface": threading.Lock()}
+_STORE_MOD = {"github商店": lambda: _GHSTORE, "huggingface": lambda: _HFSTORE}
+_STORE_FILE = {"github商店": "ghstore_weekly.json", "huggingface": "hfstore_weekly.json"}
+
+
+def _store_weekly_state(cat):
+    """独立商店分类每周提取的水位记录（落 data_dir，三端各自记录）。"""
+    try:
+        p = os.path.join(data_dir(), _STORE_FILE.get(cat, "ghstore_weekly.json"))
+        if os.path.isfile(p):
+            with open(p, encoding="utf-8") as f:
+                return json.load(f)
+    except Exception:
+        pass
+    return {}
+
+
+def _store_weekly_set(cat, n=0):
+    d = {"ts": time.time(), "at": time.strftime("%Y-%m-%d %H:%M:%S"), "sources": n}
+    try:
+        p = os.path.join(data_dir(), _STORE_FILE.get(cat, "ghstore_weekly.json"))
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False)
+    except Exception:
+        pass
+    return d
+
+
+def _store_weekly_refresh(cat, force=False):
+    """独立商店分类每周统一提取一次（其余定时循环不再碰它们）。"""
+    mod = _STORE_MOD.get(cat, lambda: None)()
+    if not mod:
+        return {"ok": False, "error": "%s 模块未加载" % cat}
+    lk = _STORE_WK_LK.get(cat) or threading.Lock()
+    if not lk.acquire(False):
+        return {"ok": True, "running": True, "sources": 0}
+    try:
+        st = _store_weekly_state(cat)
+        days = getattr(mod, "WEEKLY_DAYS", 7)
+        is_src = getattr(mod, "is_ghstore", None) or getattr(mod, "is_hfstore")
+        srcs = [s for s in CFG.sources if s["enabled"] and is_src(s)]
+        if not force and st.get("ts") and time.time() - float(st["ts"]) < days * 86400:
+            return {"ok": True, "skipped": True, "last": st, "sources": len(srcs)}
+        log("%s 每周提取：%d 个源（间隔 %d 天）" % (cat, len(srcs), days))
+        refresh_many(srcs, force=True)
+        d = _store_weekly_set(cat, len(srcs))
+        return {"ok": True, "skipped": False, "last": d, "sources": len(srcs)}
+    finally:
+        lk.release()
+
+
+def _store_weekly_loop(cat):
+    time.sleep(20)          # 启动先让窗口打开与常规缓存预热
+    while True:
+        try:
+            _store_weekly_refresh(cat, False)
+        except Exception as e:
+            log("%s 每周提取异常: %r" % (cat, e))
+        time.sleep(3600)     # 每小时复查是否满 7 天，只提取一次
+
+
+def _ghstore_weekly_state():
+    return _store_weekly_state("github商店")
+
+
+def _ghstore_weekly_refresh(force=False):
+    return _store_weekly_refresh("github商店", force)
+
+
+def _ghstore_weekly_loop():
+    return _store_weekly_loop("github商店")
+
+
 def _periodic_refresh():
     """桌面版定时预取：后台强制刷新全部启用源，打开即显示最新缓存，不必等抓取。
     间隔可由环境变量 REBANG_REFRESH_SEC 覆盖：桌面默认 240s，
-    服务端（1核1G 低配）在 .env 里设 600s，两端共用同一份代码，避免同步时互相覆盖。"""
+    服务端（1核1G 低配）在 .env 里设 600s，两端共用同一份代码，避免同步时互相覆盖。
+    V8.3.9：github商店分类改走每周一次的独立提取循环，不参与常规高频刷新。"""
     try:
         _sec = max(60, int(os.environ.get("REBANG_REFRESH_SEC") or "240"))
     except Exception:
@@ -15698,7 +16396,9 @@ def _periodic_refresh():
     while True:
         time.sleep(_sec)
         try:
-            srcs = [s for s in CFG.sources if s["enabled"]]
+            srcs = [s for s in CFG.sources if s["enabled"]
+                    and not (_GHSTORE and _GHSTORE.is_ghstore(s))
+                    and not (_HFSTORE and _HFSTORE.is_hfstore(s))]
             log("定时预取 %d 个源（间隔 %ds）" % (len(srcs), _sec))
             refresh_many(srcs, force=True)
         except Exception as e:
@@ -16267,6 +16967,13 @@ if PAGE and not PAGE.startswith("<h1>") and not os.environ.get("REBANG_SERVER"):
         PAGE = PAGE.replace("<head>", "<head>" + _mark, 1)
     else:
         PAGE = _mark + PAGE
+# V8.4.2：网页版（REBANG_SERVER）注入标记；APK 壳虽同源加载，但带 RebangNative/wv UA，前端据此区分
+if PAGE and not PAGE.startswith("<h1>") and os.environ.get("REBANG_SERVER"):
+    _mark = "<script>window.__REBANG_WEB__=1;</script>"
+    if "<head>" in PAGE:
+        PAGE = PAGE.replace("<head>", "<head>" + _mark, 1)
+    else:
+        PAGE = _mark + PAGE
 # V8.1.16：首页 HTML 的 ETag——页面内容只在换版本/换界面文件时才变。
 # 浏览器每次仍会来校验（no-cache），但内容没变时只回 304 空体，
 # 不再把 600KB+ 的整页重新下载一遍（网页版二次打开速度的根因）。
@@ -16397,7 +17104,8 @@ _LAST_OK = [time.time()]          # 每个请求正常返回时刷新
 # V8.1.29：这些端点的首次开销天然超 30s（离线翻译 85MB 模型加载 / TTS 引擎 4s+合成 /
 # 离线模型下载 70MB），不能被 30s 看门狗误杀（曾导致「翻译点了没反应、连接被掐断」）。
 # V8.1.48：fundnotice 强制刷新要抓 20 个官网源（含详情抽取，约 30-45s），加入慢端点白名单避免被 30s 看门狗掐断。
-_SLOW_ENDPOINTS = ("/api/translate", "/api/tts/audio", "/api/offline/download", "/api/job/", "/api/fundnotice/")
+_SLOW_ENDPOINTS = ("/api/translate", "/api/tts/audio", "/api/offline/download", "/api/job/",
+                   "/api/fundnotice/", "/api/labv5", "/api/lab/", "/api/radar/", "/api/hot")
 
 
 def _req_watchdog_loop():
@@ -16468,7 +17176,8 @@ def _cleanup_stale_pid():
         if not old or old == os.getpid() or not _pid_alive(old):
             return
         try:
-            with urllib.request.urlopen(
+            # V8.3.7：必须绕过系统代理探测本机，否则开了代理的电脑会误判健康实例为僵尸并 taskkill
+            with _LOCAL_OPENER.open(
                     "http://127.0.0.1:%d/api/ping" % _guess_port(), timeout=2):
                 return  # ping 得通 = 正常实例，别动它
         except Exception:
@@ -16591,7 +17300,8 @@ def _job_spawn(kind, params, jid):
 
 
 def _job_supervise(jid, proc, hb, pfile, t0, progfile=None):
-    """90 秒无心跳 terminate；worker 崩溃/被杀 → job 置 error，下次重试即重新 spawn"""
+    """V8.3.7：600 秒无心跳才 terminate（抓取 60+ 本刊时单次写库/匹配可能耗时长），
+    心跳每 3 秒写一次；中断仅影响未完成期刊，已写库期刊全部保留。"""
     while True:
         time.sleep(5)
         with _JOBS_LK:
@@ -16623,12 +17333,17 @@ def _job_supervise(jid, proc, hb, pfile, t0, progfile=None):
                             j.update({k: v for k, v in res.items() if k != "ok"})
                     except Exception:
                         pass
+                    if rc != 0 and _LABV55:
+                        try:
+                            _LABV55.set_status("error", "抓取进程异常退出，已入库部分保留")
+                        except Exception:
+                            pass
             return
         try:
             lasthb = float(open(hb, "r", encoding="utf-8").read() or 0)
         except Exception:
             lasthb = t0
-        if time.time() - lasthb > 90:
+        if time.time() - lasthb > 600:
             try:
                 proc.terminate()
                 proc.wait(5)
@@ -16638,7 +17353,12 @@ def _job_supervise(jid, proc, hb, pfile, t0, progfile=None):
                 j = _JOBS.get(jid)
                 if j and j["state"] in ("queued", "running"):
                     j["state"] = "error"
-                    j["msg"] = "抓取服务无心跳已终止（90s），可重试"
+                    j["msg"] = "抓取进程无心跳已终止（600s）；此前已成功抓取的期刊已实时入库，可点「只重试失败」补抓"
+            if _LABV55:
+                try:
+                    _LABV55.set_status("error", "抓取进程中断，已入库部分保留")
+                except Exception:
+                    pass
             return
 
 
@@ -16648,7 +17368,7 @@ def _hb_writer_loop(hb_path, stop_ev):
             open(hb_path, "w").write(str(time.time()))
         except Exception:
             pass
-        stop_ev.wait(10)
+        stop_ev.wait(3)
 
 
 def _job_run(kind, params):
@@ -16883,6 +17603,35 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as _e:
                 self._json({"error": str(_e)[:200]})
             return
+        # V8.3.2：五分类详情 / 候选选题详情 / 新方向缺口（GET）
+        if path.startswith("/api/labv54/") and _LABV54:
+            try:
+                q = {k: (v[0] if v else "") for k, v in qs.items()}
+                self._json(_LABV54.dispatch(path, q, {}))
+            except Exception as _e:
+                self._json({"error": str(_e)[:200]})
+            return
+        # V8.3.6：周期速览（本期新到文献初筛值班表，GET）
+        if path.startswith("/api/labv55/") and _LABV55:
+            try:
+                q = {k: (v[0] if v else "") for k, v in qs.items()}
+                self._json(_LABV55.dispatch(path, q, {}))
+            except Exception as _e:
+                self._json({"error": str(_e)[:200]})
+            return
+        # V8.3.3：NCPSSD 国内文献检索（GET）
+        if path == "/api/ncpssd/search":
+            try:
+                q = {k: (v[0] if v else "") for k, v in qs.items()}
+                if _NCPSSD:
+                    self._json(_NCPSSD.search(q.get("q", ""), q.get("dim", "title"),
+                                              q.get("page", 1), q.get("size", 20),
+                                              str(q.get("doi_only", "")).lower() in ("1", "true", "yes")))
+                else:
+                    self._json({"ok": False, "error": "ncpssd 模块未加载"})
+            except Exception as _e:
+                self._json({"ok": False, "error": str(_e)[:200]})
+            return
         # V8.1.37：国家自然科学基金委检索（GET）
         if path.startswith("/api/nsfc/") and _NSFC:
             try:
@@ -16977,11 +17726,13 @@ class Handler(BaseHTTPRequestHandler):
                 if os.environ.get("REBANG_SERVER"):
                     self._json({"app": APP_VER, "author": AUTHOR, "name": APP_NAME,
                                 "settings": public_config_payload(), "sources": PUBLIC_SOURCES,
+                                "retiredSources": sorted(_REMOVED_SRC),
                                 "favorites": deep_copy(CFG.favorites), "history": deep_copy(CFG.history),
                                 "publicBaseline": True, "dataDir": data_dir()})
                 else:
                     self._json({"app": APP_VER, "author": AUTHOR, "name": APP_NAME,
                                 "settings": CFG.settings, "sources": CFG.sources,
+                                "retiredSources": sorted(_REMOVED_SRC),
                                 "favorites": CFG.favorites, "history": CFG.history,
                                 "dataDir": data_dir()})
             elif path == "/api/titles/info":
@@ -17129,10 +17880,10 @@ class Handler(BaseHTTPRequestHandler):
                                 "excl": lab_excl_list(),
                                 "settings": {"enabled": bool(CFG.settings.get("labEnabled", True)),
                                              "briefTime": CFG.settings.get("labBriefTime") or "20:00",
-                                             "push": bool(CFG.settings.get("labPush", True)),
+                                             "push": bool(CFG.settings.get("labPush", False)),
                                              "harvest": bool(CFG.settings.get("labHarvest", True)),
                                              "journals": bool(CFG.settings.get("labJournals", True)),
-                                             "journalEvery": int(CFG.settings.get("labJournalEvery") or 7),
+                                             "journalEvery": 7 if CFG.settings.get("labJournalEvery") is None else int(CFG.settings.get("labJournalEvery") or 0),
                                              "journalLast": _lab_meta_get("last_journal_day", ""),
                                              "journalStat": _lab_meta_get("last_journal_stat", ""),
                                              "litMailto": CFG.settings.get("litMailto") or "",
@@ -17205,6 +17956,20 @@ class Handler(BaseHTTPRequestHandler):
                     c.close()
                 self._json({"ok": bool(row),
                             "item": _lab_row_out(row, names) if row else None})
+            elif path == "/api/radar/fp/pull":
+                # V8.2.9：跨端已见指纹下发——客户端抓取前拉取，合并进本地 radar_seen。
+                # 只下发必要列（doi/title/pooled/cats/score/pub），上限 5 万条防超大响应。
+                try:
+                    _radar_init()
+                    c = _lab_conn()
+                    rows = c.execute("SELECT doi,title,pooled,cats,score,pub FROM radar_seen "
+                                     "ORDER BY last_seen DESC LIMIT 50000").fetchall()
+                    c.close()
+                    fps = [[r[0], r[1], r[2], r[3], r[4], r[5]] for r in rows]
+                    self._json({"ok": True, "fps": fps, "n": len(fps)})
+                except Exception as _e:
+                    self._json({"ok": False, "error": str(_e)[:120]})
+                return
             elif path == "/api/radar/overview":
                 # V8.0.18 选题雷达：规则 + 期刊库 + 统计（前端所有编辑页的数据源）；V8.0.25 微缓存
                 try:
@@ -17380,6 +18145,35 @@ class Handler(BaseHTTPRequestHandler):
                         self._json({"ok": False, "error": str(e)[:120]})
                 else:
                     self._json({"ok": False, "error": "手机/网页版请用「查看」"})
+            elif path == "/api/ghstore/weekly":
+                # V8.3.9：GitHub商店每周提取状态 / 手动立即提取（不影响常规刷新节奏）
+                if not _GHSTORE:
+                    self._json({"ok": False, "error": "ghstore 模块未加载"}, code=503)
+                    return
+                n = sum(1 for s in CFG.sources if s["enabled"] and _GHSTORE.is_ghstore(s))
+                self._json({"ok": True, "days": _GHSTORE.WEEKLY_DAYS,
+                            "sources": n, "last": _ghstore_weekly_state()})
+            elif path == "/api/ghstore/meta":
+                self._json({"ok": True, "cat": _GHSTORE.CAT if _GHSTORE else "github商店",
+                            "axisA": _GHSTORE.AXIS_A if _GHSTORE else "细分",
+                            "axisB": _GHSTORE.AXIS_B if _GHSTORE else "系统/用途",
+                            "groups": _GHSTORE.GROUPS if _GHSTORE else [],
+                            "platforms": _GHSTORE.PLATFORMS if _GHSTORE else [],
+                            "uses": _GHSTORE.USES if _GHSTORE else [],
+                            "boards": _GHSTORE.BOARDS if _GHSTORE else []})
+            elif path == "/api/hfstore/weekly":
+                # V8.4.0：Hugging Face 模型每周提取状态
+                if not _HFSTORE:
+                    self._json({"ok": False, "error": "hfstore 模块未加载"}, code=503)
+                    return
+                n = sum(1 for s in CFG.sources if s["enabled"] and _HFSTORE.is_hfstore(s))
+                self._json({"ok": True, "days": _HFSTORE.WEEKLY_DAYS,
+                            "sources": n, "last": _store_weekly_state("huggingface")})
+            elif path == "/api/hfstore/meta":
+                self._json({"ok": True, "cat": _HFSTORE.CAT if _HFSTORE else "huggingface",
+                            "limit": _HFSTORE.LIMIT if _HFSTORE else 30,
+                            "categories": _HFSTORE.CATEGORIES if _HFSTORE else [],
+                            "sorts": _HFSTORE.SORTS if _HFSTORE else []})
             elif path == "/api/hot":
                 ids = [x for x in (qs.get("ids", [""])[0] or "").split(",") if x]
                 force = qs.get("force", ["0"])[0] == "1"
@@ -17393,6 +18187,12 @@ class Handler(BaseHTTPRequestHandler):
                     wait_s = max(0.0, min(6.0, float(qs.get("wait", ["2.5"])[0])))
                 except Exception:
                     wait_s = 2.5
+                def _with_new(s, raw_items):
+                    # V8.3.5：期刊源新提取题目标记（首次抓取 30 天内、点开前显示「新.」）
+                    if NEW_MARKS and (_JMETA and _JMETA.is_journal_src(s)):
+                        return NEW_MARKS.annotate(s["id"], raw_items, True)
+                    return raw_items
+
                 for s in srcs:
                     cur = STORE.get(s["id"]) or {}
                     items = cur.get("items") or []
@@ -17405,16 +18205,23 @@ class Handler(BaseHTTPRequestHandler):
                     if force or not items:
                         ready.append(s)
                     else:
-                        out[s["id"]] = {"items": items[:120],
+                        _is_wk = bool((_GHSTORE and _GHSTORE.is_ghstore(s))
+                                      or (_HFSTORE and _HFSTORE.is_hfstore(s)))
+                        _cap = 300 if _is_wk else 120
+                        out[s["id"]] = {"items": _with_new(s, items[:_cap]),
                                         "error": cur.get("error", ""), "ts": cur.get("ts", 0)}
-                        if time.time() - cur.get("ts", 0) > REFRESH_GAP:
+                        # V8.3.9/V8.4.0：独立商店分类只走每周提取/手动立即提取，不因 150s 缓存过期后台重抓
+                        if time.time() - cur.get("ts", 0) > REFRESH_GAP and not _is_wk:
                             stale.append(s)
                 if ready:
                     # 限时抓取：最多等 7 秒，没抓完的转后台继续，接口不陪慢源干等
                     pending = refresh_many(ready, force=force, deadline=wait_s)
                     for s in ready:
                         cur = STORE.get(s["id"]) or {}
-                        out[s["id"]] = {"items": (cur.get("items") or [])[:120],
+                        _is_wk = bool((_GHSTORE and _GHSTORE.is_ghstore(s))
+                                      or (_HFSTORE and _HFSTORE.is_hfstore(s)))
+                        _cap = 300 if _is_wk else 120
+                        out[s["id"]] = {"items": _with_new(s, (cur.get("items") or [])[:_cap]),
                                         "error": cur.get("error", ""), "ts": cur.get("ts", 0)}
                     if pending:
                         refresh_bg(pending, force=force)
@@ -17657,6 +18464,62 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as _e:
                 self._json({"error": str(_e)[:200]})
             return
+        # V8.3.2：按近十年文献重算方向缺口（POST）
+        if p.path.startswith("/api/labv54/") and _LABV54:
+            try:
+                q = {k: (v[0] if v else "") for k, v in qs.items()}
+                self._json(_LABV54.dispatch(p.path, q, body))
+            except Exception as _e:
+                self._json({"error": str(_e)[:200]})
+            return
+        # V8.3.6：周期速览状态机（POST，由抓取流程调用）
+        if p.path.startswith("/api/labv55/") and _LABV55:
+            try:
+                q = {k: (v[0] if v else "") for k, v in qs.items()}
+                self._json(_LABV55.dispatch(p.path, q, body))
+            except Exception as _e:
+                self._json({"error": str(_e)[:200]})
+            return
+        # V8.3.5：期刊「新.」题目标记——用户点开后清除（三端共享）
+        if p.path == "/api/ghstore/weekly":
+            # V8.3.9：手动触发 GitHub商店每周提取（116 源后台跑，不阻塞请求）
+            if not _GHSTORE:
+                self._json({"ok": False, "error": "ghstore 模块未加载"}, code=503)
+            else:
+                threading.Thread(target=_ghstore_weekly_refresh,
+                                 args=(True,), daemon=True).start()
+                self._json({"ok": True, "started": True, "days": _GHSTORE.WEEKLY_DAYS,
+                            "last": _ghstore_weekly_state()})
+        if p.path == "/api/hfstore/weekly":
+            # V8.4.0：手动触发 Hugging Face 模型每周提取（16 源后台跑，不阻塞请求）
+            if not _HFSTORE:
+                self._json({"ok": False, "error": "hfstore 模块未加载"}, code=503)
+            else:
+                threading.Thread(target=_store_weekly_refresh,
+                                 args=("huggingface", True), daemon=True).start()
+                self._json({"ok": True, "started": True, "days": _HFSTORE.WEEKLY_DAYS,
+                            "last": _store_weekly_state("huggingface")})
+        if p.path == "/api/newmark/open":
+            try:
+                keys = body.get("keys") or []
+                if isinstance(keys, str):
+                    keys = [keys]
+                self._json({"ok": True, "marked": NEW_MARKS.mark_opened(keys) if NEW_MARKS else 0})
+            except Exception as _e:
+                self._json({"ok": False, "error": str(_e)[:200]})
+            return
+        # V8.3.3：NCPSSD 检索结果一键入库（POST）
+        if p.path == "/api/ncpssd/import":
+            try:
+                if _NCPSSD:
+                    self._json(_NCPSSD.import_items(body.get("items") or [],
+                                                    body.get("cat") or "家庭金融与养老金融",
+                                                    lab_db_path()))
+                else:
+                    self._json({"ok": False, "error": "ncpssd 模块未加载"})
+            except Exception as _e:
+                self._json({"ok": False, "error": str(_e)[:200]})
+            return
         # V8.1.37：国家自然科学基金委检索（POST，如触发批量抓取）
         if p.path.startswith("/api/nsfc/") and _NSFC:
             try:
@@ -17849,7 +18712,7 @@ class Handler(BaseHTTPRequestHandler):
                         pass
                 if "journalEvery" in body:
                     try:
-                        CFG.settings["labJournalEvery"] = max(1, min(30, int(body.get("journalEvery"))))
+                        CFG.settings["labJournalEvery"] = max(0, min(30, int(body.get("journalEvery"))))
                     except Exception:
                         pass
                 if "litMailto" in body:
@@ -17907,6 +18770,40 @@ class Handler(BaseHTTPRequestHandler):
             if p.path == "/api/journal/issn":
                 self._json(journal_issn_save(body.get("id"), body.get("issn"),
                                              body.get("note") or ""))
+                return
+            if p.path == "/api/radar/fp/push":
+                # V8.2.9：跨端已见指纹上报——客户端抓取后推送新指纹，服务端幂等合并。
+                fps = body.get("fps") or []
+                if not isinstance(fps, list):
+                    self._json({"ok": False, "error": "fps 格式错误"})
+                    return
+                try:
+                    _radar_init()
+                    c = _lab_conn()
+                    now = time.strftime("%Y-%m-%d %H:%M:%S")
+                    n = 0
+                    for row in fps:
+                        if not isinstance(row, list) or len(row) < 1 or not row[0]:
+                            continue
+                        doi = str(row[0])
+                        old = c.execute("SELECT pooled,cats FROM radar_seen WHERE doi=?", (doi,)).fetchone()
+                        if old:
+                            _p = int(old[0] or 0) | int(row[2] or 0)
+                            _cs = set(filter(None, str(old[1] or "").split(","))) | set(filter(None, str(row[3] or "").split(",")))
+                            c.execute("UPDATE radar_seen SET pooled=?,cats=?,last_seen=?,score=MAX(score,?) WHERE doi=?",
+                                      (_p, ",".join(sorted(_cs)), now, int(row[4] or 0), doi))
+                        else:
+                            c.execute("INSERT INTO radar_seen(doi,title,pooled,cats,score,pub,first_seen,last_seen,src) "
+                                      "VALUES(?,?,?,?,?,?,?,?,?)",
+                                      (doi, str(row[1] or "")[:200] if len(row) > 1 else "", int(row[2] or 0) if len(row) > 2 else 0,
+                                       str(row[3] or "") if len(row) > 3 else "", int(row[4] or 0) if len(row) > 4 else 0,
+                                       str(row[5] or "") if len(row) > 5 else "", now, now, "push"))
+                            n += 1
+                    c.commit()
+                    c.close()
+                    self._json({"ok": True, "added": n, "total": len(fps)})
+                except Exception as _e:
+                    self._json({"ok": False, "error": str(_e)[:120]})
                 return
             if p.path == "/api/radar/validate":
                 cfg = body.get("config")
@@ -19746,6 +20643,89 @@ def _seed_research_data():
         log("内置科研种子数据失败（不影响其他板块）: %r" % (_e,))
 
 
+def _merge_seed_codex_data():
+    """V8.4.2：老 EXE 用户库缺 Codex 候选题/证据/题录时，从随包种子幂等补齐。
+    只 INSERT OR IGNORE 缺失行，绝不覆盖用户已有配置、题录或人工编辑。"""
+    try:
+        bundle = _seed_bundle_dir()
+        src = os.path.join(bundle, "lab.db") if bundle else ""
+        if not src or not os.path.exists(src):
+            return
+        dst = lab_db_path()
+        if not os.path.exists(dst):
+            return
+        sc = sqlite3.connect(src, timeout=30)
+        dc = sqlite3.connect(dst, timeout=30)
+        try:
+            n_codex = dc.execute("SELECT COUNT(*) FROM topics WHERE source='codex'").fetchone()[0]
+            s_codex = sc.execute("SELECT COUNT(*) FROM topics WHERE source='codex'").fetchone()[0]
+            if s_codex <= 0 or n_codex >= s_codex:
+                return
+
+            def _cols(c, t):
+                return [r[1] for r in c.execute("PRAGMA table_info(" + t + ")")]
+
+            def _tables(c):
+                return set(r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'"))
+
+            def _merge_table(table, where=""):
+                if table not in _tables(sc):
+                    return 0
+                dcols = _cols(dc, table)
+                if not dcols:
+                    return 0
+                scols = set(_cols(sc, table))
+                cols = [x for x in dcols if x in scols]
+                if not cols:
+                    return 0
+                qsel = "SELECT %s FROM %s%s" % (
+                    ",".join('"%s"' % x for x in cols), table, (" " + where) if where else "")
+                rows = sc.execute(qsel).fetchall()
+                if not rows:
+                    return 0
+                qins = "INSERT OR IGNORE INTO %s (%s) VALUES (%s)" % (
+                    table, ",".join('"%s"' % x for x in cols), ",".join("?" for _ in cols))
+                before = dc.execute("SELECT COUNT(*) FROM " + table).fetchone()[0]
+                dc.executemany(qins, rows)
+                dc.commit()
+                return dc.execute("SELECT COUNT(*) FROM " + table).fetchone()[0] - before
+
+            s_radar, d_radar = set(_cols(sc, "radar_items")), set(_cols(dc, "radar_items"))
+            for col, decl in (("issue", "TEXT"), ("startpage", "TEXT"), ("endpage", "TEXT"),
+                              ("authors", "TEXT"), ("keywords", "TEXT"), ("issn", "TEXT"),
+                              ("type", "TEXT"), ("institutions", "TEXT")):
+                if col in s_radar and col not in d_radar:
+                    try:
+                        dc.execute("ALTER TABLE radar_items ADD COLUMN %s %s" % (col, decl))
+                    except Exception:
+                        pass
+            if "codex_pairs" not in _tables(dc) and "codex_pairs" in _tables(sc):
+                try:
+                    dc.execute("""CREATE TABLE codex_pairs(
+                        id TEXT PRIMARY KEY, x TEXT, y TEXT, cat TEXT, tier TEXT,
+                        hit_n INTEGER, recent_year TEXT, doi TEXT, basis TEXT,
+                        query_en TEXT, query_zh TEXT, cat_primary TEXT, source TEXT)""")
+                except Exception:
+                    pass
+            a = _merge_table("topics", "WHERE source='codex'")
+            b = _merge_table("topic_evidence")
+            d = _merge_table("radar_items")
+            e = _merge_table("codex_pairs")
+            log("V8.4.2：已补齐 Codex 候选题数据（topics +%d / evidence +%d / radar_items +%d / codex_pairs +%d）"
+                % (a, b, d, e))
+        finally:
+            try:
+                sc.close()
+            except Exception:
+                pass
+            try:
+                dc.close()
+            except Exception:
+                pass
+    except Exception as _e:
+        log("内置 Codex 候选题补齐失败（不影响其他板块）: %r" % (_e,))
+
+
 def _install_crash_guard():
     """V8.0.4：闪退不再「无声无息」——未捕获异常写崩溃日志；启动阶段失败弹窗告知用户。"""
     def _hook(exc_type, exc, tb):
@@ -19790,6 +20770,7 @@ def main():
                                                 bool(getattr(sys, "frozen", False))))
     titles_ensure_readme()          # V8.0.5：题目缓存目录 + 给 AI 的数据说明
     _seed_research_data()           # V8.2.2：新装内置科研种子（lab.db + 期刊题目缓存），先于科研模块 init
+    _merge_seed_codex_data()        # V8.4.2：老 EXE 用户库幂等补齐 Codex 候选题与真实题录
     # V3.1：AI科研双通道模块初始化（幂等建表 + 行数守卫；失败不阻塞主程序）
     if _LABV31:
         try:
@@ -19818,6 +20799,16 @@ def main():
             _LABV53.init(lab_db_path(), research_dir(), log_fn=log)
         except Exception as _e:
             log("lab_v53 初始化失败（不影响其他板块）: %r" % (_e,))
+    if _LABV54:
+        try:
+            _LABV54.init(lab_db_path(), research_dir(), log_fn=log)
+        except Exception as _e:
+            log("lab_v54 初始化失败（不影响其他板块）: %r" % (_e,))
+    if _LABV55:
+        try:
+            _LABV55.init(lab_db_path(), research_dir(), log_fn=log)
+        except Exception as _e:
+            log("lab_v55 初始化失败（不影响其他板块）: %r" % (_e,))
     if _NSFC:
         try:
             _NSFC.init(lab_db_path(), research_dir(), log_fn=log)
@@ -19888,7 +20879,13 @@ def main():
             refresh_many(_priority)
         except Exception:
             pass
-        refresh_many([s for s in CFG.sources if s["enabled"] and s not in _priority])
+
+        def _is_weekly_store(s):
+            return bool((_GHSTORE and _GHSTORE.is_ghstore(s))
+                        or (_HFSTORE and _HFSTORE.is_hfstore(s)))
+
+        refresh_many([s for s in CFG.sources if s["enabled"] and s not in _priority
+                      and not _is_weekly_store(s)])
     threading.Thread(target=_lazy_refresh, daemon=True).start()
     def _lazy_piper():
         time.sleep(25)             # 20MB ONNX 模型不在启动瞬间抢占 CPU/磁盘
@@ -19904,6 +20901,10 @@ def main():
             pass
     threading.Thread(target=_lazy_offline_translate, daemon=True).start()
     threading.Thread(target=_periodic_refresh, daemon=True).start()
+    if _GHSTORE:
+        threading.Thread(target=_store_weekly_loop, args=("github商店",), daemon=True).start()
+    if _HFSTORE:
+        threading.Thread(target=_store_weekly_loop, args=("huggingface",), daemon=True).start()
     WATCH.start()
     start_tray(url)
     if not os.environ.get("REBANG_NO_BROWSER"):
@@ -19914,7 +20915,7 @@ def main():
     import queue as _queue
     import socketserver as _ss
     _HTTP_POOL = _queue.Queue()
-    _HTTP_WORKERS = 32
+    _HTTP_WORKERS = 48   # V8.3.7：抓取高峰并发请求不再排队到看门狗超时
 
     def _http_worker():
         while True:
@@ -19943,8 +20944,8 @@ def main():
             for ep in ("/api/ping?warm=1", "/api/config", "/api/lab/overview",
                        "/api/lab/leads", "/api/radar/overview", "/api/radar/items"):
                 try:
-                    with urllib.request.urlopen(
-                            "http://127.0.0.1:%d%s" % (HTTPD.server_address[1], ep), timeout=5) as _r:
+                    with _LOCAL_OPENER.open(
+                            "http://127.0.0.1:%d%s" % (HTTPD.server_address[1], ep), timeout=8) as _r:
                         _r.read()
                 except Exception:
                     pass

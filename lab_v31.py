@@ -490,7 +490,6 @@ _PAIRS_SEED = [
     ("Financial Fragility", "the Fiscal Multiplier"),
     ("CEO Overconfidence", "Revisiting Stock Option Exercise"),
     ("asset liquidation decisions", "mortgage securitization"),
-    ("气候政策", "绿色助推：心理学助力环保"),
     ("以小拨大：默认选项", "反应模式"),
 ]
 

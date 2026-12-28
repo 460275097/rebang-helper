@@ -59,7 +59,7 @@ a = Analysis(
     pathex=[p for p in os.environ.get("PYTHONPATH", "").split(os.pathsep) if p],
     binaries=_sp_libs + _sh_libs,
     datas=_sh_datas + _icon_datas + _seed_datas + _pack_datas + _seed_lab_datas,
-    hiddenimports=["ctranslate2", "sentencepiece", "numpy", "sherpa_onnx", "lab_v31", "lab_v41", "lab_v50", "lab_v52", "lab_v53", "nsfc", "litmeta", "research_scope", "fund", "fund_notice"],
+    hiddenimports=["ctranslate2", "sentencepiece", "numpy", "sherpa_onnx", "ghstore", "hfstore", "journal_meta", "new_marks", "lab_v31", "lab_v41", "lab_v50", "lab_v52", "lab_v53", "lab_v54", "lab_v55", "lab_v56", "ncpssd", "nsfc", "litmeta", "research_scope", "fund", "fund_notice"],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
@@ -79,7 +79,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name='热榜助手V8.2.7',
+    name='热榜助手V8.4.2',
     icon='ic_launcher.ico',   # M8.1：与 APK 端同源图标
     version='version_info.txt',   # V8.0.4：exe 属性里的版本号
     debug=False,

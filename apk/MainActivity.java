@@ -82,9 +82,9 @@ public class MainActivity extends Activity {
     /** 网页版入口（与电脑端同一套页面，服务端渲染数据）
      *  V8.1.21：主通道走 Cloudflare HTTPS 域名（国内手机直连美国 IP 常被干扰，不开代理会白屏）；
      *  主通道打不开时自动切 HTTP 直连 IP 兜底，两条通道都写死在此，无代理也能出内容。 */
-    public static final String WEB_URL = "https://rebang.nvd.de5.net/?v=827";
-    public static final String WEB_URL_FALLBACK = "http://198.44.11.254/?v=827";
-    public static final String APP_VER = "8.2.7";
+    public static final String WEB_URL = "https://rebang.nvd.de5.net/?v=842";
+    public static final String WEB_URL_FALLBACK = "http://198.44.11.254/?v=842";
+    public static final String APP_VER = "8.4.2";
 
     private static final int REQ_FILE = 1001;
 
@@ -187,6 +187,11 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(Color.WHITE);
 
         web = new WebView(this);
+        /* V8.3.5：关闭 WebView 原生橡胶回弹 / 过度滚动发光。
+           之前下滑到底松手会「上滑显现」白边再回弹，属于 Android WebView 的 OVER_SCROLL 效果，
+           CSS overscroll-behavior 对原生边缘效果无效，必须在原生层关掉。 */
+        web.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        web.setHorizontalScrollBarEnabled(false);
         // 调试入口（不影响正常使用）：adb shell am start -n com.qidu.rebang/.MainActivity --es dbg 1
         // 带 dbg 启动时才开 WebView 远程调试，方便在电脑上直接看壳页面状态
         try {
@@ -226,7 +231,8 @@ public class MainActivity extends Activity {
         setContentView(root);
 
         applyProxy(proxyPref());   // V7.9.4：上次保存的下载代理，启动即生效
-        WeatherNotify.requestPermission(this);   // V8.1.26：每日早晚天气通知
+        /* V8.3.5：任何可选初始化异常都不能阻断网页载入（部分机型上通知权限/语音引擎会抛异常） */
+        try { WeatherNotify.requestPermission(this); } catch (Throwable ignored) {}
 
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -322,8 +328,8 @@ public class MainActivity extends Activity {
             }
         });
 
-        initTts();
-        initXiaoya();
+        try { initTts(); } catch (Throwable ignored) {}
+        try { initXiaoya(); } catch (Throwable ignored) {}
         // V8.1.49：从科研线索简报通知点进来，直接深链到当天简报页（页内每条标题可点开原文）
         String startUrl = WEB_URL;
         try {

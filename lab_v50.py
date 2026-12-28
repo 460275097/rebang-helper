@@ -20,12 +20,17 @@ try:
 except Exception:
     _SCOPE = None
 
+try:
+    import journal_meta as _JMETA
+except Exception:
+    _JMETA = None
+
 _DB = ""
 _RES = ""
 _LOG = print
 _LOCK = threading.RLock()
 
-VALID_SOURCE = ("seed_v4", "seed_v41", "custom", "extract")
+VALID_SOURCE = ("seed_v4", "seed_v41", "custom", "extract", "codex")
 MAT_DIMS = ("specific", "identification", "data", "mechanism", "gap", "relevance", "contribution")
 
 VARS_MORE = [
@@ -376,7 +381,7 @@ def gap():
 
 # ------------------------------------------------------------------ 好题工坊
 
-def topics(filter_cat="", filter_type="", filter_tier="", filter_source="", q="", limit=200):
+def topics(filter_cat="", filter_type="", filter_tier="", filter_source="", q="", limit=1000):
     c = _conn()
     try:
         rows = [dict(r) for r in c.execute("SELECT * FROM topics")]
@@ -453,9 +458,27 @@ def items(cat="", limit=120, include_folded=False):
         rows, folded = [], 0
         for r in c.execute(sql, args):
             d = dict(r)
+            # V8.3.8：文献卡片与来源可追溯区在刊名后显示 JCR Q1–Q4 后缀
+            d["jcr"] = (_JMETA.jcr_for_name(d.get("journal"), d.get("jid")) if _JMETA else 0)
             title = str(d.get("title") or "")
             abstract = str(d.get("abstract") or d.get("abs_cached") or "")
             lang = str(d.get("lang") or "")
+            # V8.3.1：内置素材库（jid='litlib'）已按 topic 精确归类到题目/五分类，
+            # 跳过噪声与领域判定——既避免误折叠（上万条逐条 judge 极慢，7s+），
+            # 也保证采集软件归好类的文献按原样展示。
+            if str(d.get("jid") or "") == "litlib":
+                scope = {"keep": True, "score": 6, "label": "相关", "reason": "内置素材库（已按题目归类）",
+                         "domain": [], "method": [], "anchor": []}
+                d["scope"] = scope
+                d["scope_keep"] = True
+                d["scope_reason"] = scope["reason"]
+                d["relevance"] = "相关"
+                d["abstract_quote"] = re.sub(r"\s+", " ", abstract)[:80]
+                # V8.3.1：文献流列表只需摘要原句，去掉完整 abstract 大幅缩小响应
+                # （上万条素材库，400 条完整摘要 = 775KB，跨境传输 10s+；精确摘要走精读卡接口另取）
+                d["abstract"] = ""
+                rows.append(d)
+                continue
             noise = bool(NOISE_RE.search(title)) or (lang.lower().startswith("en") and
                      not CN_CTX_RE.search(title + " " + abstract[:300]) and not CORE_RE.search(title))
             if noise:
@@ -475,7 +498,22 @@ def items(cat="", limit=120, include_folded=False):
                               else ("核心" if sc >= 8 else ("相关" if sc >= 6 else "边缘")))
             d["abstract_quote"] = re.sub(r"\s+", " ", abstract)[:80]
             rows.append(d)
-        return {"ok": True, "items": rows, "total": len(rows), "folded": folded,
+        # V8.3.1：全库真实总数（不受 limit 影响），供素材库分批展示统计
+        try:
+            if cat and cat != "全部":
+                total_all = c.execute("SELECT COUNT(*) FROM radar_items WHERE cat=?", (cat,)).fetchone()[0]
+            else:
+                total_all = c.execute("SELECT COUNT(*) FROM radar_items").fetchone()[0]
+        except Exception:
+            total_all = len(rows)
+        # V8.3.1：全库分类列表（供文献流下拉，不受本批 limit 影响）
+        try:
+            cats_all = [r[0] for r in c.execute(
+                "SELECT DISTINCT cat FROM radar_items WHERE cat IS NOT NULL AND cat!='' ORDER BY cat")]
+        except Exception:
+            cats_all = sorted(set(str(d.get("cat") or "") for d in rows) - {""})
+        return {"ok": True, "items": rows, "total": len(rows), "total_all": total_all, "folded": folded,
+                "cats_all": cats_all,
                 "kept": len(rows) - (folded if include_folded else 0),
                 "scope_rule": (_SCOPE.descriptor()["rule"] if _SCOPE else "领域判定未启用")}
     finally:
@@ -873,7 +911,7 @@ def dispatch(path, query=None, body=None):
         if path == "/api/labv50/gap":
             return gap()
         if path == "/api/labv50/topics":
-            return topics(q("cat"), q("ptype"), q("tier"), q("source"), q("q"), int(q("limit", "200")))
+            return topics(q("cat"), q("ptype"), q("tier"), q("source"), q("q"), int(q("limit", "1000")))
         if path == "/api/labv50/topic-status":
             return topic_status(q("id"), q("status", "selected"))
         if path == "/api/labv50/topic-save":

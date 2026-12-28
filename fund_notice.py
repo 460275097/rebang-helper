@@ -91,12 +91,6 @@ SOURCES = [
         "parser": "generic", "note": "国家公派留学申报指南/遴选通知（出国访学、联合培养，非课题经费）。",
     },
     {
-        "id": "nhc_notice", "name": "国家卫生健康委·工作通知", "system": "部委专项",
-        "url": "https://www.nhc.gov.cn/wjw/gztz/list.shtml",
-        "base": "https://www.nhc.gov.cn/", "home": "https://www.nhc.gov.cn/",
-        "parser": "generic", "note": "国家卫健委工作通知：医药卫生科研、行业专项、主动健康相关。官网有 EdgeOne 反爬，服务端静态抓取可能被拦（点标题可跳官网查看）。",
-    },
-    {
         "id": "sport_notice", "name": "国家体育总局", "system": "部委专项",
         "url": "https://www.sport.gov.cn/",
         "base": "https://www.sport.gov.cn/", "home": "https://www.sport.gov.cn/",
@@ -107,12 +101,6 @@ SOURCES = [
         "url": "http://www.natcm.gov.cn/a/tzgg/",
         "base": "http://www.natcm.gov.cn/", "home": "http://www.natcm.gov.cn/",
         "parser": "natcm", "note": "中医药局通知公告：中医药科研专项、标准制修订、临床研究（中医方向对口）。",
-    },
-    {
-        "id": "onsgep_notice", "name": "全国教育科学规划办公室", "system": "部委专项",
-        "url": "http://onsgep.moe.edu.cn",
-        "base": "http://onsgep.moe.edu.cn/", "home": "http://onsgep.moe.edu.cn/",
-        "parser": "generic", "note": "全国教育科学规划课题（教育学独立体系，不属国社科）：申报公告与通知。",
     },
     {
         "id": "moe_hss_notice", "name": "教育部·人文社科/社科司", "system": "部委专项",
@@ -140,12 +128,6 @@ SOURCES = [
         "parser": "generic", "note": "发改委发展战略和规划司/社会发展司研究课题征集（住房、养老、就业、收入分配政策向）。",
     },
     {
-        "id": "mohrss_notice", "name": "人力资源社会保障部·公告", "system": "部委政策课题",
-        "url": "https://www.mohrss.gov.cn/SYrlzyhshbzb/zwgk/gggs/tg/",
-        "base": "https://www.mohrss.gov.cn/", "home": "https://www.mohrss.gov.cn/",
-        "parser": "generic", "note": "人社部重大课题申报（社保、养老、收入分配方向可关注）。官网有 EdgeOne 反爬，服务端静态抓取可能被拦（点标题可跳官网查看）。",
-    },
-    {
         "id": "mof_notice", "name": "财政部·政策发布", "system": "部委政策课题",
         "url": "https://www.mof.gov.cn/zhengwuxinxi/zhengcefabu/",
         "base": "https://www.mof.gov.cn/", "home": "https://www.mof.gov.cn/",
@@ -156,12 +138,6 @@ SOURCES = [
         "url": "https://www.pbocri.org.cn",
         "base": "https://www.pbocri.org.cn/", "home": "https://www.pbocri.org.cn/",
         "parser": "pbocri", "note": "央行金融研究所通知公告与科研服务（家庭金融、金融政策方向对口）。页面为纯文本链接列表，用专用解析器抽取。",
-    },
-    {
-        "id": "shaanxi_kjt", "name": "陕西省科技厅·通知公告", "system": "省级",
-        "url": "https://kjt.shaanxi.gov.cn/kjdt/tzgg/",
-        "base": "https://kjt.shaanxi.gov.cn/", "home": "https://kjt.shaanxi.gov.cn/",
-        "parser": "shaanxi", "note": "陕西省自然科学基础研究计划(省基金)、重点研发、软科学、企业联合基金。",
     },
     {
         "id": "csss_notice", "name": "中国体育科学学会", "system": "行业学会",

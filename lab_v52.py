@@ -92,6 +92,16 @@ def _load_json(name):
 # ---------------------------------------------------------------- 候选题全表（用户本轮要求：保留在板块内）
 
 def fulltable():
+    """V8.4.1：候选题全表新排版——统一 8 字段、Codex 置顶、其余随后。"""
+    try:
+        import lab_v56
+        return lab_v56.unified_fulltable()
+    except Exception as e:
+        log("lab_v56 新排版失败，回落旧表：%r" % e)
+    return _fulltable_legacy()
+
+
+def _fulltable_legacy():
     """8 深度种子 + 31 候选题 + 5 词库类目 + 16 缺口草案，全部来自真实文件/表。"""
     groups = []
     seed = _load_json("seed_topics_v4.json").get("topics", [])
@@ -166,6 +176,33 @@ def fulltable():
     except Exception:
         pass
     groups.append({"key": "gap_draft", "name": "缺口方向草案（历史参考）", "count": len(gaps), "items": gaps})
+    # V8.3.4：Codex 结合缓存文献产出的 134 个候选题（67 对 × 2），含 6 项完整内容
+    cdx = []
+    cc = _conn()
+    try:
+        if _have(cc, "topics"):
+            for r in cc.execute("SELECT * FROM topics WHERE source='codex' AND COALESCE(builtin,0)=0 ORDER BY id"):
+                t = dict(r)
+                cdx.append({
+                    "id": t["id"], "title": t.get("title") or "",
+                    "rq": t.get("research_question") or "",
+                    "design": t.get("identification") or "",
+                    "data": t.get("data_plan") or "",
+                    "mech": t.get("mechanism") or "",
+                    "contrib": t.get("contribution") or "",
+                    "x": t.get("x") or "", "y": t.get("y") or "",
+                    "cat": t.get("cat") or "", "risks": t.get("risks") or "",
+                })
+    except Exception:
+        pass
+    finally:
+        cc.close()
+    n_134 = sum(1 for x in cdx if not str(x.get("id") or "").startswith("CDX-PAIR-"))
+    n_pair = len(cdx) - n_134
+    if cdx:
+        groups.append({"key": "codex_topics",
+                       "name": "Codex 文献候选题（%d 题 = %d 题 67 对×2 + %d 题变量对生成）" % (len(cdx), n_134, n_pair),
+                       "count": len(cdx), "items": cdx})
     # V8.1.38：标注领域相关性；界面默认折叠明显领域外候选，不改 8+31+5+16 的原始总数。
     for g in groups:
         visible = 0
@@ -179,7 +216,8 @@ def fulltable():
         g["folded_count"] = len(g.get("items", [])) - visible
     total = sum(g["count"] for g in groups)
     return {"ok": True, "groups": groups, "total": total, "at": now_s(),
-            "note": "深度种子8 + 候选题库31 + 内建类目5 + 缺口草案16；草案仅历史参考，合格候选以论证卡为准。"}
+            "note": "深度种子8 + 候选题库31 + 内建类目5 + 缺口草案16 + Codex 文献候选题%d（67 对×2 的 %d 题 + 172 变量对生成的 %d 题）；草案仅历史参考，合格候选以论证卡为准。"
+                    % (len(cdx), n_134, n_pair)}
 
 
 def health():

@@ -4,12 +4,16 @@
  *   顶栏图标化 · 右下贴边悬浮条 · 横向 Tab · 紧凑列表 · 长按菜单
  * ========================================================================== */
 
-html { -webkit-text-size-adjust: 100%; }
+html { -webkit-text-size-adjust: 100%; overscroll-behavior: none; overscroll-behavior-y: none; }
 body {
   overscroll-behavior: none;
+  overscroll-behavior-y: none;
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
 }
+/* V8.3.5：主滚动容器禁止边缘回弹 / 拉动露白，重绘前后不跳闪 */
+#content { overscroll-behavior: none; overscroll-behavior-y: none; -webkit-overflow-scrolling: auto; }
+#content.dimfreeze { overflow-anchor: none; }
 
 /* V8.1.40：APK 壳不挂 body.rb-m，单列 grid 下侧栏宽度拖拽条会独占一行
    把 main 整体下推（收藏页/空态页出现近半屏空白），壳层直接隐藏它。 */

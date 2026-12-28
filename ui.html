@@ -751,6 +751,7 @@ body.rb-m.ua-iphone .content{padding-bottom:calc(84px + env(safe-area-inset-bott
 body.rb-m.ua-iphone input,body.rb-m.ua-iphone textarea,body.rb-m.ua-iphone select{font-size:16px} /* 防 iPhone 自动缩放 */
 body.rb-m.ua-android .content{padding-bottom:calc(84px + env(safe-area-inset-bottom,0px))}
 body.rb-m .app{height:100vh;height:100dvh;grid-template-columns:1fr}
+body.wx-m .app{grid-template-rows:auto auto minmax(0,1fr)}
 body.rb-m .side-resizer{display:none!important}
 /* V8.1.42：修复手机端侧栏「变暗灰且点不了」——
    旧规则把遮罩提到 z-index:120，却让侧栏停在 60，遮罩整块盖住侧栏，点哪都在点遮罩（=关闭）。
@@ -801,6 +802,16 @@ body.rb-m .rows{padding:0!important}
 body.rb-m .row{padding:8px 10px!important;gap:8px!important}
 body.rb-m .row .tt{font-size:13.5px!important;line-height:1.4!important}
 body.rb-m .row .heat{display:none!important}
+/* V8.4.3：微信内置浏览器——近似 APK 壳的横向频道 Tab + 禁止边缘回弹/下拉露白 */
+body.wx-m{overscroll-behavior:none;overscroll-behavior-y:none;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+body.wx-m #content{overscroll-behavior:none;overscroll-behavior-y:none;-webkit-overflow-scrolling:auto}
+body.wx-m .wxtabs{display:flex;gap:6px;align-items:center;padding:6px 10px;overflow-x:auto;overflow-y:hidden;
+  white-space:nowrap;background:var(--panel);border-bottom:1px solid var(--line);scrollbar-width:none;flex:none}
+body.wx-m .wxtabs::-webkit-scrollbar{display:none}
+body.wx-m .wxtabs button{flex:0 0 auto;padding:5px 11px;border-radius:999px;border:1px solid var(--line);
+  background:var(--bg);color:var(--sub);font-size:12.5px;line-height:1.2}
+body.wx-m .wxtabs button.on{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:600}
+body.rbSide .wxtabs{display:none!important}
 /* ============ V8.1：新闻源校准向导（桌面/移动通用，移动端紧凑排版） ============ */
 .calibov{position:fixed;inset:0;z-index:120;background:rgba(15,18,24,.45);display:flex;align-items:center;justify-content:center;padding:10px}
 .calibpn{background:var(--panel);border:1px solid var(--line);border-radius:14px;width:min(620px,100%);
@@ -1545,11 +1556,14 @@ function loadSnap(){
 /* V8.1.26：初次打开默认分类顺序与桌面端一致（截图基准）；用户保存自己的配置后仍以配置为准。 */
 const DEFAULT_CAT_ORDER = ['综合','科技','宏观政策','财经','小说','经济期刊','开源','娱乐','社区','前沿 AI','Skill榜','优惠白嫖','推广','游戏','资源','运动科学','医学顶刊','生物','心理学刊','历史深度','能源','创业投融资','学术顶刊','汽车产业','材料科学刊','环境生态刊','公共卫生刊','神经科学刊','天文','化学化工刊','农林食品刊','计算机理论刊','法学与治理刊','城规刊','药学与药理刊'];
 let CATS = ['全部'].concat(DEFAULT_CAT_ORDER);
+/* V8.4.3：微信内置浏览器 UA（Android 微信带 "; wv"，极易被误判成 APK 壳） */
+const isWeChatUA = () => /MicroMessenger/i.test(navigator.userAgent||'');
+const isApkUA = () => !isWeChatUA() && (/\bwv\b/i.test(navigator.userAgent||'') || /RebangApp/i.test(navigator.userAgent||''));
 /* V8.4.2：浏览器网页版（非 EXE、非 APK 壳）隐藏「推广」分类；EXE 与 APK 保持原样 */
 const IS_WEB_BROWSER = (typeof window.__REBANG_WEB__!=='undefined')
   && !window.__REBANG_DESKTOP__
   && (typeof window.RebangNative==='undefined')
-  && !/\bwv\b|RebangApp/i.test(navigator.userAgent||'');
+  && !isApkUA();
 /* M8.4：已整类下线的分类，任何来源（老配置/云端同步/旧客户端）带回来都不显示 */
 const DROP_CATS = ['国际新闻','币圈','医疗期刊','航天军工','消费品牌','跨境出海','体育赛事','哲学社会刊','产业赛道','Agent','楼市基建']
   .concat(IS_WEB_BROWSER?['推广']:[]);   /* V8.1.2：Agent 分类删除；V8.1.8：楼市基建分类删除（白嫖靠迁移改名，不硬删以防迁移未跑时丢源） */
@@ -3432,6 +3446,7 @@ function renderCats(){
       state.cat=b.dataset.c; state.view='all'; state.layout='board'; if(b.dataset.c&&b.dataset.c!=='__hidden') track('cat',b.dataset.c); renderCats(); renderSidebar(); render();   // 点分类立即切到该分类的总览看板
     };
   });
+  try{ renderWxTabs(); }catch(_e){}
 }
 
 /* V8.0.6：已隐藏分类管理弹层——侧边栏/顶部分类条直接恢复显示或删除，
@@ -12927,16 +12942,18 @@ function buildRailM(){
   });
 }
 function isApkShell(){
-  /* Android WebView（APK 壳）的 UA 带 wv 标记；这种由 shell.js 排版，本函数不介入 */
-  const ua=navigator.userAgent||'';
-  return /\bwv\b/i.test(ua) || /RebangApp/i.test(ua);
+  /* Android WebView（APK 壳）的 UA 带 wv 标记；Android 微信 UA 同样带 "; wv"，
+     必须排除 MicroMessenger，否则微信里打开网页版会被误判成 APK 壳、完全不套移动排版。 */
+  return isApkUA();
 }
 function initMobileView(){
   /* APK 端排版已经由壳层（shell.js/css）负责且用户确认没问题，这里完全不动；
-     只有「手机浏览器打开网页版」才套用 APK 版排版 */
+     只有「手机浏览器 / 微信内置浏览器打开网页版」才套用 APK 版排版 */
   if(isApkShell()) return;
   if(!isMobileUA()) return;
   document.body.classList.add('rb-m');
+  /* V8.4.3：微信内置浏览器再套一层近似 APK 的紧凑排版与横向频道 Tab */
+  if(isWeChatUA()) document.body.classList.add('wx-m');
   /* V8.1.19：记录 UA 类别（android / iphone / ipad / mobile），便于按机型微调；
      Android、iPhone 明确要求与 APK 类似排版，统一走上面的 rb-m。 */
   const _uk=uaKind();
@@ -12990,6 +13007,32 @@ function initMobileView(){
   },true);
   /* 4) 朗读 / 刷新 / 翻译 / 设置 收进右下悬浮竖排 */
   buildRailM();
+  /* 5) V8.4.3：微信内置浏览器加一排类似 APK 的横向频道 Tab（分类快捷切换） */
+  if(isWeChatUA()) buildWxTabs();
+}
+function buildWxTabs(){
+  const tb=document.querySelector('.topbar');
+  if(!tb||$('#wxTabs')) return;
+  const bar=document.createElement('div'); bar.id='wxTabs'; bar.className='wxtabs';
+  bar.onclick=e=>{
+    const b=e.target.closest&&e.target.closest('[data-c]'); if(!b) return;
+    e.preventDefault(); e.stopPropagation();
+    state.cat=b.dataset.c; state.view='all'; state.layout='board';
+    renderCats(); renderSidebar(); render();
+    try{ closeSideM(); }catch(_e){}
+  };
+  tb.parentNode.insertBefore(bar,tb.nextSibling);
+  renderWxTabs();
+}
+function renderWxTabs(){
+  const bar=$('#wxTabs'); if(!bar) return;
+  if(!isWeChatUA()||!document.body.classList.contains('rb-m')){ bar.style.display='none'; return; }
+  bar.style.display='';
+  const cs=visibleCatsList().filter(c=>c==='全部'||c!==PROTECT_CAT);
+  const html=cs.map(c=>`<button data-c="${esc(c)}" class="${state.cat===c?'on':''}">${esc(c)}</button>`).join('');
+  if(bar.dataset.h!==html){ bar.dataset.h=html; bar.innerHTML=html; }
+  const on=bar.querySelector('button.on');
+  if(on&&on.scrollIntoView){ try{ on.scrollIntoView({block:'nearest',inline:'center'}); }catch(_e){} }
 }
 initMobileView();
 initSidebarResize();
